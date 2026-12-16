@@ -9,6 +9,7 @@ import {
   selfRepairLockPath,
 } from "../src/checkpoint.ts"
 import { UNEXPECTED_FAILURE_CAUSE } from "../src/errorMessage.ts"
+import { INVOKING_SESSION_ID_KEY } from "../src/externalKeys.ts"
 import { loadFactoryProgress } from "../src/factoryProgress.ts"
 import { OWNERLESS_LOCK, plantStaleOwnerlessLock } from "./checkpointFixtures.ts"
 import { withoutAccess } from "./dashboardFixtures.ts"
@@ -105,6 +106,38 @@ test("a corrupt in-place rewrite in a stable directory rejects progress until co
   expect(await readFile(file, "utf8")).toBe("{truncated")
   await writeCheckpoint(root, slug, { phase: "failed" })
   expect(await loadFactoryProgress(root, "session-1")).toMatchObject({ slug, phase: "failed" })
+})
+
+test("a damaged checkpoint leaves confirmed live progress visible and cannot fall back to an unverified run", async () => {
+  const root = await scratch()
+  const damaged = "0001-history"
+  const dir = await writeProgressFixture(root, damaged)
+  const file = join(dir, CHECKPOINT_FILE)
+  await writeFile(file, "{truncated")
+
+  const unverified = "0002-unverified"
+  await writeProgressFixture(root, unverified)
+  await writeCheckpoint(root, unverified)
+  const unverifiedLock = runLockPath(root, unverified)
+  await plantStaleOwnerlessLock(unverifiedLock)
+
+  const live = "0003-live"
+  await writeProgressFixture(root, live)
+  await writeCheckpoint(root, live, { [INVOKING_SESSION_ID_KEY]: "another-session" })
+  const liveLock = runLockPath(root, live)
+  await writeFile(liveLock, JSON.stringify({ pid: process.pid }))
+  expect(await loadFactoryProgress(root, "session-1")).toMatchObject({
+    slug: live,
+    phase: "running",
+    completed: 0,
+    total: 2,
+    checkpointErrors: [`${damaged}: the checkpoint is invalid`],
+  })
+
+  await rm(liveLock)
+  await expect(loadFactoryProgress(root, "session-1")).rejects.toThrow("invalid factory checkpoint")
+  expect(await readFile(file, "utf8")).toBe("{truncated")
+  expect(await readFile(unverifiedLock, "utf8")).toBe(OWNERLESS_LOCK)
 })
 
 test("a lock created during the directory check is probed in the same poll", async () => {

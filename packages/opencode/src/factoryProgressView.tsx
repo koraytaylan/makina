@@ -40,7 +40,7 @@ interface ProgressPalette {
  * read from an unreadable plan record need attention rather than looking healthy.
  */
 function progressColor(
-  progress: Pick<FactoryProgressSnapshot, "phase" | "readError">,
+  progress: Pick<FactoryProgressSnapshot, "phase" | "readError" | "checkpointErrors">,
   accent: Color,
   palette: ProgressPalette,
 ): Color {
@@ -50,7 +50,11 @@ function progressColor(
   if (progress.phase === "landed") {
     return palette.success
   }
-  if (WARNING_PHASES.has(progress.phase) || progress.readError !== undefined) {
+  if (
+    WARNING_PHASES.has(progress.phase) ||
+    progress.readError !== undefined ||
+    progress.checkpointErrors !== undefined
+  ) {
     return palette.warning
   }
   if (progress.phase === "review") {
@@ -235,7 +239,14 @@ function progressLabel(progress: FactoryProgressSnapshot): string {
   } else {
     choice3 = ` · ${metrics}`
   }
-  return `${counts}${choice3}${stage}${remaining}${reason}${unreadable}`
+  return `${counts}${choice3}${stage}${remaining}${reason}${checkpointWarning(progress.checkpointErrors)}${unreadable}`
+}
+
+function checkpointWarning(errors: FactoryProgressSnapshot["checkpointErrors"]): string {
+  if (!errors) {
+    return ""
+  }
+  return ` · checkpoint unreadable: ${truncateReason(errors.join("; "))}`
 }
 
 export { FactoryProgress, TaskProgressBar }

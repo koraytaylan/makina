@@ -20,15 +20,16 @@ import {
   type TaskCompletionCounts,
 } from "./dashboardTypes.ts"
 import { errorMessage } from "./errorMessage.ts"
+import { printableText } from "./excerpt.ts"
 import { unlessMissing } from "./fsPath.ts"
 import { boundedTtlCache, reloadSafeRegistry } from "./hostRegistry.ts"
+import { checkpointFailureText } from "./invalidCheckpointError.ts"
 import { TASK_PACKETS_DIRECTORY } from "./planPaths.ts"
 import { type FactoryActivity, factoryActivityPath, readFactoryActivity } from "./progress.ts"
 import { runTokens } from "./runTokens.ts"
 import { mapBounded } from "./sequential.ts"
 import type { TokenTotals } from "./tokenUsage.ts"
 
-/** Tasks read from one plan's packets, as the dashboard reads them. */
 type PlanTasksRead = Awaited<ReturnType<typeof readPlanTasks>>
 
 /** Last successful reads for one session. Liveness is always judged anew. */
@@ -106,7 +107,6 @@ async function tasksIdentity(planDir: string): Promise<string | undefined> {
   }
 }
 
-/** A poll shares the latest stable checkpoint reads across sessions in one checkout. */
 const CHECKPOINTS_BY_ROOT = boundedTtlCache<CheckpointPoll["current"]>(
   "progress.checkpoints",
   MAX_PROGRESS_MEMOS,
@@ -124,15 +124,20 @@ function preferred(left: ProgressRun, right: ProgressRun): boolean {
   )
 }
 
-/**
- * Read every checkpoint so an unreadable one always rejects the poll. Prefer a live run,
- * then this session's own run, then the newest. No other session's settled run is shown.
- */
-async function selectRun(root: string, sessionId: string): Promise<ProgressRun | undefined> {
+/** A failed read requires independent confirmation that the selected run is live. */
+async function selectRun(
+  root: string,
+  sessionId: string,
+): Promise<{ run: ProgressRun; checkpointErrors?: string[] } | undefined> {
   const slugs = await factoryStateSlugs(root)
   const poll: CheckpointPoll = { previous: CHECKPOINTS_BY_ROOT.get(root), current: new Map() }
-  const runs = await mapBounded(slugs, CHECKPOINT_READ_LIMIT, async (slug) => {
-    const checkpoint = await readCachedCheckpoint(root, slug, poll)
+  const results = await mapBounded(slugs, CHECKPOINT_READ_LIMIT, async (slug) => {
+    let checkpoint: Checkpoint | undefined
+    try {
+      checkpoint = await readCachedCheckpoint(root, slug, poll)
+    } catch (error) {
+      return { failure: { slug, error } }
+    }
     if (!checkpoint) {
       return
     }
@@ -140,10 +145,30 @@ async function selectRun(root: string, sessionId: string): Promise<ProgressRun |
     const own = checkpoint.invokingSessionID === sessionId
     const live = executionMayBeLive(RUN_STATE_LABELS[observed.state])
     if (live || own) {
-      return { checkpoint, observed, live, own }
+      return { run: { checkpoint, observed, live, own } }
     }
   })
   CHECKPOINTS_BY_ROOT.set(root, poll.current)
+  const runs = results.map((result) => result?.run)
+  const failures = results.flatMap((result) => result?.failure ?? [])
+  const [firstFailure] = failures
+  if (!firstFailure) {
+    const run = bestRun(runs)
+    return run && { run }
+  }
+  const run = bestRun(
+    runs.filter((candidate) => candidate?.live && candidate.observed.state !== "unverified"),
+  )
+  if (!run) {
+    throw firstFailure.error
+  }
+  const checkpointErrors = failures.map(
+    ({ slug, error }) => `${printableText(slug)}: ${checkpointFailureText(error)}`,
+  )
+  return { run, checkpointErrors }
+}
+
+function bestRun(runs: readonly (ProgressRun | undefined)[]): ProgressRun | undefined {
   let best: ProgressRun | undefined
   for (const run of runs) {
     if (run && (!best || preferred(run, best))) {
@@ -151,11 +176,6 @@ async function selectRun(root: string, sessionId: string): Promise<ProgressRun |
     }
   }
   return best
-}
-
-/** The session's memos of this process, keyed by checkout and session. */
-function progressMemos(): Map<string, ProgressMemo> {
-  return reloadSafeRegistry(PROGRESS_MEMO_REGISTRY_NAME, () => new Map<string, ProgressMemo>())
 }
 
 /**
@@ -210,6 +230,8 @@ export interface FactoryProgressSnapshot extends TaskCompletionCounts {
    * then come from a partly unreadable record, which must never look healthy.
    */
   readError?: string
+  /** Checkpoints that could not be read while a different run was confirmed live. */
+  checkpointErrors?: readonly string[]
   /** Current host-only work, when a live run is doing something observable. */
   activity?: FactoryActivity
   /** Wall-clock time since the run first started, frozen at its last save once it is no longer live. */
@@ -219,14 +241,10 @@ export interface FactoryProgressSnapshot extends TaskCompletionCounts {
 }
 
 /**
- * Select the run the footer shows: the checkout's first live run (this session's own leads), else
- * this session's newest run, and verify local run liveness. Tasks are read tolerantly for display,
- * so a plan that stops validating mid-run still reports progress instead of hiding the footer. A
- * checkpoint that cannot be read rejects the read, since only a missing one is absent. A live
- * run's activity snapshot that cannot be read keeps the run shown without its activity and names
- * the cause in `readError`, beside the packets' own. A poll reuses unchanged, stable checkpoints,
- * packets and activity independently. Lock-free listings are revalidated by directory signature,
- * and existing locks and their stop markers are probed on every poll.
+ * Prefer live runs (this session's own first), then this session's newest settled run. A checkpoint
+ * error is reported alongside confirmed live progress, or thrown when liveness cannot be confirmed.
+ * Packet and activity errors stay with the selected run. Stable file reads are reused independently,
+ * but each poll revalidates lock-free directories and probes existing locks and stop markers.
  */
 export async function loadFactoryProgress(
   root: string,
@@ -236,7 +254,10 @@ export async function loadFactoryProgress(
   if (!selected) {
     return undefined
   }
-  const memos = progressMemos()
+  const memos = reloadSafeRegistry(
+    PROGRESS_MEMO_REGISTRY_NAME,
+    () => new Map<string, ProgressMemo>(),
+  )
   const key = `${root}${MEMO_KEY_SEPARATOR}${sessionId}`
   let memo = memos.get(key)
   if (memo === undefined) {
@@ -247,13 +268,18 @@ export async function loadFactoryProgress(
       memos.delete(oldest)
     }
   }
-  const { checkpoint, observed } = selected
+  const {
+    run: { checkpoint, observed },
+    checkpointErrors,
+  } = selected
   const tasksRead = await memoizedTasks(memo, join(root, checkpoint.planDir))
   const { tasks } = tasksRead
   let { readError } = tasksRead
   const phase = observed.state
+  let liveEndedAt = checkpoint.updatedAt
   let activity: FactoryActivity | undefined
   if (LIVE_RUN_STATES.has(phase)) {
+    liveEndedAt = Date.now()
     try {
       activity = await memoizedActivity(memo, root, checkpoint.slug)
     } catch (error) {
@@ -264,16 +290,13 @@ export async function loadFactoryProgress(
   // folded into the run cause, so a live run never resurfaces a stale stop reason.
   const reason = runReason(observed.lockError, checkpoint)
   const tokens = runTokens(checkpoint)
-  let liveEndedAt = checkpoint.updatedAt
-  if (LIVE_RUN_STATES.has(phase)) {
-    liveEndedAt = Date.now()
-  }
   return {
     ...taskCompletionCounts(tasks, checkpoint.tasks),
     slug: checkpoint.slug,
     phase,
     ...(reason !== undefined && { reason }),
     ...(readError !== undefined && { readError }),
+    ...(checkpointErrors !== undefined && { checkpointErrors }),
     ...(activity && { activity }),
     elapsedMs: runElapsedMs(checkpoint, liveEndedAt),
     ...(tokens && { tokens }),

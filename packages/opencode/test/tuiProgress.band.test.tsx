@@ -120,6 +120,19 @@ test("a run the footer reads shows its progress bar, and its work is looked at a
   expect(harness.work).toHaveBeenCalledTimes(1)
 })
 
+test("shows fresh live counts beside a damaged checkpoint's plan and cause", async () => {
+  const harness = footerHarness()
+  const checkpointError = "0001-history: the checkpoint is invalid"
+  harness.load.mockResolvedValueOnce({ ...INITIAL_PROGRESS, checkpointErrors: [checkpointError] })
+  const footer = await mountFooter(harness)
+  expect(footer.captureCharFrame()).toContain(`3/8 · checkpoint unreadable: ${checkpointError}`)
+
+  harness.tick()
+  await footer.renderOnce()
+  expect(footer.captureCharFrame()).toContain("3/8")
+  expect(footer.captureCharFrame()).not.toContain(checkpointError)
+})
+
 test("a run that appears replaces the band with its bar", async () => {
   const harness = bandHarness()
   const footer = await mountFooter(harness)

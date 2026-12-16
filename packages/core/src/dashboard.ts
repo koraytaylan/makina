@@ -32,9 +32,9 @@ import type {
   TaskCompletionCounts,
 } from "./dashboardTypes.ts"
 import { draftsDir } from "./drafts.ts"
-import { plainFailureCause } from "./errorMessage.ts"
 import { DEPENDS_ON_KEY } from "./externalKeys.ts"
 import { tryRepositoryRoot } from "./gitRepository.ts"
+import { checkpointFailureText } from "./invalidCheckpointError.ts"
 import { planTitlePattern, trailingPeriodPattern } from "./patterns.ts"
 import { parsePlanText } from "./planDocument.ts"
 import {
@@ -299,18 +299,6 @@ function planStatusLabel(record: PlanStatusRecord): string {
 function statusField(statusText: string, name: string): string {
   const match = statusText.match(new RegExp(`^- \\*\\*${name}:\\*\\*\\s*(.+)$`, "mu"))
   return match?.[1]?.trim().replace(trailingPeriodPattern, "") ?? "—"
-}
-
-/**
- * A checkpoint that cannot be read, in plain words: its parser or shape message names the state
- * path, so only the errno words are shown.
- */
-function checkpointFailureText(error: unknown): string {
-  const code = (error as NodeJS.ErrnoException | null | undefined)?.code
-  if (typeof code === "string") {
-    return plainFailureCause(error)
-  }
-  return "the checkpoint is invalid"
 }
 
 /** Load a single plan (published, legacy draft, or pending planning batch) by `slug`, without scanning all other plans. */
