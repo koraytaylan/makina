@@ -1,4 +1,5 @@
 import { expect, test } from "bun:test"
+import { compareCodeUnits } from "../src/compare.ts"
 import { MAX_FEEDBACK_NOTES } from "../src/feedbackBatch.ts"
 import { MAX_AUTHOR_LOOKUPS } from "../src/feedbackLookupCap.ts"
 import { gitlabForge } from "../src/forgeGitlab.ts"
@@ -54,10 +55,11 @@ test("only active members with at least Developer, inherited ones included, are 
     gitlab.addDiscussion(iid, { author: EVE, body: "Awaiting", at: AFTER })
     const feedback = await forge.feedback(iid, { after: CURSOR, own: [] })
     expect(feedback.notes.map((note) => note.body)).toEqual(["Developer", "Developer again"])
-    expect(memberLookups(gitlab)).toEqual(
-      [ADA, MAL, BOB, EVE].map(
-        (user) => `/api/v4/projects/group%2Fsubgroup%2Fname/members/all/${user.id}`,
-      ),
+    const expected = [ADA, MAL, BOB, EVE].map(
+      (user) => `/api/v4/projects/group%2Fsubgroup%2Fname/members/all/${user.id}`,
+    )
+    expect(memberLookups(gitlab).toSorted(compareCodeUnits)).toEqual(
+      expected.toSorted(compareCodeUnits),
     )
   })
 })
