@@ -58,6 +58,7 @@ interface IntakeRecord extends TrackerTarget {
   cause?: string
   /** The last refused close and the earliest automatic retry, in milliseconds since the epoch. */
   closeRetry?: IntakeRetry
+  approvalRetry?: IntakeRetry
   /** Retry fetching sub-items without spending a reading attempt or replacing an earlier block. */
   partsRetry?: IntakeRetry
   /** The last notice given about this item's approval or its close, so an unchanged one is not repeated. */
@@ -217,6 +218,7 @@ const FIELD_RULES: readonly FieldRule[] = [
   { key: "leftReasons", required: false, ...leftReasonsRule },
   { key: "cause", required: false, ...CAUSE },
   { key: "noticed", required: false, ...CAUSE },
+  { key: "approvalRetry", required: false, ...RETRY },
   { key: "closeRetry", required: false, ...RETRY },
   { key: "partsRetry", required: false, ...RETRY },
   { key: "completionPosted", required: false, valid: (value) => value === true, expected: "true" },
@@ -275,6 +277,9 @@ function intakeRecordIssue(value: unknown): string | undefined {
     return reasons
   }
   const state = value.state as IntakeState
+  if (value.approvalRetry !== undefined && (state !== "ready" || value.read !== true)) {
+    return `${RECORD} has an approval retry without a ready reading`
+  }
   const retryIssue = partsRetryIssue(value, state) ?? closeStateIssue(value, state)
   if (retryIssue !== undefined) {
     return RECORD + retryIssue

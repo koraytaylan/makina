@@ -214,13 +214,13 @@ async function noticeOnce(
   context: IntakeContext,
   record: IntakeRecord,
   text: string,
-  closeRetry?: IntakeRecord["closeRetry"],
+  retry?: Pick<IntakeRecord, "closeRetry" | "approvalRetry">,
 ): Promise<IntakeRecord> {
   const notice = excerpt(text, MAX_INTAKE_CAUSE_CHARACTERS)
-  if (record.noticed === notice && closeRetry === undefined) {
+  if (record.noticed === notice && retry === undefined) {
     return record
   }
-  const noticed = { ...record, noticed: notice, ...(closeRetry !== undefined && { closeRetry }) }
+  const noticed = { ...record, noticed: notice, ...retry }
   await saveIntakeRecord(context.root, noticed)
   if (record.noticed !== notice) {
     await tell(context, notice)

@@ -36,6 +36,7 @@ type NowIntake = Pick<
   | "left"
   | "leftReasons"
   | "cause"
+  | "approvalRetry"
   | "closeRetry"
   | "partsRetry"
 > & {

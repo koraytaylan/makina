@@ -168,6 +168,12 @@ function intakeEntry(entry: IntakeStatusEntry, reader: StatusReader): string {
   if (entry.partsRetry !== undefined) {
     state = `deferred, ${intakeRetryTime(entry.partsRetry)}`
   }
+  if (entry.approvalRetry !== undefined) {
+    state = `approval refused, ${intakeRetryTime(entry.approvalRetry)}`
+    if (reader === "person") {
+      state += `. ${entry.approvalRetry.cause}`
+    }
+  }
   if (entry.closeRetry !== undefined) {
     state = `${closeFailureText(entry.closeRetry, reader)}, ${intakeRetryTime(entry.closeRetry)}`
   }
@@ -190,8 +196,8 @@ async function intakeLine(
     const entries = (await intakeStatus(root, config))
       .sort(
         (a, b) =>
-          Number(Boolean(b.closeRetry ?? b.partsRetry)) -
-          Number(Boolean(a.closeRetry ?? a.partsRetry)),
+          Number(Boolean(b.closeRetry ?? b.partsRetry ?? b.approvalRetry)) -
+          Number(Boolean(a.closeRetry ?? a.partsRetry ?? a.approvalRetry)),
       )
       .map((entry) => intakeEntry(entry, reader))
     if (entries.length === 0) {

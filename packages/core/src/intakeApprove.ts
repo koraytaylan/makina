@@ -3,7 +3,9 @@
  * `source.approve = "automatic"` through the functions `/makina-approve` uses, or left to a person.
  */
 import { startApprovalControl } from "./approvalControl.ts"
+import { trackerBackoffMs } from "./backoff.ts"
 import { errorMessage } from "./errorMessage.ts"
+import { excerpt } from "./excerpt.ts"
 import { approvedComment } from "./intakeComments.ts"
 import {
   blockItem,
@@ -16,7 +18,7 @@ import {
   tell,
 } from "./intakeContext.ts"
 import { saveIntakeRecord } from "./intakeRecord.ts"
-import type { IntakeRecord } from "./intakeRecordShape.ts"
+import { type IntakeRecord, MAX_INTAKE_CAUSE_CHARACTERS } from "./intakeRecordShape.ts"
 import { awaitingNotice, postableText } from "./intakeText.ts"
 import type { IntakeStep } from "./intakeTypes.ts"
 import { approvePlanningBatches, selectApprovalBatches } from "./planningApproval.ts"
@@ -94,8 +96,15 @@ async function approveInCode(
     plans = await approveBranch(context, branch)
   } catch (error) {
     context.signal.throwIfAborted()
-    const cause = postableText(context.root, errorMessage(error))
-    await noticeOnce(context, record, awaitingNotice(nameOf(context, item), branch, cause))
+    const cause = excerpt(
+      postableText(context.root, errorMessage(error)),
+      MAX_INTAKE_CAUSE_CHARACTERS,
+    )
+    const failures = Math.min(Number.MAX_SAFE_INTEGER, (record.approvalRetry?.failures ?? 0) + 1)
+    const approvalRetry = { at: Date.now() + trackerBackoffMs(failures), failures, cause }
+    await noticeOnce(context, record, awaitingNotice(nameOf(context, item), branch, cause), {
+      approvalRetry,
+    })
     return { kind: "awaiting-approval", item, branch, cause }
   }
   return await recordApproval(context, record, { branch, plans })
@@ -123,10 +132,15 @@ async function continueReady(context: IntakeContext, record: IntakeRecord): Prom
     return await recordApproval(context, record, { branch, plans: publishedPlans(planning) })
   }
   if (context.automatic) {
+    const retry = record.approvalRetry
+    if (context.skipInProgress && retry && retry.at > Date.now()) {
+      return { kind: "awaiting-approval", item: recordItem(record), branch, cause: retry.cause }
+    }
     return await approveInCode(context, record, branch)
   }
   const item = recordItem(record)
-  await noticeOnce(context, record, awaitingNotice(nameOf(context, item), branch))
+  const { approvalRetry: _retry, ...manual } = record
+  await noticeOnce(context, manual, awaitingNotice(nameOf(context, item), branch))
   return { kind: "awaiting-approval", item, branch }
 }
 

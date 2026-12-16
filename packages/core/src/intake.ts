@@ -189,14 +189,24 @@ async function continueOrTake(
     ...records.filter((record) => record.state === "ready"),
     ...records.filter((record) => record.state === "planning"),
   ]
-  const continued = await findSequentially(pending, (record) =>
-    tryItem(context, recordItem(record), record, async () => {
+  let refused: IntakeStep | undefined
+  const continued = await findSequentially(pending, async (record) => {
+    const result = await tryItem(context, recordItem(record), record, async () => {
       if (record.state === "planning") {
         return await retakeInterrupted(context, record)
       }
       return (await retakeAuthored(context, record)) ?? (await continueReady(context, record))
-    }),
-  )
+    })
+    if (
+      context.skipInProgress &&
+      result?.kind === "awaiting-approval" &&
+      result.cause !== undefined
+    ) {
+      refused ??= result
+      return
+    }
+    return result
+  })
   if (continued !== undefined) {
     return continued
   }
@@ -219,7 +229,7 @@ async function continueOrTake(
   if (cursor?.scan.nextPage !== undefined) {
     return { kind: "scanning", page: cursor.scan.nextPage }
   }
-  return undefined
+  return refused
 }
 
 /** A refused close never takes another item's turn. Only an explicit retry skips the delay. */

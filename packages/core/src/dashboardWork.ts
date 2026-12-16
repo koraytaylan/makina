@@ -110,11 +110,15 @@ function listedItem(
     url: item.url,
     state: record?.state ?? "available",
   }
-  if (record?.partsRetry !== undefined) {
-    const retry = record.partsRetry
+  const retry = record?.partsRetry ?? record?.approvalRetry
+  if (retry !== undefined) {
+    let { state } = listed
+    if (record?.partsRetry) {
+      state = "deferred"
+    }
     return {
       ...listed,
-      state: "deferred",
+      state,
       cause: excerpt(
         `${intakeRetryTime(retry)}. ${printableText(retry.cause)}`,
         MAX_WORK_CAUSE_CHARACTERS,
@@ -125,12 +129,12 @@ function listedItem(
     return { ...listed, cause: excerpt(printableText(record.cause), MAX_WORK_CAUSE_CHARACTERS) }
   }
   if (record?.plans !== undefined && record.plans.length > 0) {
-    const retry = record.closeRetry
+    const { closeRetry } = record
     return {
       ...listed,
       plans: record.plans,
-      ...(retry !== undefined && {
-        cause: excerpt(closeFailureText(retry), MAX_WORK_CAUSE_CHARACTERS),
+      ...(closeRetry !== undefined && {
+        cause: excerpt(closeFailureText(closeRetry), MAX_WORK_CAUSE_CHARACTERS),
       }),
     }
   }

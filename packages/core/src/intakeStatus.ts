@@ -18,6 +18,7 @@ type IntakeStatusEntry = Pick<
   | "left"
   | "leftReasons"
   | "cause"
+  | "approvalRetry"
   | "closeRetry"
   | "partsRetry"
 >
@@ -44,6 +45,7 @@ async function intakeStatus(root: string, config: FactoryConfig): Promise<Intake
       left,
       leftReasons,
       cause,
+      approvalRetry,
       closeRetry,
       partsRetry,
     }) => ({
@@ -58,6 +60,7 @@ async function intakeStatus(root: string, config: FactoryConfig): Promise<Intake
       ...(leftReasons !== undefined && { leftReasons }),
       ...(cause !== undefined && { cause }),
       ...(partsRetry !== undefined && { partsRetry }),
+      ...(approvalRetry !== undefined && { approvalRetry }),
       ...(closeRetry !== undefined && { closeRetry }),
     }),
   )

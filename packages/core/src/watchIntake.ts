@@ -109,6 +109,9 @@ function intakeDid(step: ChangingStep, name: string): string {
 /** Why an intake step waits, in words that name its item as `name`. */
 function intakeWait(step: WaitingStep, name: string): string {
   if (step.kind === "awaiting-approval") {
+    if (step.cause !== undefined) {
+      return `waiting to retry approval of ${step.branch}, read from ${name}`
+    }
     return `waiting for a person to approve ${step.branch}, read from ${name}, with /${APPROVE_COMMAND_NAME}`
   }
   if (step.cause !== undefined) {

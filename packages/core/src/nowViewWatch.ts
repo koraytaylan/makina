@@ -41,6 +41,9 @@ function betweenSteps(ctx: NowContext, record: NowIntake): string | undefined {
   if (record.partsRetry !== undefined) {
     return oneLine(`deferred. ${record.partsRetry.cause}`, NOW_NOTE_CHARACTERS)
   }
+  if (record.approvalRetry !== undefined) {
+    return oneLine(`approval refused. ${record.approvalRetry.cause}`, NOW_NOTE_CHARACTERS)
+  }
   if (record.closeRetry !== undefined) {
     return oneLine(closeFailureText(record.closeRetry), NOW_NOTE_CHARACTERS)
   }
@@ -71,10 +74,10 @@ function betweenSteps(ctx: NowContext, record: NowIntake): string | undefined {
 /** The detail and the action of an item between steps: the watch takes it, a person may, or it waits. */
 function betweenStepsHow(
   ctx: NowContext,
-  { key, destination, closeRetry, partsRetry }: NowIntake,
+  { key, destination, approvalRetry, closeRetry, partsRetry }: NowIntake,
 ): { detail: string; actions: NowAction[] } {
   if (ctx.watchCovers(key)) {
-    const retry = partsRetry ?? closeRetry
+    const retry = partsRetry ?? closeRetry ?? approvalRetry
     if (retry !== undefined) {
       return { detail: intakeRetryTime(retry), actions: [] }
     }

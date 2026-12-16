@@ -105,9 +105,11 @@ async function closeRefused(
   const failures = Math.min(Number.MAX_SAFE_INTEGER, (record.closeRetry?.failures ?? 0) + 1)
   const reason = printableExcerpt(`could not ${what}: ${cause}`, MAX_INTAKE_CAUSE_CHARACTERS)
   await noticeOnce(context, record, `Intake: closing ${nameOf(context, item)} failed: ${reason}`, {
-    failures,
-    at: Date.now() + trackerBackoffMs(failures),
-    cause: reason,
+    closeRetry: {
+      failures,
+      at: Date.now() + trackerBackoffMs(failures),
+      cause: reason,
+    },
   })
   return { kind: "in-progress", item, plans: record.plans ?? [], cause }
 }

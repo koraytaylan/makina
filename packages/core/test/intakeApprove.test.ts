@@ -1,12 +1,18 @@
 /** Intake's approval: in code only of the item's own branch, a person's approval awaited and seen, and refusals noticed once. */
-import { expect, test } from "bun:test"
+import { expect, setSystemTime, test } from "bun:test"
 import { readFile, writeFile } from "node:fs/promises"
 import { join } from "node:path"
+import { TRACKER_RETRY_MS } from "../src/backoff.ts"
+import { loadDashboardWork } from "../src/dashboardWork.ts"
 import { excerpt } from "../src/excerpt.ts"
 import { gitOk } from "../src/git.ts"
 import { intakeStep } from "../src/intake.ts"
 import { type IntakeContext, noticeOnce } from "../src/intakeContext.ts"
-import { type IntakeRecord, MAX_INTAKE_CAUSE_CHARACTERS } from "../src/intakeRecordShape.ts"
+import {
+  type IntakeRecord,
+  intakeRecordIssue,
+  MAX_INTAKE_CAUSE_CHARACTERS,
+} from "../src/intakeRecordShape.ts"
 import { awaitingNotice, itemDigest, postableText } from "../src/intakeText.ts"
 import { approvePlanningBranch } from "../src/planningApproval.ts"
 import { createPlanningBranch } from "../src/planningBranch.ts"
@@ -201,6 +207,61 @@ test(
       })
       expect(github.comments(issue).at(-1)?.body).toContain("no longer exists")
       expect(await harness.record(issue)).not.toHaveProperty("branch")
+    })
+  },
+  TEST_TIMEOUT_MS,
+)
+
+test(
+  "a refused automatic approval yields to another item and retries once due",
+  async () => {
+    await withFakeGithub(GITHUB, async (github) => {
+      const first = admittedIssue(github, "First")
+      const next = admittedIssue(github, "Next")
+      const harness = await intakeHarness(github, {
+        script: [
+          { kind: "ready", slug: "math-tools" },
+          { kind: "declined", cause: "Already done." },
+        ],
+      })
+      const { root, inputs, record } = harness
+      const watch = { ...inputs, skipInProgress: true }
+      await gitOk(root, ["switch", "-q", "-c", "elsewhere"])
+      const start = Date.now()
+      setSystemTime(start)
+      try {
+        expect((await intakeStep(watch)).kind).toBe("awaiting-approval")
+        const saved = await record(first)
+        const at = start + TRACKER_RETRY_MS
+        expect(saved?.approvalRetry).toMatchObject({ at, failures: 1 })
+        const work = await loadDashboardWork(root, {
+          config: inputs.config,
+          intakeRecords: saved && [saved],
+          background: true,
+        })
+        expect(work?.items[0]?.cause).toContain(new Date(at).toISOString())
+        expect(intakeRecordIssue({ ...saved, state: "planning" })).toContain("approval retry")
+        expect(intakeRecordIssue({ ...saved, approvalRetry: {} })).toContain("approvalRetry")
+        expect(await intakeStep(watch)).toMatchObject({
+          kind: "blocked",
+          item: { key: String(next) },
+        })
+        expect(await record(first)).toEqual(saved)
+        const third = admittedIssue(github, "Third")
+        const decline = { kind: "declined" as const, cause: "Not needed." }
+        harness.script.push(decline)
+        setSystemTime(at)
+        expect(await intakeStep(watch)).toMatchObject({
+          kind: "blocked",
+          item: { key: String(third) },
+        })
+        expect((await record(first))?.approvalRetry?.failures).toBe(2)
+        await gitOk(root, ["switch", "-q", "main"])
+        expect((await intakeStep({ ...inputs, only: String(first) })).kind).toBe("planned")
+        expect((await record(first))?.approvalRetry).toBeUndefined()
+      } finally {
+        setSystemTime()
+      }
     })
   },
   TEST_TIMEOUT_MS,
