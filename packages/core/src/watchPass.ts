@@ -316,9 +316,8 @@ async function sayLeftPlans(
 /**
  * Run the next plan the watch has not attempted, among those the settings' plan filter selects and,
  * for a run scoped to one item, among `own`, its item's plans; a plan is attempted once per watch.
- * A plan whose start another plan in flight would refuse (with request delivery, a run live here or
- * in another process) is not attempted: the watch waits and looks again, so the refusal never
- * spends the plan's one attempt.
+ * A competing run makes the watch wait. A cancellation before admission leaves the plan eligible
+ * if the watch resumes after reload.
  */
 async function runNextPlan(
   watch: WatchSession,

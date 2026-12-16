@@ -281,9 +281,9 @@ function personStop(control: AbortSignal, parent: AbortSignal): AbortSignal {
 
 /**
  * Run one plan of a mode: it resumes the plan's own run or starts it, and waits for the run to
- * settle, and answers how it ended. A busy admission returns its wait reason. Any other start the host refuses leaves the plan unfinished and is
- * reported to the conversation with its cause; a start an automatic repair takes over is awaited
- * through that repair, since the plan is not finished until the repaired run settles.
+ * settle, and answers how it ended. A busy admission returns its wait reason and a cancelled
+ * admission lets the mode finish without counting the plan. A refusal leaves the plan unfinished
+ * and is reported with its cause. A start an automatic repair takes over waits through that repair.
  */
 async function runModeTarget(
   mode: ModeRun,
@@ -291,8 +291,8 @@ async function runModeTarget(
 ): Promise<{ ending: RunEnding; waitReason?: string; unstarted?: string }> {
   try {
     const start = await mode.start(target.slug, mode.stop)
-    if (start.waitReason !== undefined) {
-      return { ending: await start.settled, waitReason: start.waitReason }
+    if (start.cancelled !== undefined || start.waitReason !== undefined) {
+      return { ending: await start.settled, waitReason: start.waitReason ?? start.result.content }
     }
     // An admission repair may already be running while the chat receives its notice.
     const settlement = settleStopping(mode, target.slug, start.settled)

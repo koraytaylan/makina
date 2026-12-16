@@ -2978,7 +2978,9 @@ it is not said again.
   Checks in other repositories run independently. If a repository cannot be
   identified, both modes wait for the check to finish. The watch saves its
   attempts on unload, so it skips plans already tried and keeps following
-  an unanswered request without repeating a feedback round. A new watch
+  an unanswered request without repeating a feedback round. If a reload
+  interrupts a start before admission, the plan keeps its attempt and
+  remains eligible when the watch resumes. A new watch
   starts with no previous attempts. An abrupt process exit can lose attempts
   made since the last unload.
 - **Never on its own:** the watch never approves a plan unless

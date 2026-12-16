@@ -112,6 +112,8 @@ async function implementTool(
 interface ImplementationStart {
   /** A competing owner prevented admission, so neither mode spends its attempt. */
   readonly waitReason?: string
+  /** Cancellation before admission leaves the plan eligible for another start. */
+  readonly cancelled?: CancelCause
   readonly result: MakinaToolResult
   readonly settled: Promise<RunEnding>
 }
@@ -139,7 +141,7 @@ async function startImplementationRun(
   const planPath = deps.plan.relPath
   const framed = (text: string) => frameReport(planPath, text)
   if (execution.signal.aborted) {
-    return { result: framed(INTERRUPTED_BEFORE_START), settled: SETTLED_WITHOUT_RUN }
+    return cancelledStart({ cause: "interrupted" }, framed)
   }
   // A delivered plan is not implemented again: its request is looked at, with no admission or role,
   // and only changes a trusted reviewer asked for go on to a run: the feedback round.
@@ -171,12 +173,12 @@ async function startImplementationRun(
  * The implement tool's result for a settled admission: a refusal, cancellation or failure is
  * its own result, and an admitted run is delivered to this conversation in the background.
  */
-async function startAdmittedRun(
+function startAdmittedRun(
   admission: Awaited<ReturnType<typeof admitBackgroundRun>>,
   deps: RunDependencies,
   dependencies: ImplementDependencies & Pick<RunSupervision, "auto">,
   framed: (text: string) => MakinaToolResult,
-): Promise<ImplementationStart> {
+): ImplementationStart | Promise<ImplementationStart> {
   const planPath = deps.plan.relPath
   switch (admission.kind) {
     case "failed":
@@ -201,10 +203,7 @@ async function startAdmittedRun(
         settled: SETTLED_WITHOUT_RUN,
       }
     case "cancelled":
-      return {
-        result: await cancelledStart(admission, framed),
-        settled: SETTLED_WITHOUT_RUN,
-      }
+      return cancelledStart(admission, framed)
     default:
       break
   }
@@ -254,17 +253,18 @@ function refusedStart(
 async function cancelledStart(
   admission: { cause: CancelCause; outcome?: Promise<string> },
   framed: (text: string) => MakinaToolResult,
-): Promise<MakinaToolResult> {
+): Promise<ImplementationStart> {
   if (!admission.outcome) {
+    let result = framed(INTERRUPTED_BEFORE_START)
     if (admission.cause === "unload") {
-      return { content: UNLOADING_REFUSAL, failed: true }
+      result = { content: UNLOADING_REFUSAL, failed: true }
     }
-    return framed(INTERRUPTED_BEFORE_START)
+    return { cancelled: admission.cause, result, settled: SETTLED_WITHOUT_RUN }
   }
   try {
-    return framed(await admission.outcome)
+    return { result: framed(await admission.outcome), settled: SETTLED_WITHOUT_RUN }
   } catch (error) {
-    return failedStart(error)
+    return { result: failedStart(error), settled: SETTLED_WITHOUT_RUN }
   }
 }
 
