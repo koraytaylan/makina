@@ -1,16 +1,29 @@
-import { expect, test } from "bun:test"
-import { factoryStateSlugs, saveCheckpoint } from "../src/checkpoint.ts"
-import { acquireAdmissionLock, acquireLock, acquireSelfRepairLock } from "../src/checkpointLock.ts"
+import { expect, spyOn, test } from "bun:test"
+import { drainBackgroundRuns } from "../src/backgroundRun.ts"
+import { factoryStateSlugs, loadCheckpoint, saveCheckpoint } from "../src/checkpoint.ts"
+import {
+  acquireAdmissionLock,
+  acquireLock,
+  acquireSelfRepairLock,
+  admissionIsLive,
+  runIsStoppable,
+  runLockIsLive,
+} from "../src/checkpointLock.ts"
+import { requestStop, stopRequestReason } from "../src/checkpointStop.ts"
 import { inFlightRefusal } from "../src/deliveryInFlight.ts"
-import { INVOKING_SESSION_ID_KEY } from "../src/externalKeys.ts"
-import { type FactoryStart, startFactory } from "../src/factory.ts"
-import type { FactoryDeps } from "../src/factoryTypes.ts"
+import { startFactory } from "../src/factory.ts"
+import { planRecordDir } from "../src/planPaths.ts"
+import { admitBackgroundRun } from "../src/pluginAdmission.ts"
+import { PluginLifetime } from "../src/pluginLifetime.ts"
 import { baseCheckpoint, COMMIT_OID_LENGTH } from "./checkpointFixtures.ts"
 import { parsedLines } from "./configRefusal.ts"
 import { initTestRepository, scratchDirectories } from "./execution.ts"
 import { deliveryLines, githubLines } from "./factoryDeliveryFixture.ts"
-
 import { linkedCheckout } from "./hostConfigurationFixture.ts"
+import { taskFixture } from "./planFixture.ts"
+import { dependencies } from "./pluginSelfRepairFixture.ts"
+import { required } from "./required.ts"
+import { within } from "./timing.ts"
 
 const scratch = scratchDirectories("makina-in-flight-")
 const DELIVERING = parsedLines(...githubLines("http://127.0.0.1:9"), ...deliveryLines())
@@ -117,36 +130,139 @@ test("with request delivery a plan is refused while another plan is repairing or
   }
 })
 
-function settledOutcome(started: FactoryStart): Promise<string> {
-  if (started.kind === "refused") {
-    return Promise.resolve(started.message)
-  }
-  return started.outcome.catch((error: unknown) => String(error))
+function backgroundStart(root: string, slug: string, lifetime: PluginLifetime) {
+  const deps = dependencies(root)
+  const models = { developer: "test/model", reviewer: "test/model", architect: "test/model" }
+  return admitBackgroundRun({
+    lifetime,
+    modelExists: () => Promise.resolve(true),
+    dependencies: {
+      ...deps,
+      config: { ...DELIVERING, baseBranch: "main", models },
+      plan: {
+        ...deps.plan,
+        slug,
+        relPath: planRecordDir(slug),
+        dependsOn: [],
+        tasks: [taskFixture()],
+      },
+    },
+  })
 }
 
-test("concurrent startFactory calls under request delivery serialize so only one checks in-flight refusal at a time", async () => {
+test("concurrent background starts admit one request delivery while the other records its refusal", async () => {
   const root = await repository()
-  const depsOf = (slug: string): FactoryDeps => ({
-    root,
-    plan: {
-      slug,
-      relPath: `docs/plans/${slug}/PLAN.md`,
-      tasks: [],
-    } as never,
-    config: DELIVERING,
-    toolCalling: "code-mode",
-    api: { modelGrammar: { accepts: () => true, invalid: () => "" } } as never,
-    [INVOKING_SESSION_ID_KEY]: "parent-1",
-    log: () => undefined,
+  const lifetime = new PluginLifetime()
+  const decided = Promise.withResolvers<void>()
+  const finish = Promise.withResolvers<string>()
+  const admission = await import("../src/factoryAdmission.ts")
+  const readiness = await import("../src/feasibilityAdmission.ts")
+  const factory = await import("../src/factoryLocked.ts")
+  const record = admission.recordedAdmissionRefusal
+  const refusal = spyOn(admission, "recordedAdmissionRefusal").mockImplementationOnce(
+    async (deps, message) => {
+      await within(decided.promise, "the other start to return")
+      return record(deps, message)
+    },
+  )
+  const proof = spyOn(readiness, "implementationAdmission").mockResolvedValue({
+    kind: "ready",
+    evidence: [],
   })
-  const concurrent = await Promise.all([startFactory(depsOf(REVIEWED)), startFactory(depsOf(NEXT))])
-  const concurrentOutcomes = await Promise.all(concurrent.map(settledOutcome))
-  expect(concurrentOutcomes).toHaveLength(2)
-  expect(
-    concurrentOutcomes.filter((text) =>
-      text.includes("with request delivery one plan is in flight at a time"),
-    ).length,
-  ).toBeLessThanOrEqual(1)
-  expect(await factoryStateSlugs(root)).not.toContain("delivery.guard")
-  expect(await factoryStateSlugs(root)).not.toContain("factory-delivery.guard")
+  const run = spyOn(factory, "runLockedFactory").mockImplementation(() =>
+    within(finish.promise, "run settlement"),
+  )
+  const start = async (slug: string) => {
+    const result = await backgroundStart(root, slug, lifetime)
+    decided.resolve()
+    return { slug, result }
+  }
+  try {
+    const starts = await within(Promise.all([start(REVIEWED), start(NEXT)]), "both admissions")
+    const winner = required(
+      starts.find(({ result }) => result.kind === "started"),
+      "admitted plan",
+    )
+    const loser = required(
+      starts.find(({ result }) => result.kind === "refused"),
+      "refused plan",
+    )
+    expect(loser.result).toMatchObject({
+      busy: true,
+      message: expect.stringContaining(`refused: ${winner.slug} is `),
+    })
+    expect(proof).toHaveBeenCalledTimes(1)
+    expect(await runLockIsLive(root, winner.slug)).toBe(true)
+    expect(await runIsStoppable(root, loser.slug)).toBe(false)
+    expect(await loadCheckpoint(root, loser.slug)).toBeUndefined()
+    expect(await factoryStateSlugs(root)).toEqual([winner.slug])
+  } finally {
+    decided.resolve()
+    finish.resolve("completed")
+    lifetime.end()
+    await lifetime.settled()
+    await drainBackgroundRuns(lifetime)
+    run.mockRestore()
+    proof.mockRestore()
+    refusal.mockRestore()
+  }
+})
+
+test("losing the run lock releases admission without erasing its stop or the competing lock", async () => {
+  const root = await repository()
+  const lifetime = new PluginLifetime()
+  const locks = await import("../src/checkpointLock.ts")
+  const take = locks.acquireLock
+  let release: (() => Promise<void>) | undefined
+  const race = spyOn(locks, "acquireLock").mockImplementationOnce(async (...args) => {
+    await requestStop(root, NEXT, "dashboard")
+    release = await take(root, NEXT)
+    return take(...args)
+  })
+  try {
+    expect(await backgroundStart(root, NEXT, lifetime)).toMatchObject({
+      kind: "refused",
+      busy: true,
+      message: expect.stringContaining(`a makina run appears active for plan '${NEXT}'`),
+    })
+    expect(await admissionIsLive(root, NEXT)).toBe(false)
+    expect(await runLockIsLive(root, NEXT)).toBe(true)
+    expect(await stopRequestReason(root, NEXT)).toBe("stop requested from the dashboard")
+    expect(await loadCheckpoint(root, NEXT)).toBeUndefined()
+  } finally {
+    race.mockRestore()
+    lifetime.end()
+    await release?.()
+  }
+})
+
+test("a failed admission lock release is logged without hiding the refusal or keeping the run lock", async () => {
+  const root = await repository()
+  const deps = dependencies(root)
+  const { slug } = deps.plan
+  const logs: string[] = []
+  const locks = await import("../src/checkpointLock.ts")
+  const take = locks.acquireAdmissionLock
+  let release: (() => Promise<void>) | undefined
+  const fault = spyOn(locks, "acquireAdmissionLock").mockImplementationOnce(async (...args) => {
+    release = await take(...args)
+    return () => Promise.reject(new Error("release blocked"))
+  })
+  try {
+    const result = await startFactory({
+      ...deps,
+      plan: { ...deps.plan, dependsOn: [] },
+      log: (line) => logs.push(line),
+    })
+    expect(result).toMatchObject({
+      kind: "refused",
+      message: `nothing to run: every task of ${slug} is already done or gated`,
+    })
+    expect(logs).toContain(`Factory ${slug}: admission lock release failed: release blocked`)
+    expect(await runLockIsLive(root, slug)).toBe(false)
+    expect(await loadCheckpoint(root, slug)).toBeUndefined()
+  } finally {
+    fault.mockRestore()
+    await release?.()
+  }
 })

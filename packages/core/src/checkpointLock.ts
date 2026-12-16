@@ -59,10 +59,10 @@ async function clearStopRequest(root: string, slug: string): Promise<void> {
 
 /**
  * Acquire a token-owned run lock, refusing live owners or competing acquisitions.
- * `clearsLeftoverStop` is set by new work a stop can be meant for, a run's start or a delivery
- * settlement, and clears a stop marker no live work is the target of. A recovery or a continuation
- * proof of a saved run leaves it unset: the marker it finds, a person's stop or an exhausted
- * automatic repair's, stays and keeps a later load from adopting the run.
+ * A delivery settlement sets `clearsLeftoverStop` to clear a marker with no live target.
+ * A start handles leftover stops at admission and keeps stops received since. A recovery
+ * or continuation proof keeps any marker it finds so a person's stop or an exhausted
+ * automatic repair's stop keeps a later load from adopting the run.
  * The returned asynchronous release is idempotent and never removes another owner's lock.
  * @throws {LockHeldError} When a run or lock acquisition already appears active.
  */

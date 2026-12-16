@@ -2,10 +2,11 @@ import { mkdir, realpath } from "node:fs/promises"
 import { dirname, join } from "node:path"
 import { clearAutoResumeMarker } from "./backgroundRun.ts"
 import { loadCheckpoint, saveCheckpoint, slugDir } from "./checkpoint.ts"
-import { acquireLock, underLockGuard } from "./checkpointLock.ts"
+import { acquireAdmissionLock, acquireLock, underLockGuard } from "./checkpointLock.ts"
 import type { Checkpoint } from "./checkpointTypes.ts"
 import { applyFactoryConfig } from "./config.ts"
 import { inFlightRefusal } from "./deliveryInFlight.ts"
+import { failAfterCleanup } from "./dispose.ts"
 import { asRefusal, errorMessage } from "./errorMessage.ts"
 import { clearRunActivity } from "./factoryActivity.ts"
 import {
@@ -53,22 +54,6 @@ function reapRunLeftovers(deps: FactoryDeps): Promise<ReapResult> {
   return reapRunProcesses(slugDir(deps.root, deps.plan.slug), deps.log)
 }
 
-/**
- * Lock, preflight, and begin a run without waiting for task or integration work.
- * The run lock is taken before the expensive witness preflight, so a live run
- * refuses immediately, two preflights never race, and the stop monitor already
- * watches the plan's kill-switch marker: `/makina-stop-plan`, the dashboard and
- * the TUI kill switch can cancel preflight witnesses, and a stop observed before
- * admission refuses the run. Every role model is resolved against the main-chat
- * selection and the catalog before preflight starts, so a missing selection or an
- * unavailable configured model refuses before any witness runs. A refusal
- * resolves from this call before any background run starts, so invalid input
- * never starts hidden work. The started outcome releases the lock when it
- * settles and reports activity warnings; a refusal or failure before admission
- * disposes the monitor and releases the lock before returning or propagating.
- * @throws {LockHeldError} When the plan's run lock is live or contested.
- * @throws {Error} When model resolution or post-lock setup fails.
- */
 async function executeStartedFactory(
   deps: FactoryDeps,
   runDeps: FactoryDeps,
@@ -103,39 +88,61 @@ async function executeStartedFactory(
 }
 
 /**
- * Acquire the plan's run lock; when request delivery is configured, serialize the
- * one-in-flight check and lock acquisition under one repository-level guard so two
- * concurrent starts never acquire both locks and mutually refuse.
+ * An admission already counts as in flight. Check the repository before publishing either
+ * lock, and release the repository guard before preflight or recording a refusal.
  */
-async function acquireStartLock(
-  deps: FactoryDeps,
-): Promise<{ readonly release: () => Promise<void> } | { readonly refused: string }> {
-  const takeLock = () => acquireLock(deps.root, deps.plan.slug, { clearsLeftoverStop: true })
-  if (deps.config.delivery === undefined) {
-    return { release: await takeLock() }
+async function acquireStartLocks(deps: FactoryDeps, options: { allowSelfRepair?: boolean }) {
+  const { root, plan, config } = deps
+  const cleanup: (() => Promise<void>)[] = []
+  const takeLocks = async () => {
+    const releaseAdmission = await acquireAdmissionLock(root, plan.slug, options)
+    cleanup.push(releaseAdmission)
+    const release = await acquireLock(root, plan.slug)
+    cleanup.unshift(release)
+    return { release, releaseAdmission }
   }
-  const repository = await repositoryIdentity(await realpath(deps.root))
-  const guard = join(makinaStateHome(), "delivery", `${repoKey(repository)}.guard`)
-  await mkdir(dirname(guard), { recursive: true, mode: PRIVATE_DIRECTORY_MODE })
-  return underLockGuard(guard, "another delivery start is checking in-flight plans", async () => {
-    const inFlight = await inFlightRefusal(deps.root, deps.plan.slug, deps.config)
-    if (inFlight !== undefined) {
-      return { refused: inFlight }
+  try {
+    if (config.delivery === undefined) {
+      return await takeLocks()
     }
-    return { release: await takeLock() }
-  })
+    const repository = await repositoryIdentity(await realpath(root))
+    const guard = join(makinaStateHome(), "delivery", `${repoKey(repository)}.guard`)
+    await mkdir(dirname(guard), { recursive: true, mode: PRIVATE_DIRECTORY_MODE })
+    return await underLockGuard(
+      guard,
+      "another delivery start is checking in-flight plans",
+      async () => {
+        const refused = await inFlightRefusal(root, plan.slug, config)
+        if (refused !== undefined) {
+          return { refused }
+        }
+        return takeLocks()
+      },
+    )
+  } catch (error) {
+    return failAfterCleanup(error, cleanup, "factory start")
+  }
 }
 
-async function startFactory(deps: FactoryDeps): Promise<FactoryStart> {
+/**
+ * Hold admission through preflight so the dashboard can show the start and a stop can reach it.
+ * After admission, the background run owns the run lock until settlement.
+ * @throws {LockHeldError} When the plan's locks or the delivery guard are contested.
+ * @throws {Error} When model resolution or post-lock setup fails.
+ */
+async function startFactory(
+  deps: FactoryDeps,
+  options: { allowSelfRepair?: boolean } = {},
+): Promise<FactoryStart> {
   if (deps.signal?.aborted) {
     return unrepairable(INTERRUPTED_BEFORE_START)
   }
   applyFactoryConfig(deps.config)
-  const lock = await acquireStartLock(deps)
+  const lock = await acquireStartLocks(deps, options)
   if ("refused" in lock) {
     return busyRefusal(await recordedAdmissionRefusal(deps, lock.refused))
   }
-  const { release } = lock
+  const { release, releaseAdmission } = lock
   using _admissionLimit = holdGateSlotLimit(deps.config.gateSlots)
   await reapRunLeftovers(deps)
   const sessions = new Set<string>()
@@ -159,6 +166,10 @@ async function startFactory(deps: FactoryDeps): Promise<FactoryStart> {
     journalFailure("run setup", error, { plan: deps.plan.slug })
     await abandonAdmission(deps, monitor, release)
     throw error
+  } finally {
+    await releaseAdmission().catch((error: unknown) =>
+      deps.log(`Factory ${deps.plan.slug}: admission lock release failed: ${errorMessage(error)}`),
+    )
   }
   return { kind: "started", outcome: executeStartedFactory(deps, runDeps, monitor, release) }
 }

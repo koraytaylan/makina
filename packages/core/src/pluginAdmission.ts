@@ -5,7 +5,7 @@ import {
   trackBackgroundRun,
   UNLOAD_REASON,
 } from "./backgroundRun.ts"
-import { acquireAdmissionLock, LockHeldError } from "./checkpointLock.ts"
+import { LockHeldError } from "./checkpointLock.ts"
 import { loadFactoryConfig } from "./config.ts"
 import { supersededSnapshotNotice } from "./deployedSnapshot.ts"
 import { asRefusal, errorMessage } from "./errorMessage.ts"
@@ -99,14 +99,16 @@ async function runAdmissionAttempt(options: AdmitBackgroundRunOptions): Promise<
     if (cause) {
       return { kind: "cancelled", cause }
     }
-    start = await startHoldingAdmission(
-      dependencies,
-      () => startFactory({ ...dependencies, signal: controller.signal, modelExists }),
+    start = await startFactory(
+      { ...dependencies, signal: controller.signal, modelExists },
       { allowSelfRepair },
     )
   } catch (error) {
     if (cause) {
       return { kind: "cancelled", cause }
+    }
+    if (error instanceof LockHeldError) {
+      return busyRefusal(asRefusal(errorMessage(error)))
     }
     journalFailure("run admission", error)
     return { kind: "failed", error }
@@ -163,32 +165,6 @@ async function announceSupersededSnapshot(
     await notifier(api, invokingSessionID, undefined, signal).progress(notice)
   } catch (error) {
     log(`could not announce a superseded makina snapshot: ${errorMessage(error)}`)
-  }
-}
-
-/**
- * Run `start` holding the plan's admission lock, so the dashboard shows the plan starting and a second
- * start is refused until the run lock exists or the start ends; another live admission refuses this one.
- */
-async function startHoldingAdmission(
-  dependencies: RunDependencies,
-  start: () => Promise<FactoryStart>,
-  options?: { allowSelfRepair?: boolean },
-): Promise<FactoryStart> {
-  const { root, plan } = dependencies
-  let release: () => Promise<void>
-  try {
-    release = await acquireAdmissionLock(root, plan.slug, options)
-  } catch (error) {
-    if (error instanceof LockHeldError) {
-      return busyRefusal(asRefusal(errorMessage(error)))
-    }
-    throw error
-  }
-  try {
-    return await start()
-  } finally {
-    await release()
   }
 }
 

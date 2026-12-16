@@ -2844,10 +2844,12 @@ That plan costs no attempt. Run `/makina-implement` again once it is free.
 A continuous watch waits and tries again on a later pass.
 
 **One plan in flight.** With request delivery a plan does not start or resume
-while another plan of the repository is in review or running. This includes
-every worktree registered with Git. The refusal names the plan, its checkout
-if different, and its request if open. The next plan starts after that request
-is merged. Auto mode ends after a delivery with one notice naming the
+while another plan of the repository is starting, running or in review. This
+includes every worktree registered with Git. When two plans start together,
+the first to claim admission proceeds to preflight and the other is refused.
+The refusal names the plan, its checkout if different, and its request if
+open. The next plan starts after that request is merged. Auto mode ends
+after a delivery with one notice naming the
 request, starts nothing more while it is open, and `/makina-implement <slug>`
 looks at the request once it is merged. Local delivery keeps none of these
 limits.
