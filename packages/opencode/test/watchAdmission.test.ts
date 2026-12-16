@@ -1,7 +1,9 @@
 import { afterEach, expect, test } from "bun:test"
-import { loadCheckpoint } from "@makina/core/checkpoint.ts"
+import { loadCheckpoint, saveCheckpoint } from "@makina/core/checkpoint.ts"
+import { acquireLock } from "@makina/core/checkpointLock.ts"
 import { stopRequestReason } from "@makina/core/checkpointStop.ts"
 import { planStart } from "@makina/core/modeRuns.ts"
+import { baseCheckpoint } from "@makina/core/test/checkpointFixtures.ts"
 import { dependencies, supervisionOf } from "@makina/core/test/pluginSelfRepairFixture.ts"
 import { required } from "@makina/core/test/required.ts"
 import { pollUntil, within } from "@makina/core/test/timing.ts"
@@ -19,6 +21,38 @@ import {
 } from "./watchHarness.ts"
 
 afterEach(cleanUpCommandFixtures)
+
+test("a reload while waiting for an external run keeps the watch from resuming it after it stops", async () => {
+  await repository()
+  const saved = baseCheckpoint(root, { slug: RESULT_SLUG })
+  const release = await acquireLock(root, RESULT_SLUG)
+  try {
+    await saveCheckpoint(root, { ...saved, phase: "stopping" })
+    const probe = await startWatch()
+    try {
+      expect(await pollUntil(() => probe.waits > 0, WATCH_POLLS)).toBe(true)
+      expect(probe.notices.join("\n")).toContain(`${RESULT_SLUG} is stopping`)
+      expect(probe.starts).toEqual([])
+    } finally {
+      await unloadWatch(probe)
+    }
+    await saveCheckpoint(root, saved)
+  } finally {
+    await release()
+  }
+  const { history } = required(await watchRecord(), "saved watch")
+  expect(history).toEqual({ [RESULT_SLUG]: null })
+  const resumed = await startWatch({}, { history })
+  try {
+    expect(await pollUntil(() => resumed.waits > 0, WATCH_POLLS)).toBe(true)
+    expect(resumed.notices.join("\n")).toContain(
+      `${RESULT_SLUG} is stopped and needs your decision`,
+    )
+    expect(resumed.starts).toEqual([])
+  } finally {
+    await stopWatch(resumed)
+  }
+})
 
 test("a start that throws when unloaded before admission leaves the saved watch free to try again", async () => {
   await repository()

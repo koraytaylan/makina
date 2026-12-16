@@ -56,6 +56,13 @@ export const CHECKPOINT_PHASES = [
   "review",
 ] as const
 
+/** Checkpoint phases a run holds only while its owner is live. */
+export const ACTIVE_RUN_PHASES: ReadonlySet<Checkpoint["phase"]> = new Set([
+  "running",
+  "stopping",
+  "integrating",
+])
+
 /** Resumable task lifecycle and retry counters within a run's gitignored checkpoint. */
 /** One review round's delivered scope verdicts and the key of the inputs they were judged under. */
 export interface ReviewRoundVerdicts {

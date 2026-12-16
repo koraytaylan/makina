@@ -1,8 +1,9 @@
-/** Focused tests verifying `watchStep` deduplicates plan reads across one pass. */
+/** Plan reads, run observation and admission across passes of one watch. */
 import { afterEach, expect, spyOn, test } from "bun:test"
 import { writeFile } from "node:fs/promises"
 import { join } from "node:path"
 import { backgroundRunKey } from "../src/backgroundRun.ts"
+import { runLockPath, saveCheckpoint } from "../src/checkpoint.ts"
 import { acquireAdmissionLock, acquireLock, acquireSelfRepairLock } from "../src/checkpointLock.ts"
 import { writeFactoryConfigText } from "../src/config.ts"
 import type { DashboardPlan } from "../src/dashboardTypes.ts"
@@ -16,6 +17,7 @@ import { PluginLifetime } from "../src/pluginLifetime.ts"
 import { trackRunEnding } from "../src/supervisedRuns.ts"
 import { watchStep } from "../src/watchPass.ts"
 import type { WatchSession } from "../src/watchSession.ts"
+import { baseCheckpoint, plantStaleOwnerlessLock } from "./checkpointFixtures.ts"
 import { parsedLines } from "./configRefusal.ts"
 import { seedPermissionPlan } from "./dashboardFixtures.ts"
 import { initTestRepository, scratchDirectories } from "./execution.ts"
@@ -61,6 +63,86 @@ test("the watch waits for a second manual run of the same plan before intake and
   expect(await manual("halted")).toEqual({ kind: "halted", slug })
   expect(source).not.toHaveBeenCalled()
   expect([...session.attempted]).toEqual([slug])
+})
+
+test.each(["local", "external"] as const)(
+  "the watch waits for each %s run of a plan and leaves it stopped after settlement",
+  async (owner) => {
+    const root = await scratch()
+    await initTestRepository(root)
+    await seedPermissionPlan(root)
+    const slug = "0001-partial"
+    const session = watchSessionFixture(root)
+    const save = spyOn(session, "saveHistory")
+    const start = spyOn(session.ports, "start")
+    const watch = { ...session, mode: { ...session, start, stop: session.control.signal } }
+    const expected = {
+      local: { kind: "next" },
+      external: { kind: "wait", reason: `${slug} is already running` },
+    }
+    const manual = async () => {
+      const release = await acquireLock(root, slug)
+      const run = Promise.withResolvers<RunEnding>()
+      try {
+        await saveCheckpoint(root, baseCheckpoint(root, { slug, phase: "running" }))
+        const waiting = Promise.withResolvers<void>()
+        if (owner === "local") {
+          trackRunEnding(backgroundRunKey(root, slug), run.promise)
+          spyOn(watch.notify, "notice").mockImplementationOnce(() => {
+            waiting.resolve()
+            return Promise.resolve()
+          })
+        }
+        const step = watchStep(watch)
+        await within(Promise.race([waiting.promise, step]), "watch observes the manual run")
+        await saveCheckpoint(root, baseCheckpoint(root, { slug }))
+        await release()
+        run.resolve("unfinished")
+        expect(await within(step, "manual run stopped")).toEqual(expected[owner])
+      } finally {
+        await release()
+        run.resolve("unfinished")
+      }
+      expect(await watchStep(watch)).toMatchObject({
+        kind: "wait",
+        reason: expect.stringContaining(`${slug} is stopped and needs your decision`),
+      })
+    }
+    await manual()
+    await manual()
+    expect(start).not.toHaveBeenCalled()
+    expect([...watch.attempted]).toEqual([slug])
+    expect(save).toHaveBeenCalledTimes(1)
+  },
+)
+
+test("a competing admission and an unverified lock leave an interrupted plan eligible", async () => {
+  const root = await scratch()
+  await initTestRepository(root)
+  await seedPermissionPlan(root)
+  const slug = "0001-partial"
+  const watch = watchSessionFixture(root)
+  await saveCheckpoint(root, baseCheckpoint(root, { slug, phase: "running" }))
+  const save = spyOn(watch, "saveHistory")
+  const releaseAdmission = await acquireAdmissionLock(root, slug)
+  try {
+    expect(await watchStep(watch)).toEqual({ kind: "wait", reason: `${slug} is already starting` })
+    const release = await acquireLock(root, slug)
+    try {
+      expect(await watchStep(watch)).toEqual({ kind: "wait", reason: `${slug} is already running` })
+    } finally {
+      await release()
+    }
+  } finally {
+    await releaseAdmission()
+  }
+  await plantStaleOwnerlessLock(runLockPath(root, slug))
+  expect(await watchStep(watch)).toMatchObject({
+    kind: "wait",
+    reason: expect.stringContaining(`${slug} may be running; its lock cannot be verified`),
+  })
+  expect(watch.attempted.size).toBe(0)
+  expect(save).not.toHaveBeenCalled()
 })
 
 test("idle watchStep pass loads dashboard plans only once across underway check, review check, and target selection", async () => {

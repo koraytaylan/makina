@@ -7,11 +7,13 @@
 
 import { awaitUnderwayRun, plansForPass, underwayReason } from "./autoModeUnderway.ts"
 import { doublingBackoffMs, MAX_TRACKER_RETRY_MS } from "./backoff.ts"
+import { admissionIsLive } from "./checkpointLock.ts"
+import { ACTIVE_RUN_PHASES } from "./checkpointTypes.ts"
 import { IMPLEMENT_COMMAND_NAME } from "./commandText.ts"
 import { compareCodeUnits } from "./compare.ts"
 import { loadFactoryConfig } from "./config.ts"
 import { loadDashboardPlans, readPlanCheckpoint } from "./dashboard.ts"
-import { observeRunState } from "./dashboardRun.ts"
+import { executionRunsTasks, observeRunState } from "./dashboardRun.ts"
 import { type DashboardPlan, RUN_STATE_LABELS } from "./dashboardTypes.ts"
 import { inFlightRefusal } from "./deliveryInFlight.ts"
 import type { DeliveryRecord } from "./deliveryRecord.ts"
@@ -121,9 +123,26 @@ async function named<T>(what: string, work: () => Promise<T>): Promise<T> {
   }
 }
 
-/** The plans as the dashboard reads them now. */
-function readPlans({ root, planPoll }: WatchSession): Promise<DashboardPlan[]> {
-  return named("read the plans", () => loadDashboardPlans(root, "schedule", planPoll))
+/**
+ * Remember live runs before waiting, even across a reload or when another process owns them.
+ * Admission can hold the run lock over an abandoned checkpoint before settling it.
+ */
+async function readPlans(watch: WatchSession): Promise<DashboardPlan[]> {
+  const { root, planPoll, attempted } = watch
+  const plans = await named("read the plans", () => loadDashboardPlans(root, "schedule", planPoll))
+  const active = plans.filter(
+    (plan) =>
+      !attempted.has(plan.slug) &&
+      executionRunsTasks(plan.execution) &&
+      plan.checkpoint !== undefined &&
+      ACTIVE_RUN_PHASES.has(plan.checkpoint.phase),
+  )
+  await forEachSequentially(active, async ({ slug }) => {
+    if (!(await admissionIsLive(root, slug))) {
+      await recordAttempt(watch, slug)
+    }
+  })
+  return plans
 }
 
 /** The plans in review among `plans`, oldest plan first. */

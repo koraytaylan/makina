@@ -3026,8 +3026,10 @@ Each pass reads the settings and the plans again, then does the first of these
 that applies:
 
 1. **Waits for a run already under way** that it did not start, such as a run
-   a plugin load resumed or one you started yourself. It waits even if it
-   already waited for an earlier run of the same plan.
+   a plugin load resumed or one you started yourself. When the watch sees a
+   plan running, even in another process, it counts that plan as tried. If
+   the run stops or fails, the watch leaves it for you, even after a reload.
+   It still waits for each new run you start for the same plan.
 2. **Looks at every plan in review**, oldest plan first, as
    `/makina-implement <plan>` does: a merged request is landed, a closed one
    stops its run, changes a reviewer requested start a feedback round, and
@@ -3050,9 +3052,9 @@ that applies:
    request was closed while the run was stopped, the watch's resume finds it:
    that start stops on the close, says so, and the plan is left from then on.
    With request delivery, a plan that cannot start because another plan's run
-   is live is not tried: the watch waits and looks again. A competing start,
-   run or repair that takes the lock after the watch chooses a plan also
-   leaves the plan eligible for a later pass.
+   is live is not tried: the watch waits and looks again. Losing the lock
+   to a competing start, run or repair also leaves the plan eligible unless
+   the watch sees a run under way on a later pass.
 4. **Takes one step for the tracker**, when `[source]` names GitHub, GitLab, Azure DevOps or Jira:
    it records completion, continues an item in progress, or reads the
    next eligible item (see [How a tracker

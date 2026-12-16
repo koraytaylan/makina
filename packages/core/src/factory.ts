@@ -3,7 +3,7 @@ import { dirname, join } from "node:path"
 import { clearAutoResumeMarker } from "./backgroundRun.ts"
 import { loadCheckpoint, saveCheckpoint, slugDir } from "./checkpoint.ts"
 import { acquireAdmissionLock, acquireLock, underLockGuard } from "./checkpointLock.ts"
-import type { Checkpoint } from "./checkpointTypes.ts"
+import { ACTIVE_RUN_PHASES, type Checkpoint } from "./checkpointTypes.ts"
 import { applyFactoryConfig } from "./config.ts"
 import { inFlightRefusal } from "./deliveryInFlight.ts"
 import { failAfterCleanup } from "./dispose.ts"
@@ -234,13 +234,6 @@ async function outcomeNotes(
   }
   return `${warningText}${releaseNote}`
 }
-
-/** Checkpoint phases a run holds only while its owner is live. */
-const ACTIVE_RUN_PHASES: ReadonlySet<Checkpoint["phase"]> = new Set([
-  "running",
-  "stopping",
-  "integrating",
-])
 
 /** The stop cause recorded for a run whose host process ended before it settled. */
 const ABANDONED_RUN_CAUSE = "interrupted: the host process ended before the run settled"
