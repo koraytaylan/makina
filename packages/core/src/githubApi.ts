@@ -7,7 +7,7 @@ import {
   USER_AGENT_HEADER,
   X_GITHUB_API_VERSION_HEADER,
 } from "./externalKeys.ts"
-import { listWithEtag } from "./githubListingCache.ts"
+import { GITHUB_PAGE_SIZE, listWithEtag } from "./githubListingCache.ts"
 import {
   DEFAULT_HTTP_LIMITS,
   type HttpLimits,
@@ -85,9 +85,6 @@ const PUBLIC_HOST = "github.com"
 const GITHUB_MEDIA_TYPE = "application/vnd.github+json"
 /** The user agent GitHub requires; generic, with no name or contact. */
 const GITHUB_USER_AGENT = "makina"
-/** Entries per listing page: GitHub's maximum `per_page`. */
-const GITHUB_PAGE_SIZE = 100
-
 /** `owner/name`: an account login, then a repository name other than `.` or `..`. */
 const REPOSITORY_PATTERN =
   /^(?<owner>[A-Za-z0-9][A-Za-z0-9-]{0,38})\/(?<name>[A-Za-z0-9._-]{1,100})$/u

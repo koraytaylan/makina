@@ -3,11 +3,17 @@ import { boundedTtlCache } from "./hostRegistry.ts"
 import { NOT_MODIFIED_STATUS } from "./httpAttempt.ts"
 import {
   type HttpLimits,
+  MAX_SERVICE_PAGES,
   type ServiceReply,
   type ServiceRequest,
   serviceRemainingPages,
   serviceRequest,
 } from "./httpClient.ts"
+
+/** Entries per listing page: GitHub's maximum `per_page`. */
+const GITHUB_PAGE_SIZE = 100
+/** Entries in a GitHub listing within the client's page cap. */
+const MAX_GITHUB_LISTING_ITEMS = MAX_SERVICE_PAGES * GITHUB_PAGE_SIZE
 
 /** Maximum cached conditional GET listings kept in memory. */
 const MAX_ETAG_LISTINGS = 512
@@ -69,4 +75,4 @@ async function listWithEtag(
   }
 }
 
-export { listWithEtag }
+export { GITHUB_PAGE_SIZE, listWithEtag, MAX_GITHUB_LISTING_ITEMS }

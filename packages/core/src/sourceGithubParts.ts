@@ -10,8 +10,10 @@
  * sub-issue is listed with its own title for the same reason. A sub-issue the conditions do not
  * select is still never an item of its own.
  */
-import { type GithubApi, type GithubListing, replyRecord } from "./githubApi.ts"
+import { type GithubApi, type GithubListing, malformedReply, replyRecord } from "./githubApi.ts"
+import { NOT_FOUND_STATUS } from "./httpAttempt.ts"
 import { HttpRequestError } from "./httpRequestError.ts"
+import { issueSelected } from "./sourceFilter.ts"
 import {
   issueReply,
   type RepliedIssue,
@@ -19,6 +21,7 @@ import {
   repliedOpen,
   subIssueCount,
 } from "./sourceGithubIssue.ts"
+import type { IssueFilter } from "./types.ts"
 import type { WorkItem, WorkItemPart } from "./workSource.ts"
 
 /** Sub-issues a refusal names before it counts the rest. */
@@ -175,4 +178,71 @@ function withoutSelectedSubIssues(selected: readonly RepliedIssue[]): RepliedIss
   return selected.filter((issue) => issue.parent === undefined || !addresses.has(issue.parent))
 }
 
-export { inRepositoryOf, itemWithParts, MAX_NAMED_SUB_ISSUES, withoutSelectedSubIssues }
+/** The parent of a sub-issue in this repository, given as a key for the configured API. */
+function sameRepositoryParent(issue: RepliedIssue): { address: string; key: string } | undefined {
+  if (issue.parent === undefined) {
+    return undefined
+  }
+  if (issue.repository === undefined) {
+    throw malformedReply(`issue #${issue.key}`, "the sub-issue's repository")
+  }
+  const prefix = `${issue.repository}/issues/`
+  if (issue.parent.startsWith(prefix)) {
+    return { address: issue.parent, key: issue.parent.slice(prefix.length) }
+  }
+  return undefined
+}
+
+/** Read a parent by key and verify the reply identifies the referenced issue before selecting it. */
+async function parentSelected(
+  api: GithubApi,
+  filter: IssueFilter,
+  { address, key }: { readonly address: string; readonly key: string },
+  signal: AbortSignal | undefined,
+): Promise<boolean> {
+  const reply = await issueReply(api, key, signal)
+  const subject = `parent issue #${key}`
+  const parent = repliedIssue(reply, subject)
+  if (parent === undefined || parent.address !== address) {
+    throw malformedReply(subject, "the referenced parent issue")
+  }
+  return repliedOpen(reply, subject) && issueSelected(filter, parent.facts)
+}
+
+/** A single issue must pass the same gate as a listed issue. A missing parent cannot establish eligibility. */
+async function namedSelection(
+  api: GithubApi,
+  filter: IssueFilter,
+  signal: AbortSignal | undefined,
+  only: string,
+): Promise<readonly RepliedIssue[]> {
+  let reply: unknown
+  try {
+    reply = await issueReply(api, only, signal)
+  } catch (error) {
+    if (error instanceof HttpRequestError && error.status === NOT_FOUND_STATUS) {
+      return []
+    }
+    throw error
+  }
+  const subject = `issue #${only}`
+  const issue = repliedIssue(reply, subject)
+  if (issue === undefined || !repliedOpen(reply, subject) || !issueSelected(filter, issue.facts)) {
+    return []
+  }
+  const parent = sameRepositoryParent(issue)
+  if (parent !== undefined && (await parentSelected(api, filter, parent, signal))) {
+    return []
+  }
+  return [issue]
+}
+
+export {
+  inRepositoryOf,
+  itemWithParts,
+  MAX_NAMED_SUB_ISSUES,
+  namedSelection,
+  parentSelected,
+  sameRepositoryParent,
+  withoutSelectedSubIssues,
+}

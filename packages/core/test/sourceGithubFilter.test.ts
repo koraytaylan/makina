@@ -1,11 +1,18 @@
 import { expect, test } from "bun:test"
 import { errorMessage } from "../src/errorMessage.ts"
-import { HTML_URL_KEY, PER_PAGE_KEY } from "../src/externalKeys.ts"
+import {
+  HTML_URL_KEY,
+  LINK_HEADER,
+  PARENT_ISSUE_URL_KEY,
+  PER_PAGE_KEY,
+  REPOSITORY_URL_KEY,
+} from "../src/externalKeys.ts"
+import { MAX_GITHUB_LISTING_ITEMS } from "../src/githubListingCache.ts"
 import { MAX_SERVICE_PAGES } from "../src/httpClient.ts"
 import { githubSource } from "../src/sourceGithub.ts"
 import type { IssueFilter } from "../src/types.ts"
 import { type FakeGithub, withFakeGithub } from "./fakeGithub.ts"
-import { FAST_LIMITS, jsonReply, rejectionOf, withService } from "./httpServer.ts"
+import { FAST_LIMITS, jsonReply, OK, rejectionOf, withService } from "./httpServer.ts"
 
 const REPOSITORY = "octo/widgets"
 const TOKEN = "test-token"
@@ -137,6 +144,95 @@ test("a listing cut at the page cap answers its oldest issues when GitHub was as
   await withIssuesPastTheCap(async (github) => {
     const oldest = Array.from({ length: MAX_SERVICE_PAGES }, (_unused, index) => `Old ${index}`)
     expect(await titles(github, { labels: ["makina"] })).toEqual(oldest)
+  })
+})
+
+test("a truncated listing checks a shared parent once and agrees with named selection", async () => {
+  await withIssuesPastTheCap(async (github) => {
+    const first = 1
+    const second = 2
+    const parent = MAX_SERVICE_PAGES + 1
+    github.issue(first).parent = parent
+    github.issue(second).parent = parent
+    github.addIssue({ title: "Another issue beyond the cap", labels: ["makina"] })
+    const source = githubSource(github.connection, { labels: ["makina"] }, LIMITS)
+    const listed = () => source.items(undefined, { includeParts: false })
+    const named = () => source.items(undefined, { only: String(first), includeParts: false })
+    const children = [String(first), String(second)]
+    const parentPath = `/repos/${REPOSITORY}/issues/${parent}`
+    const parentReads = () => github.requests.filter((request) => request.path === parentPath)
+    const safeKeys = (await listed()).map((item) => item.key)
+    expect(safeKeys).toHaveLength(MAX_SERVICE_PAGES - children.length)
+    expect(safeKeys.filter((key) => children.includes(key))).toEqual([])
+    expect(parentReads()).toHaveLength(1)
+    expect(await named()).toEqual([])
+    const readsBeforeRelabelling = parentReads().length
+    github.issue(parent).labels = []
+    expect(
+      (await listed()).map((item) => item.key).filter((key) => children.includes(key)),
+    ).toEqual(children)
+    expect(parentReads()).toHaveLength(readsBeforeRelabelling + 1)
+    expect((await named()).map((item) => item.key)).toEqual([String(first)])
+    github.issue(parent).labels = ["makina"]
+    github.closeIssue(parent)
+    expect(
+      (await listed()).map((item) => item.key).filter((key) => children.includes(key)),
+    ).toEqual(children)
+    expect((await named()).map((item) => item.key)).toEqual([String(first)])
+  })
+})
+
+test("a truncated listing with too many missing parents makes no parent requests", async () => {
+  const issuePath = `/repos/${REPOSITORY}/issues`
+  await withService(
+    (request, service) => {
+      const url = new URL(request.url)
+      const page = Number(url.searchParams.get("page") ?? "1")
+      const repository = service.url(`/repos/${REPOSITORY}`)
+      let items: unknown[] = []
+      if (page === 1) {
+        items = Array.from({ length: MAX_GITHUB_LISTING_ITEMS + 1 }, (_unused, index) => ({
+          number: index + 1,
+          title: "Child",
+          body: null,
+          [HTML_URL_KEY]: service.url(`/issue/${index + 1}`),
+          [REPOSITORY_URL_KEY]: repository,
+          [PARENT_ISSUE_URL_KEY]: `${repository}/issues/${index + MAX_GITHUB_LISTING_ITEMS + 2}`,
+          labels: ["makina"],
+          assignees: [],
+        }))
+      }
+      return jsonReply(items, OK, {
+        [LINK_HEADER]: `<${service.url(issuePath)}?page=${page + 1}>; rel="next"`,
+      })
+    },
+    async (service) => {
+      const source = githubSource(
+        { apiUrl: service.url(""), repository: REPOSITORY, token: TOKEN },
+        { labels: ["makina"] },
+        LIMITS,
+      )
+      await expect(source.items(undefined, { includeParts: false })).rejects.toThrow(
+        `GitHub listed more than ${MAX_GITHUB_LISTING_ITEMS} distinct missing parents`,
+      )
+      expect(service.requests).toHaveLength(MAX_SERVICE_PAGES)
+      expect(service.requests.every(({ target }) => target.startsWith(`${issuePath}?`))).toBe(true)
+    },
+  )
+})
+
+test("a truncated listing fails closed when GitHub will not identify the missing parent", async () => {
+  await withIssuesPastTheCap(async (github) => {
+    const child = 1
+    const missing = MAX_SERVICE_PAGES + 2
+    github.issue(child).parent = missing
+    const source = githubSource(github.connection, { labels: ["makina"] }, LIMITS)
+    const failure = await rejectionOf(
+      source.items(undefined, { includeParts: false }),
+      "the missing parent",
+    )
+    expect(errorMessage(failure)).toContain(`GET /repos/${REPOSITORY}/issues/${missing} with 404`)
+    expect(new Set(github.requests.map((request) => request.method))).toEqual(new Set(["GET"]))
   })
 })
 

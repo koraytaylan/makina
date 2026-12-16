@@ -1901,7 +1901,10 @@ number and title, nothing more. Nothing is planned or cut up; see
   ```
 
 - A sub-issue that the filter also selects is never taken as an item of its own
-  while its parent issue is selected: it is that item's part.
+  while its parent issue is selected. If the listing reaches its page limit,
+  makina checks each missing parent in the same repository once per listing.
+  If GitHub cannot identify a required parent, intake waits and reports the
+  failure.
 - If GitHub's sub-issue count and listing disagree, or the listing repeats a
   sub-issue, makina refreshes both once. If the problem persists, intake waits
   before taking the item and reports the issue number and counts. Check that

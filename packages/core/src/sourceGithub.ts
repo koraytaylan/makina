@@ -8,21 +8,26 @@ import {
   type GithubConnection,
   githubApi,
   githubKeyNumber,
-  malformedReply,
   replyInteger,
   replyRecord,
   replyString,
   truncatedListing,
 } from "./githubApi.ts"
+import { MAX_GITHUB_LISTING_ITEMS } from "./githubListingCache.ts"
 import { reloadSafeRegistry } from "./hostRegistry.ts"
-import { NOT_FOUND_STATUS } from "./httpAttempt.ts"
 import type { HttpLimits } from "./httpClient.ts"
 import { HttpRequestError } from "./httpRequestError.ts"
 import { isPlainRecord, isPositiveSafeInteger } from "./record.ts"
 import { mapBounded } from "./sequential.ts"
 import { issueSelected, labelQuery, queryableFilter } from "./sourceFilter.ts"
-import { issueReply, type RepliedIssue, repliedIssue, repliedOpen } from "./sourceGithubIssue.ts"
-import { itemWithParts, withoutSelectedSubIssues } from "./sourceGithubParts.ts"
+import { type RepliedIssue, repliedIssue } from "./sourceGithubIssue.ts"
+import {
+  itemWithParts,
+  namedSelection,
+  parentSelected,
+  sameRepositoryParent,
+  withoutSelectedSubIssues,
+} from "./sourceGithubParts.ts"
 import {
   type DependenciesState,
   itemIssue,
@@ -103,12 +108,51 @@ async function resolveMilestone(
   return { kind: "missing" }
 }
 
+/** A truncated list cannot establish that an omitted same-repository parent is ineligible. */
+async function checkOmittedParents(
+  api: GithubApi,
+  filter: IssueFilter,
+  candidates: readonly RepliedIssue[],
+  { listed, signal }: { listed: readonly RepliedIssue[]; signal: AbortSignal | undefined },
+): Promise<RepliedIssue[]> {
+  const addresses = new Set(listed.flatMap((issue) => issue.address ?? []))
+  const missing = new Map(
+    candidates.flatMap((issue) => {
+      const parent = sameRepositoryParent(issue)
+      if (parent === undefined || addresses.has(parent.address)) {
+        return []
+      }
+      return [[parent.address, parent] as const]
+    }),
+  )
+  if (missing.size > MAX_GITHUB_LISTING_ITEMS) {
+    throw new HttpRequestError(
+      "GitHub",
+      "malformed",
+      `GitHub listed more than ${MAX_GITHUB_LISTING_ITEMS} distinct missing parents of selected issues, so their eligibility cannot be checked`,
+    )
+  }
+  const selected = await mapBounded(
+    [...missing.values()],
+    READ_CONCURRENCY,
+    async (parent, _index, bound) =>
+      [parent.address, await parentSelected(api, filter, parent, bound)] as const,
+    { ...(signal !== undefined && { parent: signal }) },
+  )
+  const selectedParents = new Map(selected)
+  return candidates.filter(
+    (issue) => issue.parent === undefined || selectedParents.get(issue.parent) !== true,
+  )
+}
+
 /**
  * The open issues `filter` selects, oldest first, within the client's page cap. GitHub is asked for
  * the labels, the assignee and the resolved milestone number; every condition is checked again on
- * each issue it returns. A selected issue that is a sub-issue of another selected one is that one's part, not an item.
+ * each issue it returns. A selected parent's sub-issues are its parts, even when the listing's
+ * page cap omits the parent.
  * @throws {HttpRequestError} When the listing stops at the page cap and the filter holds a title, or
- * a milestone could not be resolved because the milestones listing hit the page cap.
+ * a milestone could not be resolved because the milestones listing hit the page cap, or a missing
+ * parent's selection cannot be checked.
  */
 async function listedSelection(
   api: GithubApi,
@@ -139,55 +183,14 @@ async function listedSelection(
   if (truncated && (filter.title !== undefined || milestoneResolution?.kind === "truncated")) {
     throw truncatedListing(LISTING)
   }
-  const selected = items.flatMap((value) => {
-    const issue = repliedIssue(value, LISTING)
-    if (issue === undefined || !issueSelected(filter, issue.facts)) {
-      return []
-    }
-    return [issue]
-  })
-  return withoutSelectedSubIssues(selected)
-}
-
-/** A single issue must pass the same gate as a listed issue. A missing parent cannot establish eligibility. */
-async function namedSelection(
-  api: GithubApi,
-  filter: IssueFilter,
-  signal: AbortSignal | undefined,
-  only: string,
-): Promise<readonly RepliedIssue[]> {
-  let reply: unknown
-  try {
-    reply = await issueReply(api, only, signal)
-  } catch (error) {
-    if (error instanceof HttpRequestError && error.status === NOT_FOUND_STATUS) {
-      return []
-    }
-    throw error
+  const listed = items.flatMap((value) => repliedIssue(value, LISTING) ?? [])
+  const candidates = withoutSelectedSubIssues(
+    listed.filter((issue) => issueSelected(filter, issue.facts)),
+  )
+  if (!truncated) {
+    return candidates
   }
-  const issue = repliedIssue(reply, LISTING)
-  if (issue === undefined || !repliedOpen(reply, LISTING) || !issueSelected(filter, issue.facts)) {
-    return []
-  }
-  if (issue.parent === undefined) {
-    return [issue]
-  }
-  if (issue.repository === undefined) {
-    throw malformedReply(LISTING, "the sub-issue's repository")
-  }
-  const prefix = `${issue.repository}/issues/`
-  if (!issue.parent.startsWith(prefix)) {
-    return [issue]
-  }
-  const parentReply = await issueReply(api, issue.parent.slice(prefix.length), signal)
-  const parent = repliedIssue(parentReply, LISTING)
-  if (parent === undefined || parent.address !== issue.parent) {
-    throw malformedReply(LISTING, "the sub-issue's parent")
-  }
-  if (repliedOpen(parentReply, LISTING) && issueSelected(filter, parent.facts)) {
-    return []
-  }
-  return [issue]
+  return await checkOmittedParents(api, filter, candidates, { listed, signal })
 }
 
 /** Both selection paths retain issue metadata so only a taken item needs hydration. */
