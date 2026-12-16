@@ -2320,7 +2320,10 @@ waiting for another verification from waiting for a free gate slot.
 
 At admission, the model announcement includes the plan's automatic task count,
 dependency waves, task and integration check counts, and how many of those
-checks use whole-checkout inputs. It flags commands shared across tasks.
+checks use whole-checkout inputs. It counts grouped duplicates and checks
+with automatic fixes, and flags commands shared across tasks. It also shows
+the configured concurrency and correction limits and the maximum number
+of intermediate sweeps for the remaining tasks before retries or amendments.
 These are plan totals for one pass. Reuse, retries and resumed work change
 how many commands run. For tracker work, the item reader is asked to choose
 the cheapest meaningful baseline because every task must pass it.

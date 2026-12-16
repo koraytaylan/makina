@@ -96,6 +96,11 @@ test(
     expect(models[0]).toContain("Plan totals (tasks 2, dependency waves 2, task checks")
     expect(models[0]).toContain("integration checks")
     expect(models[0]).toContain("whole-checkout inputs")
+    expect(models[0]).toContain("intermediate sweeps up to 0")
+    expect(models[0]).toContain("task concurrency")
+    expect(models[0]).toContain("gate slots")
+    expect(models[0]).toContain("in-place corrections")
+    expect(models[0]).toContain("automatic fixes 0")
     // Every role is pinned before dispatch, so no role is announced as unresolved.
     expect(models[0]).not.toContain("inherited")
     expect(activity).toContainEqual(

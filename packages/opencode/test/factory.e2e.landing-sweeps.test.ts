@@ -103,6 +103,8 @@ test(
     h.config.gates.push(NOTICE_GATE)
     expect(await h.run(), h.logs.join("\n")).toStartWith("completed:")
     expect(corrections).toBe(1)
+    const notices = h.api.activity.map((entry) => entry.description).join("\n")
+    expect(notices).toContain("intermediate sweeps up to 1 with 1 check")
     // The correction stood before the second task landed, so that task forked from a passing tree.
     const corrected = logged(h.logs, "plan gates after a landing passed")
     expect(corrected).toBeGreaterThan(-1)

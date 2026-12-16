@@ -1,4 +1,5 @@
 import { attemptRecordDirectory, recordNote, writeAttemptRecord } from "./attemptRecord.ts"
+import { countOf } from "./countText.ts"
 import { indexNodes, resolveNodes } from "./dashboardWaveGraph.ts"
 import { inFlightRefusal } from "./deliveryInFlight.ts"
 import { asRefusal, errorMessage } from "./errorMessage.ts"
@@ -13,7 +14,13 @@ import {
   implementationPrecheck,
 } from "./feasibilityAdmission.ts"
 import { configuredModelIssue } from "./feasibilityModels.ts"
-import { acceptanceChecks, finalSweepChecks } from "./planChecks.ts"
+import {
+  finalSweepChecks,
+  landingChecks,
+  pendingTasks,
+  sweepChecks,
+  taskChecks,
+} from "./planChecks.ts"
 import { INTEGRATION_CHECKOUT_NAME } from "./planFrontmatter.ts"
 import { resolveRoleModels } from "./roleModels.ts"
 import { parentAbortCause } from "./runControl.ts"
@@ -49,13 +56,24 @@ function busyRefusal(message: string): AdmissionRefusal {
 function planTotals({ plan, config }: FactoryDeps): string {
   const tasks = plan.tasks.filter((task) => !task.gated)
   const waves = resolveNodes(indexNodes(plan.tasks))
-  const byTask = tasks.map((task) => acceptanceChecks(task, config))
-  const checks = byTask.flat()
-  const { gates } = finalSweepChecks(plan, config)
-  const whole = [...checks, ...gates].filter((gate) => gate.inputs === undefined).length
+  const sweeps = tasks.map((task) => sweepChecks(taskChecks(task, config)))
+  const checks = sweeps.flatMap((sweep) => sweep.gates)
+  const { gates, repeats } = finalSweepChecks(plan, config)
+  const shared = repeats.length + sweeps.flatMap((sweep) => sweep.repeats).length
+  const all = [...checks, ...gates]
+  const whole = all.filter((gate) => gate.inputs === undefined).length
+  const fixes = all.filter((gate) => gate.fix).length
+  let early = 0
+  let extra = 0
+  if (config.planGateSeconds > 0) {
+    early = landingChecks(plan, config).gates.length
+    if (early > 0) {
+      extra = Math.max(0, pendingTasks(plan).length - 1)
+    }
+  }
   const commands = new Map<string, number>()
-  for (const taskChecks of byTask) {
-    for (const command of new Set(taskChecks.map((gate) => gate.command))) {
+  for (const sweep of sweeps) {
+    for (const command of new Set(sweep.gates.map((gate) => gate.command))) {
       commands.set(command, (commands.get(command) ?? 0) + 1)
     }
   }
@@ -64,7 +82,7 @@ function planTotals({ plan, config }: FactoryDeps): string {
   if (repeated > 1) {
     note = ` One check appears in ${repeated} tasks.`
   }
-  return `Plan totals (tasks ${tasks.length}, dependency waves ${waves}, task checks ${checks.length}, integration checks ${gates.length}, whole-checkout inputs ${whole}).${note}`
+  return `Plan totals (tasks ${tasks.length}, dependency waves ${waves}, task checks ${checks.length}, integration checks ${gates.length}, whole-checkout inputs ${whole}, duplicate checks grouped ${shared}, automatic fixes ${fixes}).${note} Limits (task concurrency ${config.concurrency}, gate slots ${config.gateSlots}, intermediate sweeps up to ${extra} with ${countOf(early, "check")} each, in-place corrections ${config.gateCorrections} per implementation session and ${config.gateCorrections} across plan gates).`
 }
 
 /** Make the resolved role models and a shared-reviewer blind spot visible before work starts. */
