@@ -107,7 +107,7 @@ async function awaitUnderwayRun(
   const { log, notify } = mode
   const say = (text: string): Promise<void> =>
     notify
-      .notice(text)
+      .notice(text, mode.signal)
       .catch((error: unknown) =>
         log(`${mode.name} could not say "${text}": ${errorMessage(error)}`),
       )
@@ -124,7 +124,7 @@ async function awaitUnderwayRun(
   }
   const plans = await read?.()
   const [run] = await underwayPlans(root, plans)
-  if (run === undefined) {
+  if (run === undefined || mode.signal.aborted) {
     return undefined
   }
   visited?.add(run.slug)

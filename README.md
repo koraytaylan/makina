@@ -3102,8 +3102,8 @@ reports an unchanged failure to the conversation once.
   stopped even while the chat is receiving the start or repair notice,
   with `/makina-watch stop` recorded as the cause unless the run
   already has a stop request. Landed work is preserved. A stopped watch stays
-  off. Stopping cancels pending notices from the current pass. The watch
-  still reports how it ended. With no watch running, `/makina-watch stop` turns off a watch that
+  off. Stopping the watch or auto mode cancels pending progress notices, including
+  the notice about waiting for another run. The mode still reports how it ended. With no watch running, `/makina-watch stop` turns off a watch that
   would have resumed at the next plugin load, or says that none is running.
   Stopping while startup locates the conversation cancels that resume too.
   If another watch replaced the saved record, startup leaves the replacement alone.

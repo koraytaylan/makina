@@ -145,6 +145,7 @@ async function startAutoImplement(
   }
   await notifier(dependencies.api, input.sessionId).notice(
     "Auto mode: reading the plans to choose the first one to implement.",
+    dependencies.lifetime.signal,
   )
   const { planFilter } = await loadFactoryConfig(input.root)
   const acquired = await acquireAutoControl(dependencies, input.root)
@@ -341,12 +342,12 @@ function runRemainingPlans(
       return REPEAT
     }
     await notify
-      .notice("Auto mode: reading the plans to choose the next one to implement.")
+      .notice("Auto mode: reading the plans to choose the next one to implement.", ended)
       .catch((error: unknown) => log(`${AUTO_MODE_NAME} could not say so: ${errorMessage(error)}`))
     const plans = await read()
     await tellLeftPlans(root, { filter: mode.planFilter, plans }, told, (reason) =>
       notify
-        .notice(`${AUTO_MODE_NAME}: ${reason}.`)
+        .notice(`${AUTO_MODE_NAME}: ${reason}.`, ended)
         .catch((error: unknown) =>
           log(`${AUTO_MODE_NAME} could not say so: ${errorMessage(error)}`),
         ),
@@ -359,7 +360,7 @@ function runRemainingPlans(
       return target
     }
     await notify
-      .notice(targetNotice(AUTO_MODE_NAME, target))
+      .notice(targetNotice(AUTO_MODE_NAME, target), ended)
       .catch((error: unknown) =>
         log(`${AUTO_MODE_NAME} could not announce ${target.slug}: ${errorMessage(error)}`),
       )

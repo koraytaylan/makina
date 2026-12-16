@@ -16,7 +16,7 @@ import {
 import { backgroundRunKey } from "@makina/core/backgroundRun.ts"
 import { loadDashboardPlans } from "@makina/core/dashboard.ts"
 import type { RunEnding } from "@makina/core/pluginContract.ts"
-import type { Notifier } from "@makina/core/sessionActivity.ts"
+import { type Notifier, notifier } from "@makina/core/sessionActivity.ts"
 import { trackAutoResumePass, trackRunEnding } from "@makina/core/supervisedRuns.ts"
 import { useDashboardFixtures, withDashboardState } from "@makina/core/test/dashboardFixtures.ts"
 import { scratchDirectories } from "@makina/core/test/execution.ts"
@@ -164,6 +164,63 @@ test("a halted run under way is answered as halted", async () => {
     slug: SLUG,
     ending: "halted",
   })
+})
+
+test("stopping during a plan scan announces and counts no new wait", async () => {
+  await repository()
+  const stop = new AbortController()
+  const run = Promise.withResolvers<RunEnding>()
+  const { notify, notices } = recordingNotifier()
+  const visited = new Set<string>()
+  trackRunEnding(backgroundRunKey(root, SLUG), run.promise)
+  try {
+    const result = await awaitUnderwayRun(
+      root,
+      visited,
+      { ...autoMode(notify), signal: stop.signal },
+      async () => {
+        const plans = await loadDashboardPlans(root, "schedule")
+        stop.abort()
+        return plans
+      },
+    )
+    expect(result).toBeUndefined()
+    expect(visited.size).toBe(0)
+    expect(notices).toEqual([])
+  } finally {
+    run.resolve("landed")
+  }
+})
+
+test("stopping a mode cancels its pending wait notice and leaves the other run alone", async () => {
+  await repository()
+  const stop = new AbortController()
+  const run = Promise.withResolvers<RunEnding>()
+  const delivery = Promise.withResolvers<void>()
+  const started = Promise.withResolvers<AbortSignal | undefined>()
+  trackRunEnding(backgroundRunKey(root, SLUG), run.promise)
+  const notify = notifier(
+    {
+      synthetic: (_input, options) => {
+        started.resolve(options?.signal)
+        return delivery.promise
+      },
+      prompt: () => Promise.reject(new Error("unexpected prompt")),
+    },
+    "parent",
+  )
+  const waiting = awaitUnderwayRun(root, undefined, { ...autoMode(notify), signal: stop.signal })
+  try {
+    const signal = await within(started.promise, "wait notice")
+    stop.abort()
+    expect(signal?.aborted).toBe(true)
+    expect(await within(waiting, "mode stop")).toBeUndefined()
+    expect(await underwayPlans(root)).toEqual([expect.objectContaining({ slug: SLUG })])
+  } finally {
+    delivery.resolve()
+    run.resolve("landed")
+    await within(waiting, "mode cleanup")
+  }
 })
 
 test("a stopped mode ends its wait for the startup pass and for a run under way at once, leaving the run alone", async () => {
