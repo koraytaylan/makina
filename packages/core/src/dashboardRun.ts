@@ -15,9 +15,9 @@ import {
 } from "./dashboardTypes.ts"
 import { truncateReason } from "./dashboardWaveLabels.ts"
 import { plainFailureCause } from "./errorMessage.ts"
+import { PLAN_STATUS_DOCUMENT } from "./planPaths.ts"
 import { IN_REVIEW_TITLE, inReviewNote, type ReviewFields, reviewReason } from "./runInReview.ts"
 import { runTokenStages, runTokens } from "./runTokens.ts"
-import type { PlanStatus } from "./types.ts"
 
 /** Run states in which a live run is doing host work: activity is reported and no state suffix is shown. */
 const LIVE_RUN_STATES: ReadonlySet<RunState> = new Set(["running", "integrating"])
@@ -273,23 +273,18 @@ function runRefusal(plan: DashboardPlan): { title?: string; message: string } | 
       message: `${plan.slug} cannot start yet: ${plan.dependencyBlockers.join("; ")}`,
     }
   }
+  if (plan.status === "completed") {
+    return {
+      title: "Nothing to run",
+      message: `${plan.slug} is already marked completed in ${PLAN_STATUS_DOCUMENT}.`,
+    }
+  }
   return undefined
 }
 
-/** The plan status a plan's own record states once its implementation is complete. */
-const COMPLETED_PLAN_STATUS: PlanStatus = "completed"
-
-/**
- * Whether auto mode offers `plan`: the dashboard would let a person run it (not a
- * proposal, not landed, not live or stopping, not behind an unverified lock, not behind its
- * dependencies) and its own record does not already state it completed.
- */
+/** The scheduler and both dashboards use the same start decision. */
 function offeredForImplementation(plan: DashboardPlan): boolean {
-  return (
-    runRefusal(plan) === undefined &&
-    plan.dependencyBlockers === undefined &&
-    plan.status !== COMPLETED_PLAN_STATUS
-  )
+  return runRefusal(plan) === undefined
 }
 
 /** Work the scheduler still owes or cannot verify, including plans held for a person. */

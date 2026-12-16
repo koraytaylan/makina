@@ -11,6 +11,7 @@ import {
   executionMayBeLive,
   offeredForImplementation,
   runRefusal,
+  unfinishedPlan,
 } from "./dashboardRun.ts"
 import type { DashboardPlan } from "./dashboardTypes.ts"
 import { errorMessage } from "./errorMessage.ts"
@@ -177,6 +178,9 @@ async function heldPlanReasons(
 
 /** Why one plan auto mode does not offer waits, or undefined when its own record states it completed. */
 function heldPlanReason(plan: DashboardPlan): string | undefined {
+  if (!(plan.staged || unfinishedPlan(plan))) {
+    return undefined
+  }
   if (plan.execution === "lock unverified") {
     return `${plan.slug} may be running; its lock cannot be verified: ${plan.lockError ?? "unknown owner"}`
   }

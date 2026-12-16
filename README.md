@@ -1061,7 +1061,8 @@ Each refresh checks run locks, checkpoints, status and dependencies. For a
 published plan that has landed or has no run yet, the dashboard loads task
 packets and other documents when you select the plan and keeps them up to date
 while it stays selected or expanded. It shows any errors reading those files
-when it loads them.
+when it loads them. Both dashboards and automatic scheduling skip plans marked
+`completed` in `STATUS.md`, even in a fresh checkout without a run checkpoint.
 Use ↑/↓ to browse the sidebar and →/← to expand/collapse plans; → on Timeline
 focuses its workstream and task rows, where ↑/↓ navigates, →/← expands/collapses
 workstreams, and → on a task opens its packet (← returns to the timeline).

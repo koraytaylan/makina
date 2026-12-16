@@ -4,7 +4,12 @@ import { join } from "node:path"
 import { requestStop } from "../src/checkpointStop.ts"
 import { APPROVE_COMMAND_NAME, REPAIR_COMMAND_NAME } from "../src/commandText.ts"
 import { checkoutRoot } from "../src/dashboard.ts"
-import { canRequestStop, runReason, runRefusal } from "../src/dashboardRun.ts"
+import {
+  canRequestStop,
+  offeredForImplementation,
+  runReason,
+  runRefusal,
+} from "../src/dashboardRun.ts"
 import type { DashboardPlan } from "../src/dashboardTypes.ts"
 import { gitOk } from "../src/git.ts"
 import { withDashboardState } from "./dashboardFixtures.ts"
@@ -90,6 +95,15 @@ test("a dashboard run is refused with the reason for each state that cannot star
     title: "Nothing to run",
     message: "refusal-plan has already landed.",
   })
+})
+
+test("a completed plan without a local checkpoint cannot start on either dashboard", () => {
+  const plan = refusalPlan("not started", { status: "completed" })
+  expect(runRefusal(plan)).toEqual({
+    title: "Nothing to run",
+    message: "refusal-plan is already marked completed in STATUS.md.",
+  })
+  expect(offeredForImplementation(plan)).toBe(false)
 })
 
 test("a plan its dependencies keep from starting is refused with each blocker, whatever its run state", () => {
