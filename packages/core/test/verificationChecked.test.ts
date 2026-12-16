@@ -1,5 +1,5 @@
 import { expect, spyOn, test } from "bun:test"
-import { writeSync } from "node:fs"
+import { fstatSync, writeSync } from "node:fs"
 import { mkdir, writeFile } from "node:fs/promises"
 import { join } from "node:path"
 import { cardGateRows } from "../src/cardGateAgents.ts"
@@ -23,7 +23,7 @@ import {
 
 const scratch = scratchDirectories("makina-proof-")
 
-test("cancelling a proof while reading a clean tracked file interrupts the snapshot", async () => {
+test("cancelling a proof while reading a clean tracked file closes the snapshot descriptor", async () => {
   const { gate, root } = await checkoutFixture(scratch)
   const files = await import("../src/fsBoundedRead.ts")
   const read = files.readSizedBytes
@@ -35,6 +35,9 @@ test("cancelling a proof while reading a clean tracked file interrupts the snaps
   })
   try {
     await expect(proofRead(gate, root, controller.signal)).rejects.toBe(reason)
+    const descriptor = scanning.mock.calls[0]?.[0]
+    expect(descriptor).toBeNumber()
+    expect(() => fstatSync(descriptor as number)).toThrow()
     expect(await statusClean(root)).toBe(true)
   } finally {
     scanning.mockRestore()

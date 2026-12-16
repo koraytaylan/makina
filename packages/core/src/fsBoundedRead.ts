@@ -1,5 +1,6 @@
-import { constants, type Stats } from "node:fs"
+import { constants, read, readSync, type Stats } from "node:fs"
 import { type FileHandle, open } from "node:fs/promises"
+import { promisify } from "node:util"
 import { failAfterCleanup } from "./dispose.ts"
 import { asRefusal } from "./errorMessage.ts"
 import { unlessMissing } from "./fsPath.ts"
@@ -33,17 +34,33 @@ function notRegularFile(path: string, stat: Stats): Error {
   return codedRefusal(`${path} is not a regular file`, code)
 }
 
+type ReadHandle = Pick<FileHandle, "read"> | number
+const READ_DESCRIPTOR: (
+  fd: number,
+  buffer: Buffer,
+  offset: number,
+  length: number,
+  position: number,
+) => Promise<{ bytesRead: number }> = promisify(read)
+
+function readAt(handle: ReadHandle, buffer: Buffer, offset: number) {
+  if (typeof handle === "number") {
+    return READ_DESCRIPTOR(handle, buffer, offset, buffer.length - offset, offset)
+  }
+  return handle.read(buffer, offset, buffer.length - offset, offset)
+}
+
 /**
  * Reads from the start of `handle` until the buffer is full or the file ends. A single read may return
  * fewer bytes than asked for without being the end, so one short read never truncates the file.
  */
-function readToLimit(handle: Pick<FileHandle, "read">, buffer: Buffer, start = 0): Promise<number> {
+function readToLimit(handle: ReadHandle, buffer: Buffer, start = 0): Promise<number> {
   let filled = start
   return repeatSequentially(async () => {
     if (filled >= buffer.length) {
       return filled
     }
-    const { bytesRead } = await handle.read(buffer, filled, buffer.length - filled, filled)
+    const { bytesRead } = await readAt(handle, buffer, filled)
     if (bytesRead === 0) {
       return filled
     }
@@ -53,17 +70,19 @@ function readToLimit(handle: Pick<FileHandle, "read">, buffer: Buffer, start = 0
 }
 
 /** Read at most one byte past the bound, even when the reported size is stale. */
-async function readSizedBytes(
-  handle: Pick<FileHandle, "read">,
-  size: number,
-  maxBytes: number,
-): Promise<Buffer> {
+async function readSizedBytes(handle: ReadHandle, size: number, maxBytes: number): Promise<Buffer> {
   let buffer = Buffer.alloc(Math.min(size, maxBytes) + 1)
   // Most files need just their reported size and an EOF probe. Reserve
   // sequential retries for short reads and files that grew after stat.
-  let { bytesRead } = await handle.read(buffer, 0, buffer.length, 0)
+  let { bytesRead } = await readAt(handle, buffer, 0)
   if (bytesRead === buffer.length - 1 && bytesRead > 0) {
-    bytesRead += (await handle.read(buffer, bytesRead, 1, bytesRead)).bytesRead
+    if (typeof handle === "number") {
+      // The async read already requested this byte. Probe just that position
+      // inline to avoid dispatching another job per small checkout file.
+      bytesRead += readSync(handle, buffer, bytesRead, 1, bytesRead)
+    } else {
+      bytesRead += (await readAt(handle, buffer, bytesRead)).bytesRead
+    }
   } else if (bytesRead > 0 && bytesRead < buffer.length) {
     bytesRead = await readToLimit(handle, buffer, bytesRead)
   }
@@ -145,6 +164,7 @@ export {
   DIRECTORY_CODE,
   NOT_REGULAR_FILE_CODE,
   OVER_BOUND_CODE,
+  READ_DESCRIPTOR,
   readBoundedStateBytes,
   readBoundedStateFile,
   readSizedBytes,

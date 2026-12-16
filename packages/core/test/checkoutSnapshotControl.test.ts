@@ -15,6 +15,7 @@ import {
   frameMeasuredEntries,
   frameRecord,
   hashRegularFile,
+  READ_CHUNK_BYTES,
   snapshotEntry,
 } from "../src/snapshotEntries.ts"
 import { registerCheckoutFixtures } from "./checkoutSnapshotFixtures.ts"
@@ -41,6 +42,25 @@ test("a file growing past one chunk after stat is hashed in full from the open h
     expect(await readFile(path, "utf8")).toBe("replacement")
   } finally {
     grow.mockRestore()
+  }
+})
+
+test("a large file hash continues after short reads until its descriptor reaches EOF", async () => {
+  const path = join(await repository(), "input")
+  const bytes = Buffer.alloc(READ_CHUNK_BYTES + 1, "data\0")
+  await writeFile(path, bytes)
+  const files = await import("../src/fsBoundedRead.ts")
+  const read = files.READ_DESCRIPTOR
+  const short = spyOn(files, "READ_DESCRIPTOR").mockImplementationOnce(
+    (...[fd, buffer, offset, , position]) => read(fd, buffer, offset, 1, position),
+  )
+  try {
+    const result = await hashRegularFile(path)
+    expect(result.bytes).toBe(bytes.length)
+    expect(result.digest).toEqual(createHash("sha256").update(bytes).digest())
+    expect(short.mock.calls.at(-1)?.at(-1)).toBe(bytes.length)
+  } finally {
+    short.mockRestore()
   }
 })
 

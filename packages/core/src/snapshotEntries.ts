@@ -1,9 +1,10 @@
 import { createHash, type Hash } from "node:crypto"
-import type { Stats } from "node:fs"
-import { open, readdir, readlink } from "node:fs/promises"
+import { closeSync, fstatSync, open, type Stats } from "node:fs"
+import { readdir, readlink } from "node:fs/promises"
 import { dirname, join } from "node:path"
+import { promisify } from "node:util"
 import { compareCodeUnits } from "./compare.ts"
-import { BOUNDED_READ_FLAGS, readSizedBytes } from "./fsBoundedRead.ts"
+import { BOUNDED_READ_FLAGS, READ_DESCRIPTOR, readSizedBytes } from "./fsBoundedRead.ts"
 import { isAbsentPathError, lstatIfPresent, unlessAbsent } from "./fsPath.ts"
 import { mapBounded, REPEAT, repeatSequentially } from "./sequential.ts"
 import { sha256Hex } from "./sha256.ts"
@@ -11,6 +12,7 @@ import { sha256Hex } from "./sha256.ts"
 const READ_CHUNK_BYTES = 65_536
 const SNAPSHOT_HASH_CONCURRENCY = 32
 const TREE_SCAN_CONCURRENCY = 16
+const OPEN_DESCRIPTOR = promisify(open)
 
 /** A tracked path below a replaced directory is missing, even if a replacement link leads to a file. */
 function checkoutEntryReader(directory: string) {
@@ -195,16 +197,18 @@ async function hashRegularFile(
 ): Promise<RegularFileHash> {
   const { expected, signal } = options
   signal?.throwIfAborted()
-  const handle = await open(path, BOUNDED_READ_FLAGS)
+  // Skip a FileHandle and its close queue per file. Open and bulk reads
+  // stay asynchronous, and no read outlives the descriptor.
+  const handle = await OPEN_DESCRIPTOR(path, BOUNDED_READ_FLAGS)
   try {
-    const info = await handle.stat()
+    const info = fstatSync(handle)
     if (
       !info.isFile() ||
       (expected !== undefined && (info.dev !== expected.dev || info.ino !== expected.ino))
     ) {
       throw new RegularFileMismatchError(path, info)
     }
-    // Most tracked files fit in one chunk. Avoid allocating a stream for each of them.
+    // Most tracked files fit in one chunk. Hash those in one shot.
     if (info.size < READ_CHUNK_BYTES) {
       const chunk = await readSizedBytes(handle, info.size, READ_CHUNK_BYTES)
       signal?.throwIfAborted()
@@ -214,20 +218,20 @@ async function hashRegularFile(
     }
     const hash = createHash("sha256")
     let bytes = 0
-    const stream = handle.createReadStream({
-      autoClose: false,
-      highWaterMark: READ_CHUNK_BYTES,
-      start: 0,
-    })
-    for await (const chunk of stream as AsyncIterable<Buffer>) {
+    const buffer = Buffer.alloc(READ_CHUNK_BYTES)
+    return await repeatSequentially<RegularFileHash>(async () => {
       signal?.throwIfAborted()
-      hash.update(chunk)
-      bytes += chunk.byteLength
-    }
-    signal?.throwIfAborted()
-    return { info, bytes, digest: hash.digest() }
+      const { bytesRead } = await READ_DESCRIPTOR(handle, buffer, 0, buffer.length, bytes)
+      if (bytesRead === 0) {
+        signal?.throwIfAborted()
+        return { info, bytes, digest: hash.digest() }
+      }
+      hash.update(buffer.subarray(0, bytesRead))
+      bytes += bytesRead
+      return REPEAT
+    })
   } finally {
-    await handle.close()
+    closeSync(handle)
   }
 }
 
@@ -238,6 +242,7 @@ export {
   frameRecord,
   frameTree,
   hashRegularFile,
+  READ_CHUNK_BYTES,
   RegularFileMismatchError,
   SNAPSHOT_HASH_CONCURRENCY,
   snapshotEntry,
