@@ -18,7 +18,11 @@ import {
   tell,
 } from "./intakeContext.ts"
 import { saveIntakeRecord } from "./intakeRecord.ts"
-import { type IntakeRecord, MAX_INTAKE_CAUSE_CHARACTERS } from "./intakeRecordShape.ts"
+import {
+  type IntakeRecord,
+  type IntakeRetry,
+  MAX_INTAKE_CAUSE_CHARACTERS,
+} from "./intakeRecordShape.ts"
 import { awaitingNotice, postableText } from "./intakeText.ts"
 import type { IntakeStep } from "./intakeTypes.ts"
 import { approvePlanningBatches, selectApprovalBatches } from "./planningApproval.ts"
@@ -38,6 +42,14 @@ async function branchApproved(root: string, branch: string): Promise<boolean> {
 /** The plans an approved batch published. */
 function publishedPlans(batch: PlanningRecord): string[] {
   return batch.plans.map((plan) => plan.slug)
+}
+
+function awaitingRetry(
+  record: IntakeRecord,
+  branch: string,
+  cause: string,
+): Extract<IntakeStep, { kind: "awaiting-approval" }> {
+  return { kind: "awaiting-approval", item: recordItem(record), branch, cause }
 }
 
 /** Record the plans the approved `branch` published, then tell the item and the conversation. */
@@ -90,7 +102,6 @@ async function approveInCode(
   record: IntakeRecord,
   branch: string,
 ): Promise<IntakeStep> {
-  const item = recordItem(record)
   let plans: string[]
   try {
     plans = await approveBranch(context, branch)
@@ -102,12 +113,49 @@ async function approveInCode(
     )
     const failures = Math.min(Number.MAX_SAFE_INTEGER, (record.approvalRetry?.failures ?? 0) + 1)
     const approvalRetry = { at: Date.now() + trackerBackoffMs(failures), failures, cause }
-    await noticeOnce(context, record, awaitingNotice(nameOf(context, item), branch, cause), {
+    await noticeOnce(context, record, awaitingNotice(nameOf(context, record), branch, cause), {
       approvalRetry,
     })
-    return { kind: "awaiting-approval", item, branch, cause }
+    return awaitingRetry(record, branch, cause)
   }
   return await recordApproval(context, record, { branch, plans })
+}
+
+/** Only ready readings may wait for automatic approval; legacy authored branches are rerouted. */
+function approvalBackoff(context: IntakeContext, record: IntakeRecord): IntakeRetry | undefined {
+  const { approvalRetry: retry } = record
+  if (
+    context.automatic &&
+    context.skipInProgress &&
+    record.read === true &&
+    retry &&
+    retry.at > Date.now()
+  ) {
+    return retry
+  }
+}
+
+/** Reuse a planning scan only to defer backed-off items. A caller must continue every other item with fresh records. */
+function approvalBackoffScan(context: IntakeContext) {
+  let byBranch: Map<string, PlanningRecord> | undefined
+  return async (record: IntakeRecord) => {
+    const { branch } = record
+    const retry = approvalBackoff(context, record)
+    if (retry !== undefined && branch !== undefined) {
+      // Preserve the fresh lookup's first match when a legacy directory names the same branch.
+      byBranch ??= new Map(
+        (await listPlanningRecords(context.root))
+          .toReversed()
+          .map((batch) => [batch.branch, batch]),
+      )
+      const observed = byBranch.get(branch)
+      if (observed !== undefined && observed.approvedOid === undefined && retry.at > Date.now()) {
+        return awaitingRetry(record, branch, retry.cause)
+      }
+    }
+    // A continuation can change the planning records even when it yields to later items.
+    byBranch = undefined
+  }
 }
 
 /**
@@ -132,9 +180,9 @@ async function continueReady(context: IntakeContext, record: IntakeRecord): Prom
     return await recordApproval(context, record, { branch, plans: publishedPlans(planning) })
   }
   if (context.automatic) {
-    const retry = record.approvalRetry
-    if (context.skipInProgress && retry && retry.at > Date.now()) {
-      return { kind: "awaiting-approval", item: recordItem(record), branch, cause: retry.cause }
+    const retry = approvalBackoff(context, record)
+    if (retry !== undefined) {
+      return awaitingRetry(record, branch, retry.cause)
     }
     return await approveInCode(context, record, branch)
   }
@@ -144,4 +192,4 @@ async function continueReady(context: IntakeContext, record: IntakeRecord): Prom
   return { kind: "awaiting-approval", item, branch }
 }
 
-export { branchApproved, continueReady }
+export { approvalBackoffScan, branchApproved, continueReady }

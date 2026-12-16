@@ -7,7 +7,7 @@ import { trackerBackoffMs } from "./backoff.ts"
 import { asRefusal } from "./errorMessage.ts"
 import { printableExcerpt } from "./excerpt.ts"
 import { reloadSafeRegistry } from "./hostRegistry.ts"
-import { continueReady } from "./intakeApprove.ts"
+import { approvalBackoffScan, continueReady } from "./intakeApprove.ts"
 import { closeItem } from "./intakeClose.ts"
 import { type IntakeContext, nameOf, recordItem, tell } from "./intakeContext.ts"
 import { type PreparedItem, prepareCandidate } from "./intakeDependencies.ts"
@@ -184,9 +184,14 @@ async function continueOrTake(
     ...records.filter((record) => record.state === "ready"),
     ...records.filter((record) => record.state === "planning"),
   ]
+  const approvalInBackoff = approvalBackoffScan(context)
   let refused: IntakeStep | undefined
   const continued = await findSequentially(pending, async (record) => {
     const result = await tryItem(context, recordItem(record), record, async () => {
+      const backoff = await approvalInBackoff(record)
+      if (backoff !== undefined) {
+        return backoff
+      }
       if (record.state === "planning") {
         return await retakeInterrupted(context, record)
       }
