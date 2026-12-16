@@ -15,7 +15,7 @@ import {
 } from "./gateResult.ts"
 import { revParse } from "./gitRepository.ts"
 import { planRecordsDirty } from "./integrationEdits.ts"
-import { acceptanceChecks, planScopedChecks } from "./planChecks.ts"
+import { planScopedChecks, sweepChecks, taskChecks } from "./planChecks.ts"
 import { restorePlanRecord } from "./planRecord.ts"
 import { recordedPlanTierProofs } from "./planTierProofs.ts"
 import { gateCorrectionPacket } from "./prompts.ts"
@@ -144,9 +144,11 @@ async function withGateRows(
 
 /** Record gate output and milestone for a task gate sweep. */
 async function runTaskGates(context: TaskRunContext): Promise<GateResult[]> {
-  const gates = acceptanceChecks(context.task, context.deps.config)
+  const { gates, repeats } = sweepChecks(taskChecks(context.task, context.deps.config))
   const { results, planEvidence } = await checkTaskGates(context, gates)
-  context.gatesOutput = `Checkout: ${context.worktree}\nVerified task: ${context.task.id}\n${results.map((result) => result.output).join("\n")}\nThese are the gates this task is accepted against: its own task checks and the configured task-scoped gates. ${planTierNote(context)}${planEvidence}`
+  const aliases = repeats.map(({ name, standsIn }) => `Gate '${standsIn}' also covers '${name}'.`)
+  const evidence = [...results.map((result) => result.output), ...aliases].join("\n")
+  context.gatesOutput = `Checkout: ${context.worktree}\nVerified task: ${context.task.id}\n${evidence}\nThese are the gates this task is accepted against: its own task checks and the configured task-scoped gates. ${planTierNote(context)}${planEvidence}`
   await roleMilestone(
     context.deps.api,
     { id: context.deps.invokingSessionID, signal: context.deps.taskSignal },

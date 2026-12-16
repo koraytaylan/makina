@@ -1,15 +1,20 @@
 import { afterEach, expect, test } from "bun:test"
 import { join } from "node:path"
+import { parseFactoryConfig } from "../src/config.ts"
+import { shellQuote } from "../src/execution.ts"
 import { SESSION_ID_FIELD } from "../src/externalKeys.ts"
 import type { GateResult } from "../src/gateResult.ts"
+import { runGates } from "../src/gates.ts"
 import { gitOk } from "../src/git.ts"
+import { noop } from "../src/noop.ts"
+import { acceptanceChecks, architectTaskChecks, taskChecks } from "../src/planChecks.ts"
 import type { ToolExecution } from "../src/pluginContract.ts"
 import type { Gate } from "../src/types.ts"
 import { bindVerification, clearVerification } from "../src/verification.ts"
 import { MAX_SWEEP_FAILURE_CHARACTERS, verifyToolDefinition } from "../src/verifyTool.ts"
 import { initTestRepository, scratchDirectories } from "./execution.ts"
-
 import { SHORT_GATE_TIMEOUT_MS } from "./gatesFixtures.ts"
+import { plan, task } from "./promptsFixture.ts"
 
 const scratch = scratchDirectories("verify-tool-")
 const SESSION = "verify-tool-session"
@@ -48,11 +53,69 @@ test("all runs only what judges the role's work, one row each, with only a failu
   ])
 })
 
+test("task acceptance runs equivalent checks once while the role catalogs keep both names", () => {
+  const focused = { name: "focused", scope: "task" as const, command: "bun test" }
+  const timeoutMs = 2000
+  const config = { ...parseFactoryConfig(""), gates: [focused] }
+  const alias = { ...focused, name: "packet" }
+  const distinct = [
+    { ...focused, name: "inputs", inputs: ["src/**"] },
+    { ...focused, name: "prepared", setup: [{ name: "build", command: "bun run build" }] },
+    { ...focused, name: "fixable", fix: "bun run format" },
+    { ...focused, name: "timed", timeoutMs },
+  ]
+  const owned = { ...task, checks: [alias, ...distinct] }
+  expect(acceptanceChecks(owned, config)).toEqual([focused, ...distinct])
+  expect(taskChecks(owned, config)).toEqual([focused, alias, ...distinct])
+  const catalog = architectTaskChecks({ ...plan, tasks: [owned] }, owned, config)
+  expect(catalog.filter((gate) => !gate.requestOnly)).toEqual([focused, alias, ...distinct])
+})
+
+test("equivalent task gates share one execution across all, named requests and acceptance", async () => {
+  const root = await committedRepository()
+  const runs = join(await scratch(), "runs")
+  const first = {
+    name: "configured",
+    command: `printf x >> ${shellQuote(runs)}`,
+    scope: "task" as const,
+  }
+  const alias = { ...first, name: "packet" }
+  const broken = { ...first, name: "broken", command: "echo broken; exit 1", fix: "format" }
+  const catalog = [
+    { ...first, name: "extra", requestOnly: true as const },
+    first,
+    broken,
+    alias,
+    { ...broken, name: "second" },
+    { ...first, name: "plan", scope: "integration" as const },
+  ]
+  bindVerification(SESSION, root, catalog)
+  expect(await verify({})).toEqual(catalog)
+  expect(await verify({ all: true })).toEqual([
+    { name: first.name, passed: true },
+    { name: broken.name, passed: false, output: expect.stringContaining("approved fix (format)") },
+    { name: alias.name, passed: true, sameAs: first.name },
+    { name: "second", passed: false, sameAs: broken.name },
+    { name: "plan", passed: true },
+  ])
+  expect(await verify({ name: alias.name })).toEqual([
+    expect.objectContaining({
+      passed: true,
+      reused: true,
+      output: expect.stringContaining(alias.name),
+    }),
+  ])
+  expect((await runGates([first], root, noop, { rejectCheckoutChanges: true }))[0]?.reused).toBe(
+    true,
+  )
+  expect(await Bun.file(runs).text()).toBe("xx")
+})
+
 test("all collects independent failures and subsequent passes within one output budget", async () => {
   const flood = "seq 1 40000 | tr '\\n' ' '; exit 1"
   bindVerification(SESSION, await committedRepository(), [
     { name: "lint", command: flood },
-    { name: "tests", command: flood },
+    { name: "tests", command: `echo tests; ${flood}` },
     { name: "types", command: "true" },
   ])
   const rows = (await verify({ all: true })) as { name: string; passed: boolean; output?: string }[]
@@ -69,10 +132,21 @@ test("all collects independent failures and subsequent passes within one output 
 test("all names unrun checks after a setup failure, timeout or checkout violation", async () => {
   const stopped = async (gate: Gate) => {
     const root = await committedRepository()
-    bindVerification(SESSION, root, [gate, { name: "later", command: "touch unexpected" }])
+    const first = { name: "first", command: "echo ok" }
+    const later = { name: "later", command: "touch unexpected" }
+    bindVerification(SESSION, root, [
+      first,
+      { ...first, name: "alias" },
+      gate,
+      later,
+      { ...later, name: "last" },
+    ])
     expect(await verify({ all: true })).toEqual([
+      { name: first.name, passed: true },
+      { name: "alias", passed: true, sameAs: first.name },
       { name: gate.name, passed: false, output: expect.any(String) },
       { name: "later", skipped: expect.stringContaining(gate.name) },
+      { name: "last", skipped: expect.stringContaining(gate.name) },
     ])
     expect(await Bun.file(join(root, "unexpected")).exists()).toBe(false)
   }

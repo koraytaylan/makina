@@ -63,14 +63,10 @@ function repeatedNames(gates: readonly Gate[]): string[] {
   return [...repeated]
 }
 
-/** Merge approved packet and configured task checks without replacing conflicting commands. */
+/** Keep every approved task name for role requests, including aliases of the same proof. */
 function taskChecks(task: Task, config: FactoryConfig): Gate[] {
   return withSetup(
-    mergeChecks(
-      config.gates.filter((gate) => gate.scope === "task"),
-      task.checks ?? [],
-      FACTORY_CONFIGURATION,
-    ),
+    mergeChecks(configuredTaskGates(config), task.checks ?? [], FACTORY_CONFIGURATION),
     task.setupChecks,
   )
 }
@@ -118,15 +114,17 @@ function integrationChecks(plan: Plan, config: FactoryConfig): Gate[] {
  * its place, and stands for the rest. Each repeat it dropped is named with the
  * gate that stands for it.
  */
-function finalSweepChecks(
-  plan: Plan,
-  config: FactoryConfig,
-): { gates: Gate[]; repeats: { name: string; standsIn: string }[] } {
+function finalSweepChecks(plan: Plan, config: FactoryConfig) {
+  return sweepChecks(withSetup(planTierDeclarations(plan, config), plan.setupChecks))
+}
+
+/** Group only after resolving scope, setup and name conflicts. The first name owns the proof. */
+function sweepChecks(declarations: readonly Gate[]) {
   const first = new Map<string, string>()
   const gates: Gate[] = []
   const repeats: { name: string; standsIn: string }[] = []
-  for (const gate of withSetup(planTierDeclarations(plan, config), plan.setupChecks)) {
-    const key = planTierKey(gate)
+  for (const gate of declarations) {
+    const key = sweepKey(gate)
     const standsIn = first.get(key)
     if (standsIn === undefined) {
       first.set(key, gate.name)
@@ -146,7 +144,7 @@ function finalSweepChecks(
  * branch lives. The plan's own setup checks are applied where the tier runs.
  */
 function planScopedChecks(plan: Plan, config: FactoryConfig): Gate[] {
-  return dedupePlanTier(planTierDeclarations(plan, config))
+  return sweepChecks(planTierDeclarations(plan, config)).gates
 }
 
 /** The plan tier as declared: the configured gates that are not task-scoped, then the plan's own checks. */
@@ -167,30 +165,9 @@ function configuredTaskGates(config: FactoryConfig): Gate[] {
   return config.gates.filter((gate) => gate.scope === "task")
 }
 
-/**
- * Keep the first name for a plan-tier gate with the same command, declared
- * inputs, setup, fix and deadline. Task-scoped gates remain separate because
- * they judge one task's work beside that task's own proof.
- */
-function dedupePlanTier(gates: Gate[]): Gate[] {
-  const seen = new Set<string>()
-  const unique: Gate[] = []
-  for (const gate of gates) {
-    if (gate.scope === "task") {
-      unique.push(gate)
-    } else {
-      const key = planTierKey(gate)
-      if (!seen.has(key)) {
-        seen.add(key)
-        unique.push(gate)
-      }
-    }
-  }
-  return unique
-}
-
-function planTierKey(gate: Gate): string {
+function sweepKey(gate: Gate): string {
   return JSON.stringify([
+    gate.scope ?? "integration",
     gate.command,
     gate.inputs ?? [],
     gate.setup ?? [],
@@ -233,15 +210,9 @@ function withTaskChecks(base: Gate[], task: Task, config: FactoryConfig): Gate[]
   return mergeChecks(base, taskChecks(task, config), "integration or preflight checks")
 }
 
-/**
- * Every gate a task is accepted against: the task tier, its own approved
- * checks first and then the configured task-scoped gates. The repo-wide gates
- * belong to the plan tier: they judge the combined plan tree, so they never
- * run in a task's worktree and never charge one task the whole repository's
- * build.
- */
+/** Count and replay the same distinct proofs that judge a task at acceptance. */
 function acceptanceChecks(task: Task, config: FactoryConfig): Gate[] {
-  return taskChecks(task, config)
+  return sweepChecks(taskChecks(task, config)).gates
 }
 
 /**
@@ -249,7 +220,7 @@ function acceptanceChecks(task: Task, config: FactoryConfig): Gate[] {
  * those broader proofs judge the plan, not this task, so only a request by name runs them.
  */
 function architectTaskChecks(plan: Plan, task: Task, config: FactoryConfig): Gate[] {
-  const accepted = new Set(acceptanceChecks(task, config).map((gate) => gate.name))
+  const accepted = new Set(taskChecks(task, config).map((gate) => gate.name))
   return withTaskChecks(architectBaseChecks(plan, config), task, config).map((gate) => {
     if (accepted.has(gate.name)) {
       return gate
@@ -324,6 +295,8 @@ export {
   pendingTasks,
   planScopedChecks,
   preflightChecks,
+  sweepChecks,
+  sweepKey,
   taskChecks,
   verificationIssue,
 }

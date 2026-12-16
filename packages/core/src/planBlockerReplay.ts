@@ -13,7 +13,7 @@ import {
   prove,
 } from "./lifecycleProof.ts"
 import { noop } from "./noop.ts"
-import { taskChecks } from "./planChecks.ts"
+import { acceptanceChecks } from "./planChecks.ts"
 import { forEachSequentially } from "./sequential.ts"
 import { landedDependenciesMissing, mergeLandedDependencies } from "./taskDependencies.ts"
 import type { ExecutionCheck, FactoryConfig, Plan, Task } from "./types.ts"
@@ -121,7 +121,7 @@ async function replayBlocker(
         }
         // Like the real task gate sweep, a replayed gate may write only ignored output.
         commandEvidence.push(
-          ...(await prove(taskChecks(task, config), directory, noop, {
+          ...(await prove(acceptanceChecks(task, config), directory, noop, {
             signal,
             rejectCheckoutChanges: true,
           })),

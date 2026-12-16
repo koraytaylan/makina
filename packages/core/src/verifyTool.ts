@@ -4,6 +4,7 @@ import { type GateResult, gateCommandFailed } from "./gateResult.ts"
 import { runGates } from "./gates.ts"
 import { noop } from "./noop.ts"
 import { MAKINA_PERMISSIONS, toolResult, VERIFY_ALL_ARGUMENT } from "./permissions.ts"
+import { sweepChecks } from "./planChecks.ts"
 import type { MakinaTool } from "./pluginContract.ts"
 import type { Gate } from "./types.ts"
 import {
@@ -52,7 +53,7 @@ function verifyToolDefinition(): MakinaTool {
         const gates = policy.gates.filter((gate) => !gate.requestOnly)
         return toolResult(await wholeSweep({ ...policy, gates }, execution.signal))
       }
-      return toolResult(await sweep(policy, execution.signal))
+      return toolResult(await sweep(policy, execution.signal, request.name))
     },
   }
 }
@@ -83,6 +84,7 @@ function verifyRequest(raw: unknown): { name?: string; all: boolean } | { error:
 async function sweep(
   policy: VerificationPolicy,
   signal: AbortSignal,
+  requested?: string,
 ): Promise<GateResult[] | { ok: false; error: string }> {
   try {
     const results = await runGates(policy.gates, policy.directory, noop, {
@@ -90,7 +92,17 @@ async function sweep(
       rejectCheckoutChanges: true,
       continueAfterFailure: "command",
     })
-    return results.map((result, index) => withFixNotice(result, policy.gates[index]))
+    return results.map((result, index) => {
+      const gate = policy.gates[index]
+      const noted = withFixNotice(result, gate)
+      if (requested !== undefined && gate && requested !== gate.name) {
+        return {
+          ...noted,
+          output: `Gate '${gate.name}' also covers '${requested}'.\n${noted.output}`,
+        }
+      }
+      return noted
+    })
   } catch (error) {
     signal.throwIfAborted()
     return { ok: false, error: errorMessage(error) }
@@ -112,21 +124,28 @@ function withFixNotice(result: GateResult, gate: Gate | undefined): GateResult {
 
 /** One line per gate of an `all` sweep, with only failures' output, so the whole result stays readable in one tool reply. */
 async function wholeSweep(policy: VerificationPolicy, signal: AbortSignal): Promise<unknown> {
-  const results = await sweep(policy, signal)
+  const { gates, repeats } = sweepChecks(policy.gates)
+  const results = await sweep({ ...policy, gates }, signal)
   if (!Array.isArray(results)) {
     return results
   }
   const failures = results.filter((result) => !result.passed).length
   const limit = Math.floor(MAX_SWEEP_FAILURE_CHARACTERS / Math.max(1, failures))
-  return policy.gates.map(({ name }, index) => {
-    const result = results[index]
+  const aliases = new Map(repeats.map(({ name, standsIn }) => [name, standsIn]))
+  const byName = new Map(gates.map(({ name }, index) => [name, results[index]]))
+  return policy.gates.map(({ name }) => {
+    const sameAs = aliases.get(name)
+    const result = byName.get(sameAs ?? name)
     if (!result) {
       return {
         name,
-        skipped: `Verification stopped at '${policy.gates[results.length - 1]?.name}'.`,
+        skipped: `Verification stopped at '${gates[results.length - 1]?.name}'.`,
       }
     }
     const { passed, output, reused } = result
+    if (sameAs !== undefined) {
+      return { name, sameAs, passed }
+    }
     if (passed) {
       return { name, passed, reused }
     }

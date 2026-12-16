@@ -123,10 +123,14 @@ test(
     expect(models).toStartWith("Models: developer ")
     expect(models).not.toContain(RETIRED_MODEL)
     const cards = cardReports(run.events, FIRST_TASK)
-    // Gate commands add their own notes under the gate stage.
-    expect(cards.gateNotes).toEqual(
-      expect.arrayContaining(["unit: git diff --check", "whitespace: git diff --check"]),
-    )
+    // The configured and packet checks name the same task proof.
+    expect(cards.gateNotes).toContain("unit: git diff --check")
+    expect(cards.gateNotes).not.toContain("whitespace: git diff --check")
+    expect(h.logs.filter((line) => line.includes("gate 'unit': started"))).toHaveLength(1)
+    expect(h.logs.join("\n")).not.toContain("gate 'whitespace': started")
+    const review = h.api.prompts.find((prompt) => prompt.includes("# Host task gate evidence"))
+    expect(review).toContain("gate 'unit' (git diff --check) -> exit 0")
+    expect(review).toContain("Gate 'unit' also covers 'whitespace'")
     expect(cards.entries).toEqual(CARD_ORDER)
     expect(cards.modelStages).toEqual(["develop", "review"])
     expect(consultations(h)).toHaveLength(0)

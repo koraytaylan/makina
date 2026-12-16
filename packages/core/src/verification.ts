@@ -1,6 +1,7 @@
 /** Role verification authority: bound check catalogs, the shell exemption and read-only architect rules. */
 import { countOf } from "./countText.ts"
 import { MAKINA_PERMISSIONS, VERIFY_ALL_ARGUMENT } from "./permissions.ts"
+import { sweepKey } from "./planChecks.ts"
 import { CHECKOUT_ONLY_RULE } from "./roleCheckoutOnly.ts"
 import type { Gate, PermissionRule } from "./types.ts"
 import { type VerificationPolicy, verificationRegistry } from "./verificationRegistry.ts"
@@ -131,7 +132,7 @@ function unapprovedGateError(name: string, approved: readonly string[]): string 
   return `gate '${name}' is not an approved check for this role; this role may request: ${catalog}${more}`
 }
 
-/** Resolve the bound catalog, or the one named gate in it. */
+/** Resolve an approved name to the sweep's first equivalent gate so both use one proof key. */
 function roleVerification(sessionId: string, name?: string): VerificationPolicy {
   const policy = verificationRegistry().sessions.get(sessionId)
   if (!policy) {
@@ -149,7 +150,14 @@ function roleVerification(sessionId: string, name?: string): VerificationPolicy 
       ),
     )
   }
-  return { ...policy, gates: [gate] }
+  if (gate.requestOnly) {
+    return { ...policy, gates: [gate] }
+  }
+  const key = sweepKey(gate)
+  const first = policy.gates.find(
+    (candidate) => !candidate.requestOnly && sweepKey(candidate) === key,
+  )
+  return { ...policy, gates: [first ?? gate] }
 }
 
 export {

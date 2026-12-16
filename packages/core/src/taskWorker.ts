@@ -11,7 +11,7 @@ import { resolvedRoleModel } from "./factoryContext.ts"
 import { finishTrackedSession, settled, spawnTrackedSession } from "./factoryRoleSessions.ts"
 import { developerRules, implementingArchitectRules } from "./factoryRoles.ts"
 import type { TaskRunContext } from "./factoryTypes.ts"
-import { acceptanceChecks, architectTaskChecks } from "./planChecks.ts"
+import { architectTaskChecks, taskChecks } from "./planChecks.ts"
 import { approvedPlanRef } from "./planRecord.ts"
 import { architectTakeoverPacket, developBriefPacket } from "./prompts.ts"
 import { promptAndExtract } from "./promptTurn.ts"
@@ -132,7 +132,7 @@ function implementationChecks(context: TaskRunContext, role: "developer" | "arch
   if (role === "architect") {
     return architectTaskChecks(deps.plan, task, deps.config)
   }
-  return acceptanceChecks(task, deps.config)
+  return taskChecks(task, deps.config)
 }
 
 /** What one implementation turn adds to its packet: the guidance, a session title's suffix and a stage note. */

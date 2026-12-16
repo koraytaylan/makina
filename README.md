@@ -2151,6 +2151,12 @@ Commands, checkout, and deadlines come from the host, not the model; no worker
 can run a command outside its catalog, even through composed shell commands or
 interpreters.
 
+When a task check repeats another check's command, inputs, setup, fix and
+deadline in the same scope, the host runs it once per sweep. Either name
+works in `makina_verify` and uses the same proof. With `all: true`, each name
+gets a row and `sameAs` points to the first name for shared results. The
+review evidence names every check that result covers.
+
 Architects are exempt from this restriction: task consultations, escalated
 takeovers may use shell diagnostics and heavy/full
 suites when the failure requires them, and `makina_verify` exposes all
