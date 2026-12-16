@@ -85,5 +85,40 @@ function boundedTtlCache<Value>(
   }
 }
 
-export type { BoundedTtlCache }
-export { boundedTtlCache, registryKey, reloadSafeRegistry }
+interface BoundedCacheScan<Value> {
+  readonly get: (key: string) => Value | undefined
+  readonly keep: (key: string, value: Value) => void
+  readonly publish: () => void
+}
+
+/** Keep the previous cache readable while a scan fills its own cache, giving this scan's entries priority. */
+function boundedCacheScan<Value>(name: string, maxEntries: number): BoundedCacheScan<Value> {
+  const registry = reloadSafeRegistry(name, () => ({ entries: new Map<string, Value>() }))
+  const previous = registry.entries
+  const current = new Map<string, Value>()
+  return {
+    get: (key) => previous.get(key),
+    keep(key, value) {
+      if (current.size < maxEntries || current.has(key)) {
+        current.set(key, value)
+      }
+    },
+    publish() {
+      if (registry.entries !== previous || current.size === 0) {
+        return
+      }
+      for (const [key, value] of previous) {
+        if (current.size >= maxEntries) {
+          break
+        }
+        if (!current.has(key)) {
+          current.set(key, value)
+        }
+      }
+      registry.entries = current
+    },
+  }
+}
+
+export type { BoundedCacheScan, BoundedTtlCache }
+export { boundedCacheScan, boundedTtlCache, registryKey, reloadSafeRegistry }

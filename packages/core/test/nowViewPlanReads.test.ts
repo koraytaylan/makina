@@ -1,11 +1,18 @@
-/** Plan polling on checkouts whose historical records exceed the file caches. */
+/** Dashboard polling on checkouts whose historical records exceed the file caches. */
 import { expect, spyOn, test } from "bun:test"
 import { mkdir, rm, utimes, writeFile } from "node:fs/promises"
 import { join } from "node:path"
 import { CHECKPOINT_FILE, planBranchName, slugDir } from "../src/checkpoint.ts"
 import { type DashboardPlanPoll, loadDashboardPlan, loadDashboardPlans } from "../src/dashboard.ts"
+import { MAX_CACHED_DOCUMENTS } from "../src/dashboardFiles.ts"
 import type { DashboardPlan } from "../src/dashboardTypes.ts"
 import { PRIVATE_FILE_MODE, writeFileAtomic } from "../src/fsPath.ts"
+import {
+  intakeDirectory,
+  intakeFileName,
+  listDashboardIntake,
+  MAX_DASHBOARD_RECORDS,
+} from "../src/intakeRecord.ts"
 import { autoImplementTargets } from "../src/modeRuns.ts"
 import { loadNowViewInputs } from "../src/nowViewLoad.ts"
 import { formatPlanNumber } from "../src/planNumbers.ts"
@@ -16,9 +23,11 @@ import {
   TASK_PACKETS_DIRECTORY,
 } from "../src/planPaths.ts"
 import { mapBounded } from "../src/sequential.ts"
+import { sha256Hex } from "../src/sha256.ts"
 import { baseCheckpoint } from "./checkpointFixtures.ts"
 import { useDashboardFixtures, withDashboardState } from "./dashboardFixtures.ts"
 import { scratchDirectories } from "./execution.ts"
+import { JIRA } from "./intakeFixture.ts"
 
 const fs = await import("node:fs/promises")
 const scratch = scratchDirectories("makina-now-plan-reads-")
@@ -28,6 +37,10 @@ const FIXTURE_WRITERS = 8
 const SETTLED = new Date(0)
 const SLUG = "0001-history"
 const CHECKPOINT_COUNT = 640
+const DOCUMENTS_PER_SUMMARY = 2
+const SUMMARY_PLAN_COUNT = 1200
+const LARGE_DASHBOARD_RECORD_COUNT = 2400
+const MAX_WARM_SUMMARY_READS = SUMMARY_PLAN_COUNT * DOCUMENTS_PER_SUMMARY - MAX_CACHED_DOCUMENTS + 1
 
 async function writeHistory(root: string): Promise<void> {
   await mapBounded(
@@ -96,6 +109,69 @@ test("an unchanged live poll reads no Markdown on a 150-plan checkout and loads 
     } finally {
       reads.mockRestore()
     }
+  }))
+
+test("ordered dashboard scans beyond the summary cache reuse most unchanged documents", () =>
+  withDashboardState(scratch, "summary-cache", async ({ root }) => {
+    const slugs = Array.from(
+      { length: SUMMARY_PLAN_COUNT },
+      (_, index) => `${formatPlanNumber(index + 1)}-history`,
+    )
+    await mapBounded(slugs, FIXTURE_WRITERS, async (slug) => {
+      const directory = planDirPath(root, slug)
+      await mkdir(directory, { recursive: true })
+      await Promise.all(
+        [PLAN_SCOPE_DOCUMENT, PLAN_STATUS_DOCUMENT].map(async (name) => {
+          const path = join(directory, name)
+          await writeFile(path, "# Original")
+          await utimes(path, SETTLED, SETTLED)
+        }),
+      )
+    })
+    const poll = () => loadDashboardPlans(root, "schedule")
+    const reads = spyOn(fs, "readFile")
+    try {
+      expect(await poll()).toHaveLength(SUMMARY_PLAN_COUNT)
+      const slug = slugs[0] ?? SLUG
+      const path = join(planDirPath(root, slug), PLAN_SCOPE_DOCUMENT)
+      await writeFile(path, "# Revision")
+      await utimes(path, SETTLED, SETTLED)
+      reads.mockClear()
+      const warm = await poll()
+      expect(warm.find((plan) => plan.slug === slug)?.scope).toBe("# Revision")
+      const summaryReads = reads.mock.calls.filter(([file]) => String(file).endsWith(".md"))
+      expect(summaryReads.length).toBeLessThanOrEqual(MAX_WARM_SUMMARY_READS)
+    } finally {
+      reads.mockRestore()
+    }
+  }))
+
+test("ordered intake scans beyond the dashboard cache reuse most unchanged records", () =>
+  withDashboardState(scratch, "intake-cache", async ({ root }) => {
+    const directory = await intakeDirectory(root, JIRA, root)
+    await mkdir(directory, { recursive: true })
+    const keys = Array.from({ length: LARGE_DASHBOARD_RECORD_COUNT }, (_, index) => `item-${index}`)
+    await mapBounded(keys, FIXTURE_WRITERS, (key) => {
+      const record = {
+        ...JIRA,
+        key,
+        url: `https://example.atlassian.net/browse/${key}`,
+        title: "Item title",
+        digest: sha256Hex(key),
+        state: "planning",
+        attempts: 1,
+      }
+      return writeFileAtomic(join(directory, intakeFileName(key)), JSON.stringify(record), {
+        mode: PRIVATE_FILE_MODE,
+      })
+    })
+    const first = await listDashboardIntake(root, JIRA, root)
+    expect(first).toHaveLength(LARGE_DASHBOARD_RECORD_COUNT)
+    const second = await listDashboardIntake(root, JIRA, root)
+    expect(second).toHaveLength(first.length)
+    expect(second.filter((record, index) => record === first[index]).length).toBe(
+      MAX_DASHBOARD_RECORDS,
+    )
   }))
 
 async function writeCheckpoints(root: string): Promise<void> {

@@ -6,7 +6,12 @@ import type { Checkpoint } from "./checkpointTypes.ts"
 import type { DashboardFile } from "./dashboardTypes.ts"
 import { plainFailureCause } from "./errorMessage.ts"
 import { isMissingFileError, statSignature } from "./fsPath.ts"
-import { boundedTtlCache, reloadSafeRegistry } from "./hostRegistry.ts"
+import {
+  type BoundedCacheScan,
+  boundedCacheScan,
+  boundedTtlCache,
+  reloadSafeRegistry,
+} from "./hostRegistry.ts"
 import { markdownFileCandidatePattern } from "./patterns.ts"
 import {
   PLAN_DOCUMENT_READ_LIMIT,
@@ -18,8 +23,10 @@ import {
 import { forEachSequentially, mapBounded } from "./sequential.ts"
 
 const DOCUMENT_CACHE_NAME = "dashboard.planFileDocuments"
+const DOCUMENT_SCAN_CACHE_NAME = "dashboard.summaryDocumentScan"
 const CHECKPOINT_CACHE_NAME = "dashboard.checkpoints"
 const MAX_CACHED_DOCUMENTS = 2048
+const MAX_CACHED_DOCUMENT_CHARACTERS = 32_768
 const MAX_CACHED_CHECKPOINTS = 512
 const RACY_CLEAN_WINDOW_MS = 50
 const NANOSECONDS_PER_MILLISECOND = 1_000_000n
@@ -27,6 +34,12 @@ const NANOSECONDS_PER_MILLISECOND = 1_000_000n
 interface CachedDocument {
   readonly signature: string
   readonly content: string
+}
+
+type SummaryScan = BoundedCacheScan<CachedDocument>
+
+function startSummaryScan(): SummaryScan {
+  return boundedCacheScan(DOCUMENT_SCAN_CACHE_NAME, MAX_CACHED_DOCUMENTS)
 }
 
 /** A detail poll reuses only documents from its last displayed snapshot, after a fresh stat. */
@@ -50,9 +63,21 @@ function documentCache(): Map<string, CachedDocument> {
   return reloadSafeRegistry(DOCUMENT_CACHE_NAME, () => new Map<string, CachedDocument>())
 }
 
-function rememberDocument(path: string, entry: CachedDocument, detail?: DetailPoll): void {
+function rememberDocument(
+  path: string,
+  entry: CachedDocument,
+  detail?: DetailPoll,
+  scan?: SummaryScan,
+): void {
   if (detail) {
     detail.current.set(path, entry)
+    return
+  }
+  if (entry.content.length > MAX_CACHED_DOCUMENT_CHARACTERS) {
+    return
+  }
+  if (scan) {
+    scan.keep(path, entry)
     return
   }
   const cache = documentCache()
@@ -95,6 +120,7 @@ function planReadFailureOf(error: unknown): PlanReadFailure {
 async function readDocument(
   path: string,
   detail?: DetailPoll,
+  scan?: SummaryScan,
 ): Promise<
   | {
       content: string
@@ -103,15 +129,15 @@ async function readDocument(
   | undefined
 > {
   const signature = await cacheableSignature(path)
-  const cached = detail?.previous?.get(path) ?? documentCache().get(path)
+  const cached = scan?.get(path) ?? detail?.previous?.get(path) ?? documentCache().get(path)
   if (cached !== undefined && cached.signature === signature) {
-    rememberDocument(path, cached, detail)
+    rememberDocument(path, cached, detail, scan)
     return { content: cached.content }
   }
   try {
     const content = await readFile(path, "utf8")
     if (signature !== undefined) {
-      rememberDocument(path, { signature, content }, detail)
+      rememberDocument(path, { signature, content }, detail, scan)
     }
     return { content }
   } catch (error) {
@@ -163,6 +189,7 @@ async function readPlanFiles(
   dir: string,
   selection: PlanFileSelection = "all",
   detail?: DetailPoll,
+  scan?: SummaryScan,
 ): Promise<{ files: DashboardFile[]; readError?: string }> {
   const failures = new Set<PlanReadFailure>()
   const paths: string[] = []
@@ -198,10 +225,13 @@ async function readPlanFiles(
     async (path): Promise<DashboardFile[]> => {
       const summary = path === PLAN_SCOPE_DOCUMENT || path === PLAN_STATUS_DOCUMENT
       let poll = detail
+      let summaryScan = scan
       if (summary) {
         poll = undefined
+      } else {
+        summaryScan = undefined
       }
-      const read = await readDocument(join(dir, path), poll)
+      const read = await readDocument(join(dir, path), poll, summaryScan)
       if (read === undefined) {
         return []
       }
@@ -258,4 +288,4 @@ async function readCachedCheckpoint(
 }
 
 export type { CheckpointPoll, DetailPoll, PlanFileSelection }
-export { readCachedCheckpoint, readPlanFiles }
+export { MAX_CACHED_DOCUMENTS, readCachedCheckpoint, readPlanFiles, startSummaryScan }

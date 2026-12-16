@@ -15,7 +15,7 @@ import {
   unlessMissing,
   writeFileAtomic,
 } from "./fsPath.ts"
-import { boundedTtlCache, reloadSafeRegistry } from "./hostRegistry.ts"
+import { boundedCacheScan, reloadSafeRegistry } from "./hostRegistry.ts"
 import { type IntakeRecord, intakeRecordIssue, withPostedId } from "./intakeRecordShape.ts"
 import { parseJsonTextOrError } from "./jsonSpans.ts"
 import { createKeyedSerializer, type KeyedSerializer, mapBounded } from "./sequential.ts"
@@ -186,17 +186,16 @@ function listIntakeRecords(
 }
 
 /** Only the display path may reuse validated records. Keep large histories of comments out of the cache. */
-function listDashboardIntake(
+async function listDashboardIntake(
   root: string,
   target: TrackerTarget,
   repository?: string,
 ): Promise<DashboardRecord[]> {
-  const cache = boundedTtlCache<{ signature: string; record: DashboardRecord }>(
-    "dashboard.intake",
+  const cache = boundedCacheScan<{ signature: string; record: DashboardRecord }>(
+    "dashboard.intakeScan",
     MAX_DASHBOARD_RECORDS,
-    0,
   )
-  return listRecords(root, target, repository, async (directory, file) => {
+  const records = await listRecords(root, target, repository, async (directory, file) => {
     const path = join(directory, file)
     const info = await unlessMissing(lstat(path, { bigint: true }))
     if (info === undefined) {
@@ -205,6 +204,7 @@ function listDashboardIntake(
     const signature = statSignature(info)
     const cached = cache.get(path)
     if (info.isFile() && cached?.signature === signature) {
+      cache.keep(path, cached)
       return cached.record
     }
     const value = await readRecordFile(directory, file, target)
@@ -213,10 +213,12 @@ function listDashboardIntake(
     }
     const record = { ...value, savedAt: Number(info.mtimeNs) / NS_PER_MS }
     if (info.isFile() && info.size <= MAX_CACHED_RECORD_BYTES) {
-      cache.set(path, { signature, record })
+      cache.keep(path, { signature, record })
     }
     return record
   })
+  cache.publish()
+  return records
 }
 
 /** The writes of {@link rememberPostedComment} in this process, one queue per record file. */
@@ -251,6 +253,7 @@ export {
   intakeFileName,
   listDashboardIntake,
   listIntakeRecords,
+  MAX_DASHBOARD_RECORDS,
   MAX_INTAKE_RECORD_BYTES,
   readIntakeRecord,
   rememberPostedComment,

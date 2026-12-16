@@ -8,6 +8,7 @@ import {
   type PlanFileSelection,
   readCachedCheckpoint,
   readPlanFiles,
+  startSummaryScan,
 } from "./dashboardFiles.ts"
 import {
   listPlanDirectories,
@@ -198,6 +199,7 @@ async function readPlan(
   options: {
     live?: LivePlanRead
     checkpoints?: CheckpointPoll
+    summaryScan?: ReturnType<typeof startSummaryScan>
     source?: { directory: string; branch: string; readyOid?: string; savedAt?: number }
     getRollupBoard?: () => Promise<RollupBoard>
     statusRecords?: Map<string, Promise<PlanStatusRecord>>
@@ -217,6 +219,7 @@ async function readPlan(
     planDocumentDirectory(root, slug, staged, source),
     selection,
     options.live?.detail,
+    options.summaryScan,
   )
   // Judge the status from the STATUS.md this poll already read, never a second, possibly newer read.
   const statusFile = files.find((file) => file.path === PLAN_STATUS_DOCUMENT)
@@ -363,6 +366,7 @@ async function loadDashboardPlansIn(
     return rollupBoard
   }
   const statusRecords = new Map<string, Promise<PlanStatusRecord>>()
+  const summaryScan = startSummaryScan()
   const [published, staged, planning] = await Promise.all([
     listPlanDirectories(plansDirPath(root), UNREADABLE_PUBLISHED_PLANS, live?.schedule),
     listPlanDirectories(draftsDir(root), UNREADABLE_LEGACY_DRAFTS),
@@ -371,14 +375,23 @@ async function loadDashboardPlansIn(
   const reads = [
     ...published.slugs.map(
       (slug) => () =>
-        readPlan(root, slug, false, { live, checkpoints, getRollupBoard, statusRecords }),
+        readPlan(root, slug, false, {
+          live,
+          checkpoints,
+          summaryScan,
+          getRollupBoard,
+          statusRecords,
+        }),
     ),
-    ...staged.slugs.map((slug) => () => readPlan(root, slug, true, { live })),
+    ...staged.slugs.map((slug) => () => readPlan(root, slug, true, { live, summaryScan })),
     ...planning.batches.flatMap((batch) =>
-      batch.plans.map((plan) => () => readPlan(root, plan.slug, true, { live, source: batch })),
+      batch.plans.map(
+        (plan) => () => readPlan(root, plan.slug, true, { live, summaryScan, source: batch }),
+      ),
     ),
   ]
   const plans = await mapBounded(reads, PLAN_READ_LIMIT, (read) => read())
+  summaryScan.publish()
   if (poll && checkpoints) {
     poll.checkpoints = checkpoints.current
   }
