@@ -330,7 +330,11 @@ authority belong to architects, not developer retries; assigned architects keep
 ownership through bounded corrections while gates and fresh independent review
 remain mandatory. Task `setup_checks` prepares that checkout before every named
 proof (including worker/reviewer `makina_verify` requests); plan `setup_checks`
-prepares integration. Preparation runs before every named proof, except that it
+prepares the integration checkout. A preflight check that matches a plan
+check by name and definition also runs that setup in its fresh checkout.
+Tracker baselines use this shared check. A separate preflight check can run
+before implementation creates the files needed for integration setup.
+Preparation runs before every named proof it applies to, except that it
 is skipped when an identical host proof (same inputs, directory, gate and
 environment) is reused, because a reused proof executes nothing. It may only
 change ignored dependency/build output, not project files or Git state: initial

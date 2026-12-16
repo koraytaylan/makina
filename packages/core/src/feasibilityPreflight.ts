@@ -6,6 +6,7 @@ import { statusClean } from "./gitStatus.ts"
 import type { CleanupFailure } from "./gitWorktree.ts"
 import { logCheckoutCleanup } from "./lifecycle.ts"
 import { guardedCheckout, prove } from "./lifecycleProof.ts"
+import { preflightChecks } from "./planChecks.ts"
 import type { Plan } from "./types.ts"
 
 /** Disposable checkout scope of baseline preflight proofs. */
@@ -59,9 +60,8 @@ interface PreflightRequest {
 
 /**
  * Run the preflight checks uncached in a fresh, hook-free disposable checkout
- * of `ref`, so ignored dependencies, build output or anything a checkout hook
- * installed in the source checkout can never stand in for the baseline the
- * authoring contract describes.
+ * of `ref`, using approved plan setup only for shared baselines. Ignored dependencies,
+ * build output and checkout hooks in the source checkout cannot supply the baseline.
  * Throws on invalid witnesses, failed/cancelled commands, a dirty source checkout
  * or any change to the proof checkout's tracked/untracked state, its history or
  * shared repository state; ignored build output is the only permitted artifact.
@@ -77,14 +77,14 @@ async function preflightAt(request: PreflightRequest): Promise<string[]> {
     onCleanupFailure = logCheckoutCleanup(PREFLIGHT_SCOPE, log),
     onProgress,
   } = request
-  const checks = plan.preflightChecks
-  if (!checks) {
+  if (!plan.preflightChecks) {
     return [] // Legacy plans remain readable and executable with configured task proofs.
   }
   const issue = feasibilityIssue(plan)
   if (issue) {
     throw new Error(issue)
   }
+  const checks = preflightChecks(plan)
   const recordPrefix = await planRecordPrefix(directory, plan)
   if (clean === "checkout") {
     if (!(await statusClean(directory))) {

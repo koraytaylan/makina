@@ -209,13 +209,24 @@ function withSetup(gates: Gate[], setup?: Gate[]): Gate[] {
   return gates
 }
 
+/** A shared baseline uses its approved setup. Integration-only setup may need files tasks create. */
+function preflightChecks(plan: Plan): Gate[] {
+  const checks = plan.preflightChecks ?? []
+  if (!plan.setupChecks?.length) {
+    return checks
+  }
+  const shared = new Map(plan.checks?.map((gate) => [gate.name, comparableCheck(gate)]))
+  return checks.flatMap((gate) => {
+    if (isDeepStrictEqual(shared.get(gate.name), comparableCheck(gate))) {
+      return withSetup([gate], plan.setupChecks)
+    }
+    return [gate]
+  })
+}
+
 /** Integration proofs plus preflight checks: the task-independent part of an architect's authority. */
 function architectBaseChecks(plan: Plan, config: FactoryConfig): Gate[] {
-  return mergeChecks(
-    integrationChecks(plan, config),
-    plan.preflightChecks ?? [],
-    "integration checks",
-  )
+  return mergeChecks(integrationChecks(plan, config), preflightChecks(plan), "integration checks")
 }
 
 function withTaskChecks(base: Gate[], task: Task, config: FactoryConfig): Gate[] {
@@ -312,6 +323,7 @@ export {
   parsePlanChecks,
   pendingTasks,
   planScopedChecks,
+  preflightChecks,
   taskChecks,
   verificationIssue,
 }

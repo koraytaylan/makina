@@ -11,6 +11,7 @@ import {
   integrationChecks,
   parsePlanChecks,
   planScopedChecks,
+  preflightChecks,
   taskChecks,
   verificationIssue,
 } from "../src/planChecks.ts"
@@ -219,17 +220,19 @@ test("a missing proof is refused before a later conflict and each pending task i
   expect(verificationIssue({ ...plan, tasks: many }, parseFactoryConfig(""))).toBeUndefined()
 })
 
-test("architect takeover exposes the current packet check under its advertised local name", () => {
+test("architect takeover retains local packet names and plan setup for a shared baseline", () => {
   const owned = { ...task, checks: [focused] }
-  const gates = architectTaskChecks(
-    { ...plan, tasks: [owned], checks: [group] },
-    owned,
-    parseFactoryConfig(""),
-  )
+  const setup = { name: "deps", command: "bun install" }
+  const base = { ...group, name: "baseline" }
+  const setupChecks = [setup]
+  const prepared = { ...plan, checks: [group], setupChecks, preflightChecks: [base, group] }
+  expect(preflightChecks(prepared)).toEqual([base, { ...group, setup: [setup] }])
+  const gates = architectTaskChecks({ ...prepared, tasks: [owned] }, owned, parseFactoryConfig(""))
   expect(gates.find((gate) => gate.name === "focused")).toEqual(focused)
   expect(gates.find((gate) => gate.name === "proof/focused")?.command).toBe(focused.command)
   // The plan tier judges the plan, not this task, so it runs only by name.
-  expect(gates.find((gate) => gate.name === "group")).toEqual({ ...group, requestOnly: true })
+  const shared = { ...group, setup: [setup], requestOnly: true as const }
+  expect(gates.filter((gate) => gate.name === group.name)).toEqual([shared])
 })
 
 test("malformed, no-op, duplicate and wrong-scope proof declarations fail closed", () => {
