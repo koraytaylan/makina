@@ -44,6 +44,7 @@ import { WATCH_NAME } from "@makina/core/watchSession.ts"
 import { makinaHost } from "@makina/opencode/test/pluginHooks.ts"
 import { autoModeListingScenarios } from "./parityAutoMode.ts"
 import type { Hosted } from "./parityHosts.ts"
+import { itemCommandScenarios } from "./parityItemCommands.ts"
 
 /** The one task of the parity plan. */
 const TASK = "add-math-functions"
@@ -218,6 +219,7 @@ function commandScenarios(
   hostFor: (name: string, proof: boolean) => Promise<Hosted>,
 ): void {
   autoModeListingScenarios(hostName, hostFor, (host) => toldBy(host, IMPLEMENT_COMMAND_NAME, ""))
+  itemCommandScenarios(() => hostFor(hostName, true), toldBy)
   test(
     "auto mode leaves a plan unattempted when another admission wins after selection",
     async () => {

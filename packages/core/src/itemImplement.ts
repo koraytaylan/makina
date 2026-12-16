@@ -17,7 +17,9 @@ import { readIntakeRecord } from "./intakeRecord.ts"
 import { TRACKER_STATE_UNCHANGED } from "./intakeText.ts"
 import { liveModes } from "./modeControl.ts"
 import { ITEM_TRACKER_FLAG } from "./nowAction.ts"
+import { decimalArgumentPattern } from "./patterns.ts"
 import type { MakinaToolResult } from "./pluginContract.ts"
+import { isPositiveSafeInteger } from "./record.ts"
 import { type ResolvedTracker, resolveTracker } from "./services.ts"
 import { notifier } from "./sessionActivity.ts"
 import { DIGEST_PATTERN } from "./sha256.ts"
@@ -31,8 +33,12 @@ import { sourceSkipsCompletion } from "./workSource.ts"
 const POSITIVE_ISSUE_NUMBER = /^[1-9]\d*$/u
 /** A ticket key such as `ABC-123`. */
 const TICKET_KEY = /^[A-Z][A-Z0-9_]*-\d+$/u
-/** An issue number written with the `#` a tracker shows it with. */
-const HASHED_NUMBER = /^#(?<number>[1-9]\d*)$/u
+/** A numeric target with a sign or fraction is still an item argument, but cannot identify an item. */
+const NUMBER_ARGUMENT = /^[+-]?\d+(?:\.\d+)?$/u
+/** The issue-number prefix as displayed by the tracker. */
+const ISSUE_PREFIX = /^#/u
+/** A target that explicitly requests local plan resolution. */
+const PLAN_TARGET_PREFIX = "plan:"
 
 /** One `/makina-implement <item>`: the conversation, its checkout and the key or number it was given. */
 interface ItemRequest {
@@ -44,8 +50,9 @@ interface ItemRequest {
 
 /**
  * The tracker item key `argument` names, or undefined when it names a plan. With no tracker in the
- * settings (the plan records are the source of work) every argument is a plan; with one, a number, a
- * `#number` or a ticket key is an item, and a path or a slug is still a plan.
+ * settings (the plan records are the source of work) every argument is a plan. Numeric trackers
+ * accept decimal IDs with optional `#` and leading zeros, while Jira requires an issue key.
+ * @throws {Error} When an item-shaped argument has no supported key for the tracker.
  */
 function itemKeyOf(config: FactoryConfig, argument: string): string | undefined {
   if (config.source === undefined) {
@@ -55,17 +62,35 @@ function itemKeyOf(config: FactoryConfig, argument: string): string | undefined 
   if (TICKET_KEY.test(word)) {
     return word
   }
-  if (config.source.kind === "jira") {
+  const hashed = word.startsWith("#") && !word.includes("/")
+  const digits = word.replace(ISSUE_PREFIX, "")
+  if (!(hashed || NUMBER_ARGUMENT.test(digits))) {
     return undefined
   }
-  const hashed = HASHED_NUMBER.exec(word)?.groups?.number
-  if (hashed !== undefined) {
-    return hashed
+  if (config.source.kind === "jira") {
+    let plan = "<number>"
+    if (decimalArgumentPattern.test(digits)) {
+      plan = digits
+    }
+    throw new Error(
+      `use a Jira issue key such as ABC-123, or ${PLAN_TARGET_PREFIX}${plan} for a local plan`,
+    )
   }
-  if (POSITIVE_ISSUE_NUMBER.test(word)) {
-    return word
+  const number = Number(digits)
+  if (!(decimalArgumentPattern.test(digits) && isPositiveSafeInteger(number))) {
+    throw new Error(
+      "use a positive decimal tracker item number such as 335 or #335, or plan:<number> for a local plan",
+    )
   }
-  return undefined
+  return String(number)
+}
+
+/** The argument for local plan resolution after the command has ruled out tracker routing. */
+function implementationPlanArgument(argument: string): string {
+  if (argument.startsWith(PLAN_TARGET_PREFIX)) {
+    return argument.slice(PLAN_TARGET_PREFIX.length).trim()
+  }
+  return argument
 }
 
 function refused(reason: string): MakinaToolResult {
@@ -209,6 +234,12 @@ async function startItemIfNamed(
   request: Pick<ItemRequest, "sessionId" | "root"> & { readonly argument: string },
 ): Promise<MakinaToolResult | undefined> {
   const { sessionId, root, argument } = request
+  if (argument.startsWith(PLAN_TARGET_PREFIX)) {
+    if (implementationPlanArgument(argument) === "") {
+      return refused("name a local plan after plan:, for example plan:335")
+    }
+    return undefined
+  }
   let config: FactoryConfig
   const pinned = argument.startsWith(ITEM_TRACKER_FLAG)
   try {
@@ -235,11 +266,16 @@ async function startItemIfNamed(
     }
     return await startItemImplement(workflows, { sessionId, root, item, tracker }, config)
   }
-  const item = itemKeyOf(config, argument)
+  let item: string | undefined
+  try {
+    item = itemKeyOf(config, argument)
+  } catch (error) {
+    return refused(errorMessage(error))
+  }
   if (item === undefined) {
     return undefined
   }
   return await startItemImplement(workflows, { sessionId, root, item }, config)
 }
 
-export { itemKeyOf, startItemIfNamed }
+export { implementationPlanArgument, itemKeyOf, startItemIfNamed }

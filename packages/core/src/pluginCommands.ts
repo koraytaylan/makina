@@ -15,7 +15,7 @@ import { errorMessage, refusalReason } from "./errorMessage.ts"
 import { INVOKING_SESSION_ID_KEY } from "./externalKeys.ts"
 import { initializeMakina } from "./init.ts"
 import { parseInitArguments } from "./initAnswers.ts"
-import { startItemIfNamed } from "./itemImplement.ts"
+import { implementationPlanArgument, startItemIfNamed } from "./itemImplement.ts"
 import {
   commandArgument,
   implementCommandPrefixPattern,
@@ -212,7 +212,11 @@ async function implementCommand(workflows: PluginWorkflows, input: CommandReques
     await notify.notice(`Makina implementation refused: ${refusalReason(errorMessage(error))}`)
     return
   }
-  await startPlanRun(workflows, { sessionId: input.sessionID, root, plan: raw })
+  await startPlanRun(workflows, {
+    sessionId: input.sessionID,
+    root,
+    plan: implementationPlanArgument(raw),
+  })
 }
 
 function planCommandDefinition(dependencies: PlanDependencies): MakinaCommand {

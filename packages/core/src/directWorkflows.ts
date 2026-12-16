@@ -43,7 +43,8 @@ interface DirectWorkflows {
   }) => Promise<MakinaToolResult>
   /**
    * With a tracker as the source of work, a number or key in `argument` is a tracker item: start its
-   * end-to-end run. Undefined when `argument` names a plan, or no tracker is the source.
+   * end-to-end run or refuse the item argument. Undefined when `argument` names a plan, or no
+   * tracker is the source.
    */
   readonly startItemImplementation: (start: {
     readonly sessionId: string

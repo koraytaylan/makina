@@ -15,6 +15,7 @@ import {
 } from "@makina/core/commandText.ts"
 import { checkoutRoot } from "@makina/core/dashboard.ts"
 import { errorMessage, refusalReason } from "@makina/core/errorMessage.ts"
+import { implementationPlanArgument } from "@makina/core/itemImplement.ts"
 import { loadRunTarget } from "@makina/core/pluginAdmission.ts"
 import type { MakinaToolResult } from "@makina/core/pluginContract.ts"
 import { implementingLine } from "@makina/core/pluginImplementStart.ts"
@@ -102,14 +103,15 @@ async function runImplement(args: string, context: CommandContext): Promise<stri
   const sessionId = requireSessionId(context, IMPLEMENT_COMMAND_NAME)
   const direct = boundDirectWorkflows()
   const root = await checkoutRoot(context.projectDir)
-  const plan = args.trim()
-  if (plan === "") {
+  const argument = args.trim()
+  if (argument === "") {
     return startedLine(await direct.startAutoImplementation({ sessionId, root }))
   }
-  const item = await direct.startItemImplementation({ sessionId, root, argument: plan })
+  const item = await direct.startItemImplementation({ sessionId, root, argument })
   if (item !== undefined) {
     return startedLine(item)
   }
+  const plan = implementationPlanArgument(argument)
   const slug = await runTargetSlug(root, plan)
   return startedLine(await direct.startImplementation({ sessionId, plan }), implementingLine(slug))
 }

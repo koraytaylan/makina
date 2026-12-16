@@ -75,7 +75,7 @@ test("each direct command returns its start's one line, starting its workflow fo
   await planRepository(root, true)
   const starts = bindRecording()
   expect(await run(root, PLAN_COMMAND_NAME, " add a cache ")).toEqual({ ok: true, text: "started" })
-  expect(await run(root, IMPLEMENT_COMMAND_NAME, "1")).toEqual({ ok: true, text: "started" })
+  expect(await run(root, IMPLEMENT_COMMAND_NAME, "plan:1")).toEqual({ ok: true, text: "started" })
   expect(await run(root, REPAIR_COMMAND_NAME, "")).toEqual({ ok: true, text: "started" })
   expect(await run(root, REPAIR_COMMAND_NAME, ` ${PLAN_SLUG} `)).toEqual({
     ok: true,

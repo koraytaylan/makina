@@ -61,6 +61,8 @@ test("with a tracker as the source a number, a #number and a ticket key name an 
     const config = trackerConfig(github)
     expect(itemKeyOf(config, "335")).toBe("335")
     expect(itemKeyOf(config, " #335 ")).toBe("335")
+    expect(itemKeyOf(config, "00335")).toBe("335")
+    expect(itemKeyOf(config, " #00335 ")).toBe("335")
     expect(itemKeyOf(config, "ABC-123")).toBe("ABC-123")
     expect(itemKeyOf(config, "0001-add-math")).toBeUndefined()
     expect(itemKeyOf(config, "docs/plans/0001-add-math")).toBeUndefined()
@@ -78,13 +80,33 @@ test("an argument that names a plan is left to the plan start", () =>
   withFakeGithub(GITHUB, async (github) => {
     const harness = await intakeHarness(github)
     await writeSettings(harness.root, github)
-    expect(
-      await startItemIfNamed(workflows(), {
-        sessionId: "s",
-        root: harness.root,
-        argument: "0001-add-math",
-      }),
-    ).toBeUndefined()
+    const targets = ["0001-add-math", "plan:1", "./docs/plans/0001-add-math"]
+    const results = await Promise.all(
+      targets.map((argument) =>
+        startItemIfNamed(workflows(), { sessionId: "s", root: harness.root, argument }),
+      ),
+    )
+    expect(results).toEqual(targets.map(() => undefined))
+    expect(github.requests).toEqual([])
+  }))
+
+test("an invalid item number or empty explicit plan target reports how to correct it without contacting the tracker", () =>
+  withFakeGithub(GITHUB, async (github) => {
+    const { root } = await intakeHarness(github)
+    await writeSettings(root, github)
+    const invalid = ["0", "#000", "#abc", "-1", "+1", "1.2", "9007199254740992"]
+    const results = await Promise.all(
+      invalid.map((argument) => startItemIfNamed(workflows(), { sessionId: "s", root, argument })),
+    )
+    for (const result of results) {
+      expect(result?.failed).toBe(true)
+      expect(result?.content).toContain("use a positive decimal tracker item number")
+    }
+    const result = await startItemIfNamed(workflows(), { sessionId: "s", root, argument: "plan:" })
+    expect(result?.failed).toBe(true)
+    expect(result?.content).toContain("name a local plan after plan:")
+    expect(github.requests).toEqual([])
+    expect(await readWatchRecord(root)).toBeUndefined()
   }))
 
 test("an item the settings do not select is refused with the selection in force and starts nothing", () =>
