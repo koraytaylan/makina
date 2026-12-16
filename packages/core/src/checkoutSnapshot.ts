@@ -45,6 +45,7 @@ const SNAPSHOT_SUMMARY = [
   "status",
   "--porcelain=v2",
   "--branch",
+  "--no-ahead-behind",
   "-z",
   "--untracked-files=all",
   "--no-renames",
@@ -114,7 +115,18 @@ async function summaryRecords(
   if (result.code !== 0) {
     throw exitFailure([...SNAPSHOT_SUMMARY], directory, result)
   }
-  return { records: result.stdout.split("\0").filter(Boolean), entries }
+  // Only HEAD and its branch identify this checkout. A fetch can change upstream
+  // headers (including whether Git reports divergence) without changing either.
+  const records = result.stdout
+    .split("\0")
+    .filter(
+      (record) =>
+        record !== "" &&
+        (!record.startsWith(SUMMARY_HEADER_PREFIX) ||
+          record.startsWith(SUMMARY_HEAD_PREFIX) ||
+          record.startsWith(SUMMARY_BRANCH_PREFIX)),
+    )
+  return { records, entries }
 }
 
 /**

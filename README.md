@@ -2268,6 +2268,8 @@ the checkout and is reused only for an identical one; a run that changes the
 checkout itself is never reused. Makina hashes the working bytes of every
 tracked file before line-ending conversion or clean filters, even when Git
 reports a clean checkout. Proofs from the previous cache format run again.
+An upstream branch moving during a check does not invalidate the checkout.
+Changing the checked-out branch or its HEAD still invalidates it.
 If Git lists a path that cannot be decoded as UTF-8, Makina cannot verify the
 checkout snapshot and refuses a checked gate.
 Matching includes hidden and ignored files; additions, deletions, contents,

@@ -2,6 +2,7 @@ import { expect, test } from "bun:test"
 import { createHash } from "node:crypto"
 import { mkdir, readdir, rm, symlink, writeFile } from "node:fs/promises"
 import { dirname, join } from "node:path"
+import { checkoutSnapshot, checkoutState } from "../src/checkoutSnapshot.ts"
 import { gitOk } from "../src/git.ts"
 import { commitAll } from "../src/gitTree.ts"
 import {
@@ -15,6 +16,20 @@ import { registerCheckoutFixtures } from "./checkoutSnapshotFixtures.ts"
 import { required } from "./required.ts"
 
 const { repository, scratchDirectory } = registerCheckoutFixtures()
+
+test("a snapshot ignores upstream movement but still identifies the checked-out branch", async () => {
+  const root = await repository()
+  await gitOk(root, ["branch", "base"])
+  await gitOk(root, ["branch", "--set-upstream-to=base"])
+  await gitOk(root, ["commit", "--allow-empty", "-m", "test: move ahead of base"])
+  const before = await checkoutState(root)
+  await gitOk(root, ["branch", "-f", "base", "HEAD"])
+  expect(await checkoutState(root)).toEqual(before)
+  await gitOk(root, ["branch", "-d", "base"])
+  expect(await checkoutState(root)).toEqual(before)
+  await gitOk(root, ["checkout", "-b", "other"])
+  expect(await checkoutSnapshot(root)).not.toBe(before.snapshot)
+})
 
 /** Control paths mirrored from the implementation for an independent digest. */
 const CONTROL_PATHS = [
