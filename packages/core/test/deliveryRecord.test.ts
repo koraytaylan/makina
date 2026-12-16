@@ -177,6 +177,16 @@ test.each([
     "delivery.round.gated",
   ],
   [
+    "a combined-tree proof without a gated answer",
+    { ...DELIVERY, round: { kept: DELIVERY.head, combinedTreeProof: true } },
+    "delivery.round.combinedTreeProof needs a gated answer and a boolean",
+  ],
+  [
+    "a combined-tree proof with an invalid value",
+    { ...DELIVERY, round: { kept: DELIVERY.head, gated: true, combinedTreeProof: "yes" } },
+    "delivery.round.combinedTreeProof needs a gated answer and a boolean",
+  ],
+  [
     "posted notes that are not a list",
     { ...DELIVERY, posted: "comment:1" },
     "delivery.posted is not",

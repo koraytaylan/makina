@@ -8,7 +8,7 @@ import type { InstructionFiles } from "./promptsInstructions.ts"
 import type { SessionApi } from "./sessions.ts"
 import type { TaskLogKind } from "./taskLog.ts"
 import type { TokenStage, TokenTotals } from "./tokenUsage.ts"
-import type { FactoryConfig, Plan, Task, TaskStatus, ToolCalling } from "./types.ts"
+import type { FactoryConfig, Gate, Plan, Task, TaskStatus, ToolCalling } from "./types.ts"
 
 /** Host capabilities and validated inputs for a run rooted on the configured base branch. */
 interface FactoryDeps {
@@ -21,6 +21,8 @@ interface FactoryDeps {
   toolCalling: ToolCalling
   /** The task id, in the task-scoped copy of a run. */
   drivenTask?: string
+  /** A mode or reload started this run without a person naming the plan. */
+  unattended?: boolean | undefined
   /** Receives every card's stage reports (a task's: queued, setup through teardown, then its outcome) and its agent reports. */
   onTaskStage?: (event: TaskCardEvent) => void
   /** Why this task-scoped copy reports its stages: a conflict replay says `replay` on each. */
@@ -188,7 +190,8 @@ interface TaskRunContext {
  * with the failing gates' bounded output.
  */
 type IntegrationOutcome =
-  { ok: true; plan: Plan; head: string } | { ok: false; detail: string; evidence: string }
+  | { ok: true; plan: Plan; head: string; gates: Gate[] }
+  | { ok: false; detail: string; evidence: string }
 
 /** The accepted branch of {@link IntegrationOutcome} that completion records and landing consume. */
 type IntegrationAcceptance = Extract<IntegrationOutcome, { ok: true }>

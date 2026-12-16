@@ -45,6 +45,19 @@ test("absent file is the documented defaults", () => {
   expect(config.models).toEqual({})
 })
 
+test("unattended runs require a combined-tree gate only when the boolean setting is enabled", () => {
+  expect(parseFactoryConfig("").requireUnattendedIntegrationGate).toBeUndefined()
+  expect(
+    parseFactoryConfig("require_unattended_integration_gate = true")
+      .requireUnattendedIntegrationGate,
+  ).toBe(true)
+  expect(
+    parseFactoryConfig("require_unattended_integration_gate = false")
+      .requireUnattendedIntegrationGate,
+  ).toBe(false)
+  expect(refusal('require_unattended_integration_gate = "true"')).toContain("must be a boolean")
+})
+
 test("full config parses", () => {
   const config = parseFactoryConfig(`
 base_branch = "main"

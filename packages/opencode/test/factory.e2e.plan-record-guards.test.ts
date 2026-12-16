@@ -63,7 +63,11 @@ test.each(["user edit of a plan file", "advanced base", "switched branch"])(
     // The user's change lands between the plan's acceptance and its landing.
     const record = h.logs.push.bind(h.logs)
     h.logs.push = (...lines: string[]): number => {
-      if (lines.some((line) => line.includes("final plan gates passed; landing the plan"))) {
+      if (
+        lines.some((line) =>
+          line.includes("final plan gates passed on the combined tree; landing the plan"),
+        )
+      ) {
         if (kind === "user edit of a plan file") {
           writeFileSync(join(h.root, PLAN_RECORD_PATH, "STATUS.md"), "User edit: preserve me.\n")
         } else if (kind === "advanced base") {

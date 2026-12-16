@@ -43,6 +43,17 @@ function personContinues(slug: string): string {
   return `A person continues: answer the feedback by hand, or resume the plan ${slug}.`
 }
 
+/** What the saved round proves about the pushed answer, independent of later settings. */
+function reviewedAnswer(combinedTreeProof: boolean | undefined): string {
+  if (combinedTreeProof === undefined) {
+    return "after an independent review (the saved round did not record its verification scope)"
+  }
+  if (combinedTreeProof) {
+    return "after an independent review and the final plan gates passed"
+  }
+  return "after an independent review without a combined-tree proof"
+}
+
 /**
  * The comment of a round whose answer was pushed: the commit, whose notes it answers, and what
  * changed. A round carried on after an interruption no longer holds its notes or its architect's
@@ -51,13 +62,14 @@ function personContinues(slug: string): string {
 function answeredComment(
   root: string,
   facts: RoundCount & {
+    combinedTreeProof?: boolean | undefined
     head: string
     branch: string
     notes: readonly ReviewNote[]
     report: string
   },
 ): string {
-  const pushed = `The review feedback is answered in ${roundName(facts)}: commit ${shortOid(facts.head)} on ${facts.branch}, after an independent review and the final plan gates passed.`
+  const pushed = `The review feedback is answered in ${roundName(facts)}: commit ${shortOid(facts.head)} on ${facts.branch}, ${reviewedAnswer(facts.combinedTreeProof)}.`
   if (facts.notes.length === 0) {
     return `${pushed}\n\nThe round was carried on after an interruption, so this comment does not repeat whose notes it answers or the architect's report; the commit holds the changes.`
   }
@@ -88,9 +100,15 @@ function budgetSpentComment(slug: string, budget: number): string {
 /** The report of a round whose answer was pushed and whose request is in review again. */
 function roundDeliveredReport(
   slug: string,
-  facts: RoundCount & { request: string; head: string; branch: string; baseBranch: string },
+  facts: RoundCount & {
+    combinedTreeProof?: boolean | undefined
+    request: string
+    head: string
+    branch: string
+    baseBranch: string
+  },
 ): string {
-  return `${DELIVERED_REPORT_PREFIX}plan ${slug} — ${facts.request} updated by ${roundName(facts)}: ${shortOid(facts.head)} pushed to ${facts.branch} after an independent review and the final plan gates passed; it lands on ${facts.baseBranch} when the request is merged`
+  return `${DELIVERED_REPORT_PREFIX}plan ${slug} — ${facts.request} updated by ${roundName(facts)}: ${shortOid(facts.head)} pushed to ${facts.branch} ${reviewedAnswer(facts.combinedTreeProof)}; it lands on ${facts.baseBranch} when the request is merged`
 }
 
 export type { RoundCount }

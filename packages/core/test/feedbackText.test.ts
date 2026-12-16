@@ -22,6 +22,16 @@ test("the architect's report is posted without a name the forge would notify, a 
   )
 })
 
+test("a feedback comment states the combined-tree proof recorded when the answer was accepted", () => {
+  const facts = { ...ROUND, head: HEAD, branch: "plan/0001-a", notes: [], report: "" }
+  expect(answeredComment("/repo", { ...facts, combinedTreeProof: false })).toContain(
+    "without a combined-tree proof",
+  )
+  expect(answeredComment("/repo", facts)).toContain(
+    "the saved round did not record its verification scope",
+  )
+})
+
 test("the reason a round could not answer is posted in the same form", () => {
   const text = unansweredComment("/repo", "0001-a", {
     ...ROUND,

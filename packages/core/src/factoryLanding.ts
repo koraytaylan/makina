@@ -18,11 +18,11 @@ import {
   withDisposableScratchCheckout,
 } from "./gitWorktree.ts"
 import { logCheckoutCleanup } from "./lifecycle.ts"
-import { finalSweepChecks } from "./planChecks.ts"
 import { runTimingNote } from "./runTiming.ts"
 import { roleMilestone } from "./sessionActivity.ts"
 import { INTEGRATION_CARD, reportTaskStage } from "./taskStages.ts"
 import type { Task } from "./types.ts"
+import { verificationResult } from "./verificationScope.ts"
 
 /**
  * Require the plan branch tip and the integration checkout's HEAD to be
@@ -114,7 +114,6 @@ async function landOnBase(
       const commit = await mergePlan({
         directory,
         strategy: config.landStrategy,
-        gates: finalSweepChecks(plan, config).gates,
         planBranch,
         plan,
         runnable,
@@ -189,7 +188,7 @@ async function landCompletedPlan(
   } else {
     choice = ""
   }
-  return `completed: plan ${plan.slug} — ${runnable.length}/${runnable.length} task(s) landed${choice}, final plan gates passed, landed on ${config.baseBranch} as ${shortOid(landed)} (${config.landStrategy})${runTimingNote()}`
+  return `completed: plan ${plan.slug} — ${runnable.length}/${runnable.length} task(s) landed${choice}, ${verificationResult(integration.gates.length)}, landed on ${config.baseBranch} as ${shortOid(landed)} (${config.landStrategy})${runTimingNote()}`
 }
 
 /**

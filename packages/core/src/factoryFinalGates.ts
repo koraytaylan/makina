@@ -1,4 +1,5 @@
 /** The final plan gates: the plan tier judged on the completed plan tree before the plan lands. */
+
 import type { Checkpoint } from "./checkpointTypes.ts"
 import { countOf } from "./countText.ts"
 import { refusalOf } from "./errorMessage.ts"
@@ -24,6 +25,7 @@ import {
   type SweepOccasion,
 } from "./planTierSweep.ts"
 import { roleMilestone } from "./sessionActivity.ts"
+import { unattendedGateIssue } from "./verificationScope.ts"
 
 /** The final sweep as a run names it: before landing, or before delivery as a request. */
 function finalSweepOccasion(deps: FactoryDeps): SweepOccasion {
@@ -101,6 +103,10 @@ async function runFinalGates(
   await checkFinalPlanRecord(deps, checkpoint, integrationWorktree)
   await refuseHostConfiguration(deps, checkpoint, integrationWorktree)
   const { gates, repeats } = finalSweepChecks(deps.plan, deps.config)
+  const issue = unattendedGateIssue(deps)
+  if (issue !== undefined) {
+    return { ok: false, detail: issue, evidence: issue }
+  }
   if (gates.length === 0) {
     return landWithoutPlanTier(deps, integrationWorktree)
   }
@@ -132,7 +138,7 @@ async function landWithoutPlanTier(
     { stage: "gate", passed: true },
   )
   deps.log(`final plan gates: no plan-tier gate is declared; ${nextStep(deps)}.`)
-  return { ok: true, plan: deps.plan, head: await revParse(integrationWorktree, "HEAD") }
+  return { ok: true, plan: deps.plan, gates: [], head: await revParse(integrationWorktree, "HEAD") }
 }
 
 /** Failing final gates whose output a failure report quotes; later ones are named only. */

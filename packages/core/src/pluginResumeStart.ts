@@ -223,7 +223,7 @@ async function startResumedRun(
   const { api, log, root, slug, toolCalling, onTaskStage } = input
   const { attempts: priorAttempts, auto } = prior
   const { [INVOKING_SESSION_ID_KEY]: invokingSessionId } = checkpoint
-  const hosted = { api, log, root, toolCalling, onTaskStage }
+  const hosted = { api, log, root, toolCalling, onTaskStage, unattended: true }
   await announceResume(api, invokingSessionId, slug)
   const dependencies = await runDependencies(
     { ...hosted, [INVOKING_SESSION_ID_KEY]: invokingSessionId },

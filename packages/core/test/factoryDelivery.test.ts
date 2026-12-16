@@ -54,7 +54,7 @@ test(
     const report = await fixture.deliver(githubDelivery(github.url))
     const url = `${github.url}/${REPOSITORY}/pull/1`
     expect(report).toBe(
-      `delivered: plan ${DELIVERY_SLUG} — 1/1 task(s) landed, 1 gated task(s) skipped, final plan gates passed, pull request ${url} opened from ${DELIVERY_BRANCH} at ${shortOid(fixture.head)}, carrying 1 commit(s) of main that origin does not have yet; it lands on main when the request is merged`,
+      `delivered: plan ${DELIVERY_SLUG} — 1/1 task(s) landed, 1 gated task(s) skipped, final plan gates passed on the combined tree, pull request ${url} opened from ${DELIVERY_BRANCH} at ${shortOid(fixture.head)}, carrying 1 commit(s) of main that origin does not have yet; it lands on main when the request is merged`,
     )
     expect(await remoteRef(fixture.remote, `refs/heads/${DELIVERY_BRANCH}`)).toBe(fixture.head)
     expect(await remoteRef(fixture.remote, "refs/heads/main")).toBe(fixture.remoteBase)

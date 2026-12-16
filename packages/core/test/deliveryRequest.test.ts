@@ -71,6 +71,7 @@ async function drafted(given: Drafted = {}) {
   }
   const plan = { slug: DELIVERY_SLUG, relPath: DELIVERY_PLAN_DIR, checks }
   const draft = await requestDraft({
+    gates: checks,
     root: fixture.root,
     plan: plan as unknown as Plan,
     config: parsedLines(BASE_BRANCH_LINE),
@@ -101,7 +102,7 @@ test("no name in a plan's or a task's title notifies anyone from the request's b
     [
       `Plan ${DELIVERY_SLUG}: Give @​acme/security the widgets`,
       "Tasks landed:\n- add-widget: Ask [​~jdoe] and @​octocat",
-      "Final plan gates passed:\n",
+      "Verification was task-only. No combined-tree gate ran.",
     ].join("\n\n"),
   )
 })

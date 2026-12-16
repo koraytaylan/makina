@@ -154,7 +154,7 @@ const RECORD = [
 ].join("\n")
 
 describe("a completed plan's STATUS.md summary", () => {
-  const facts = { landed: 23, skipped: 0 }
+  const facts = { landed: 23, skipped: 0, planGateCount: 1 }
 
   test("states completion and keeps the title, the goal and the run history", () => {
     const text = completedSummary(RECORD, facts)
@@ -162,9 +162,15 @@ describe("a completed plan's STATUS.md summary", () => {
     expect(text).toContain("- **Status:** ✅ Complete.\n")
     expect(text).toContain("- **Goal:** Stall — and spin.\n")
     expect(text).toContain("- **Progress:** 23/23 tasks done.\n")
-    expect(text).toContain("- **Integration:** final plan gates passed.\n")
+    expect(text).toContain("- **Integration:** final plan gates passed on the combined tree.\n")
     expect(text).toContain("- 2026-01-01 00:00:00Z — **Status:** kept\n")
     expect(text).not.toContain("In progress")
+  })
+
+  test("records task-only verification when the combined tree had no gate", () => {
+    expect(completedSummary(RECORD, { ...facts, planGateCount: 0 })).toContain(
+      "- **Integration:** task-only verification (no combined-tree gate ran).",
+    )
   })
 
   test("names skipped gated tasks, and leaves a record without these lines as it was", () => {

@@ -10,6 +10,11 @@ const FACTORY_CONFIGURATION = "factory configuration"
 /** The one authored proof list whose gates judge work, and so may carry a `fix`. */
 const FIXABLE_FIELD = "checks"
 
+/** Whether an executable proof is one of the recognized shell no-ops. */
+function isNoOpGate(command: string): boolean {
+  return NO_OP_COMMAND.test(command.trim())
+}
+
 /**
  * Parse approval-bound commands; packet location, never a worker, assigns their scope.
  * @param field The authored key being parsed, so every error names the key the author wrote.
@@ -35,7 +40,7 @@ function parsePlanChecks(
         `${field}[${index}] (${gate.name}) cannot declare fix; only ${FIXABLE_FIELD} judge work a fix can correct`,
       )
     }
-    if (NO_OP_COMMAND.test(gate.command.trim())) {
+    if (isNoOpGate(gate.command)) {
       throw new Error(
         `${field}[${index}] (${gate.name}) must prove an outcome, not run a no-op command`,
       )
@@ -268,7 +273,7 @@ function verificationIssue(plan: Plan, config: FactoryConfig): string | undefine
     // Built once, after the first missing-proof check, so that refusal keeps precedence over conflicts.
     let base: Gate[] | undefined
     for (const task of pendingTasks(plan)) {
-      if (!taskChecks(task, config).some((gate) => !NO_OP_COMMAND.test(gate.command.trim()))) {
+      if (!taskChecks(task, config).some((gate) => !isNoOpGate(gate.command))) {
         return `task '${task.id}' has no approved lightweight proof; add checks to its packet or configure a task-scoped gate before implementation`
       }
       base ??= architectBaseChecks(plan, config)
@@ -292,6 +297,7 @@ export {
   architectTaskChecks,
   finalSweepChecks,
   integrationChecks,
+  isNoOpGate,
   landingChecks,
   parsePlanChecks,
   pendingTasks,

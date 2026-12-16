@@ -64,6 +64,8 @@ interface FeedbackRoundRecord {
   boundary?: readonly string[] | undefined
   kept: string
   gated?: true
+  /** Whether a substantive final gate judged the kept answer. Absent on older rounds. */
+  combinedTreeProof?: boolean
 }
 
 /** Cap on the posted notes a record names; the oldest are dropped first. */
@@ -115,7 +117,14 @@ const OPTIONAL_KEYS: readonly (keyof DeliveryRecord)[] = [
 ]
 
 /** The keys a {@link FeedbackRoundRecord} may hold. */
-const ROUND_KEYS: ReadonlySet<string> = new Set(["boundary", "answered", "cursor", "kept", "gated"])
+const ROUND_KEYS: ReadonlySet<string> = new Set([
+  "boundary",
+  "answered",
+  "cursor",
+  "kept",
+  "gated",
+  "combinedTreeProof",
+])
 
 const KNOWN_KEYS: ReadonlySet<string> = new Set([
   ...REQUIRED_FIELDS.map((field) => field.key),
@@ -166,6 +175,12 @@ function roundIssue(value: unknown): string | undefined {
   }
   if (value.gated !== undefined && value.gated !== true) {
     return `${field}.gated is not true`
+  }
+  if (
+    value.combinedTreeProof !== undefined &&
+    (value.gated !== true || typeof value.combinedTreeProof !== "boolean")
+  ) {
+    return `${field}.combinedTreeProof needs a gated answer and a boolean`
   }
   return (
     feedbackIdsIssue(value.answered, `${field}.answered`) ??

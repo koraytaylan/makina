@@ -24,6 +24,7 @@ import { writeCompletionSummary } from "./statusCompletion.ts"
 import { ROLLUP_COMPLETE, recordRollupRow } from "./statusRollup.ts"
 import { landedCount } from "./taskPool.ts"
 import type { FactoryConfig, Plan } from "./types.ts"
+import { verificationResult } from "./verificationScope.ts"
 
 /** The plan status the host's completion commit records. */
 const COMPLETED_STATUS = "completed"
@@ -132,7 +133,8 @@ async function integrateAndLand(
   }
   const deps = { ...runDeps, plan: integration.plan }
   const { plan } = deps
-  log(`final plan gates passed; ${endingAction(config)}.`)
+  const planGateCount = integration.gates.length
+  log(`${verificationResult(planGateCount)}; ${endingAction(config)}.`)
   const recordIssue = await planRecordIssue(plan, checkpoint, integrationWorktree)
   if (recordIssue) {
     return `failed: ${await persistFailure(deps, checkpoint, recordIssue)}`
@@ -147,7 +149,7 @@ async function integrateAndLand(
       `completion of ${plan.slug} is already recorded at ${shortOid(completed)}; it is not recorded again.`,
     )
   } else {
-    completed = await recordPlanCompletion(deps, state)
+    completed = await recordPlanCompletion(deps, state, planGateCount)
   }
   if (config.delivery !== undefined) {
     return deliverCompletedPlan(deps, state, { ...integration, head: completed })
@@ -257,19 +259,21 @@ async function planRecordIssue(
 async function recordPlanCompletion(
   deps: FactoryDeps,
   state: FactoryExecutionState,
+  planGateCount: number,
 ): Promise<string> {
   const { plan, log } = deps
   const { integrationWorktree, runnable, skipped } = state
   await restorePlanRecord(integrationWorktree, plan.relPath)
   await recordPlanRun(
     join(integrationWorktree, plan.relPath),
-    `completed ${runnable.length}/${runnable.length}${(skipped.length > 0 && `, ${skipped.length} gated skipped`) || ""}; final plan gates passed`,
+    `completed ${runnable.length}/${runnable.length}${(skipped.length > 0 && `, ${skipped.length} gated skipped`) || ""}; ${verificationResult(planGateCount)}`,
   )
   const statusPath = planStatusPath(join(integrationWorktree, plan.relPath))
   await writeStatusMarker(statusPath, COMPLETED_STATUS)
   await writeCompletionSummary(statusPath, {
     landed: runnable.length,
     skipped: skipped.length,
+    planGateCount,
   })
   await writeStatusMarker(
     join(integrationWorktree, plan.relPath, PLAN_SCOPE_DOCUMENT),

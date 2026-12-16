@@ -161,7 +161,11 @@ test(
       const saved = await h.saved()
       expect(saved?.phase).toBe("stopped")
       expect(saved?.delivery).toMatchObject({ head: before.head, rounds: 0 })
-      expect(saved?.delivery?.round).toMatchObject({ kept: answered, gated: true })
+      expect(saved?.delivery?.round).toMatchObject({
+        kept: answered,
+        gated: true,
+        combinedTreeProof: true,
+      })
       expect(h.postedComments()).toHaveLength(0)
       expect(report).not.toContain(h.remote)
     } finally {

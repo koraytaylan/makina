@@ -3,6 +3,7 @@
  * answered tree, then the push of exactly the head they passed on, one comment on the request, and
  * the delivery record saved with the feedback handled.
  */
+
 import { saveCheckpoint } from "./checkpoint.ts"
 import { DeliveryFaultError } from "./deliveryFaultError.ts"
 import { deliveryStep, type FaultScene } from "./deliveryFaults.ts"
@@ -34,6 +35,7 @@ import { HostConfigurationRefusedError } from "./hostConfigurationRefusedError.t
 import { type DeliveryService, deliveryService } from "./services.ts"
 import { roleMilestone } from "./sessionActivity.ts"
 import { INTEGRATION_CARD, reportTaskStage } from "./taskStages.ts"
+import { hasCombinedTreeProof } from "./verificationScope.ts"
 
 /** One round's answer on its way to the request. */
 interface RoundAnswer {
@@ -134,7 +136,12 @@ async function gateAndDeliver(answer: RoundAnswer, head: string): Promise<string
   if (!outcome.ok) {
     return gatesRefused(answer, outcome)
   }
-  delivery.round = { ...delivery.round, kept: outcome.head, gated: true }
+  delivery.round = {
+    ...delivery.round,
+    kept: outcome.head,
+    gated: true,
+    combinedTreeProof: hasCombinedTreeProof(outcome.gates),
+  }
   await saveCheckpoint(deps.root, checkpoint)
   return deliverAnswer(answer, outcome.head)
 }
@@ -261,7 +268,7 @@ async function deliverAnswer(answer: RoundAnswer, head: string): Promise<string>
     return stoppedReport(deps.toolCalling, deps.plan.slug, {
       situation: ` while pushing ${roundName(count)}`,
       cause: error.message,
-      kept: "the answer passed independent review and the final plan gates and stays on the plan branch, unpushed; resuming the plan pushes it",
+      kept: "the independently reviewed answer stays on the plan branch, unpushed; resuming the plan pushes it",
       planBranch: checkpoint.planBranch,
     })
   }
@@ -279,6 +286,7 @@ async function commentFault(
     ...count,
     head,
     branch: checkpoint.delivery.branch,
+    combinedTreeProof: checkpoint.delivery.round?.combinedTreeProof,
     notes: answer.notes,
     report: answer.report,
   })
@@ -310,6 +318,7 @@ async function recordAnswered(
   delivery.feedbackCursor = cursor
   delivery.boundary = delivery.round?.boundary
   delivery.answered = delivery.round?.answered
+  const combinedTreeProof = delivery.round?.combinedTreeProof
   delivery.round = undefined
   if (fault !== undefined) {
     delivery.feedbackStopped = true
@@ -334,6 +343,7 @@ async function recordAnswered(
   )
   return roundDeliveredReport(deps.plan.slug, {
     ...count,
+    combinedTreeProof,
     request: requestName(delivery),
     head,
     branch: delivery.branch,

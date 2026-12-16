@@ -91,7 +91,7 @@ test("a squash landing never commits force-staged local settings the plan did no
   // The commit says what it holds and credits no tool.
   const message = await gitOk(h.root, ["log", "-1", "--format=%B"])
   expect(message).toContain(
-    "Plan docs/plans/0001-add-math-module is complete: 2 task(s) landed, final plan gates passed.",
+    "Plan docs/plans/0001-add-math-module is complete: 2 task(s) landed, final plan gates passed on the combined tree.",
   )
   expect(message).not.toMatch(NAMES_THE_TOOL)
   expect(landed).not.toContain(".makina/factory.toml")
@@ -147,7 +147,11 @@ test("a plan branch that moves after the final plan gates is refused before comp
   const record = h.logs.push.bind(h.logs)
   let accepted = ""
   h.logs.push = (...lines: string[]): number => {
-    if (lines.some((line) => line.includes("final plan gates passed; landing the plan"))) {
+    if (
+      lines.some((line) =>
+        line.includes("final plan gates passed on the combined tree; landing the plan"),
+      )
+    ) {
       accepted = execFileSync("git", ["rev-parse", "HEAD"], { cwd: integration }).toString().trim()
       execFileSync("git", ["commit", "-q", "--allow-empty", "-m", "chore: unreviewed commit"], {
         cwd: integration,

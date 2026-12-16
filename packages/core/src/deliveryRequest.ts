@@ -19,7 +19,6 @@ import { type PlanItem, planItem } from "./intakeStatus.ts"
 import { postableText, postedCode, postedTitle } from "./intakeText.ts"
 import { isIssueKey } from "./jiraApi.ts"
 import { planTitlePattern } from "./patterns.ts"
-import { finalSweepChecks } from "./planChecks.ts"
 import { planStatusPath } from "./planPaths.ts"
 import { resolveTracker } from "./services.ts"
 import type { FactoryConfig, Gate, Plan } from "./types.ts"
@@ -93,6 +92,7 @@ function requestTitle(subject: string, item: RequestItem | undefined): string {
  */
 interface RequestInputs {
   readonly root: string
+  readonly gates: readonly Gate[]
   readonly plan: Plan
   readonly config: FactoryConfig
   readonly state: Pick<
@@ -120,7 +120,7 @@ function landedTasksSection(state: RequestInputs["state"]): string {
  */
 function passedGateLines(root: string, gates: readonly Gate[]): string {
   if (gates.length === 0) {
-    return "- none declared"
+    return "Verification was task-only. No combined-tree gate ran."
   }
   const lines = gates.map(
     (gate) => `- ${postedCode(root, gate.name)}: ${postedCode(root, gate.command)}`,
@@ -135,7 +135,7 @@ function passedGateLines(root: string, gates: readonly Gate[]): string {
     }
     kept.push(line)
   }
-  return kept.join("\n")
+  return `Final plan gates passed:\n${kept.join("\n")}`
 }
 
 /**
@@ -148,7 +148,7 @@ function passedGateLines(root: string, gates: readonly Gate[]): string {
  * of the item is complete.
  */
 async function requestBody(inputs: RequestInputs): Promise<string> {
-  const { root, plan, config, state, item } = inputs
+  const { root, plan, gates, state, item } = inputs
   const title = await planTitle(state.integrationWorktree, plan)
   const sections = [`Plan ${plan.slug}: ${postedTitle(title)}`]
   if (item !== undefined) {
@@ -158,10 +158,7 @@ async function requestBody(inputs: RequestInputs): Promise<string> {
   if (state.skipped.length > 0) {
     sections.push(`Gated tasks skipped:\n${state.skipped.map((id) => `- ${id}`).join("\n")}`)
   }
-  const { gates } = finalSweepChecks(plan, config)
-  const ending = [`Final plan gates passed:\n${passedGateLines(root, gates)}`, OPENED_BY_RUN].join(
-    SECTION_BREAK,
-  )
+  const ending = [passedGateLines(root, gates), OPENED_BY_RUN].join(SECTION_BREAK)
   const room = MAX_REQUEST_BODY_CHARACTERS - ending.length - SECTION_BREAK.length
   return [excerpt(sections.join(SECTION_BREAK), room), ending].join(SECTION_BREAK)
 }

@@ -3,6 +3,7 @@
  * commit is pushed to the remote as the plan branch, a pull or merge request is found or opened
  * for it, and the run rests in `review` until the request is merged.
  */
+
 import { saveCheckpoint } from "./checkpoint.ts"
 import { releaseDeliveredCheckout } from "./deliveryCheckout.ts"
 import { DeliveryFaultError } from "./deliveryFaultError.ts"
@@ -32,6 +33,7 @@ import { type DeliveryService, deliveryService } from "./services.ts"
 import { roleMilestone } from "./sessionActivity.ts"
 import { INTEGRATION_CARD, reportTaskStage } from "./taskStages.ts"
 import type { DeliverySettings } from "./types.ts"
+import { verificationResult } from "./verificationScope.ts"
 
 /** The first word of a delivered run's report: a success that is not a landing. */
 const DELIVERED_REPORT_PREFIX = "delivered: "
@@ -93,7 +95,7 @@ async function commitsAhead(root: string, remoteBase: string, base: string): Pro
 async function publishPlan(
   deps: FactoryDeps,
   state: FactoryExecutionState,
-  head: string,
+  { head, gates }: IntegrationAcceptance,
 ): Promise<PublishedDelivery | Unpublished> {
   const { root, config, plan, signal } = deps
   const { checkpoint, planBranch } = state
@@ -128,7 +130,14 @@ async function publishPlan(
   await deliveryStep("push", known, () =>
     pushCommit(root, { url: service.pushUrl, commit: head, branch: planBranch }, signal),
   )
-  const draft = await requestDraft({ root, plan, config, state, item: await requestItem(deps) })
+  const draft = await requestDraft({
+    root,
+    plan,
+    config,
+    gates,
+    state,
+    item: await requestItem(deps),
+  })
   const delivered = await deliveryStep("request", known, () =>
     findOrOpenRequest(forge, recorded, draft, signal),
   )
@@ -179,7 +188,7 @@ function deliveredReport(
   deps: FactoryDeps,
   state: FactoryExecutionState,
   published: PublishedDelivery,
-  head: string,
+  { head, gates }: IntegrationAcceptance,
 ): string {
   const { config, plan } = deps
   const { runnable, skipped, planBranch } = state
@@ -197,7 +206,7 @@ function deliveredReport(
   if (published.carried > 0) {
     carriedText = `, carrying ${published.carried} commit(s) of ${config.baseBranch} that ${published.remote} does not have yet`
   }
-  return `${DELIVERED_REPORT_PREFIX}plan ${plan.slug} — ${tasks}/${tasks} task(s) landed${skippedText}, final plan gates passed, ${published.service.forge.requestNoun} ${request.url} ${action} from ${planBranch} at ${shortOid(head)}${carriedText}; it lands on ${config.baseBranch} when the request is merged`
+  return `${DELIVERED_REPORT_PREFIX}plan ${plan.slug} — ${tasks}/${tasks} task(s) landed${skippedText}, ${verificationResult(gates.length)}, ${published.service.forge.requestNoun} ${request.url} ${action} from ${planBranch} at ${shortOid(head)}${carriedText}; it lands on ${config.baseBranch} when the request is merged`
 }
 
 /**
@@ -290,7 +299,7 @@ async function deliverCompletedPlan(
   )
   let published: PublishedDelivery | Unpublished
   try {
-    published = await publishPlan(deps, state, head)
+    published = await publishPlan(deps, state, integration)
   } catch (error) {
     return await deliveryStopped(deps, state, error)
   }
@@ -303,7 +312,7 @@ async function deliverCompletedPlan(
     head,
   })
   checkpoint.phase = "review"
-  const report = deliveredReport(deps, state, published, head)
+  const report = deliveredReport(deps, state, published, integration)
   await saveCheckpoint(root, checkpoint)
   await releaseDeliveredCheckout(deps, { ...checkpoint, delivery: checkpoint.delivery })
   await tellDelivered(deps, published)

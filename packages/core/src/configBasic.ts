@@ -21,6 +21,13 @@ function applyBasicSettings(raw: Record<string, unknown>, config: FactoryConfig)
   applyLandStrategy(raw.land_strategy, config)
   applyConcurrency(raw.concurrency, config)
   applyGateSlots(raw.gate_slots, config)
+  const required = raw.require_unattended_integration_gate
+  if (required !== undefined) {
+    if (typeof required !== "boolean") {
+      throw new Error("factory.toml: require_unattended_integration_gate must be a boolean")
+    }
+    config.requireUnattendedIntegrationGate = required
+  }
   validateTaskGrainSetting(raw.task_grain)
 }
 

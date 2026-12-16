@@ -97,7 +97,11 @@ test("a plan-record integrity failure at landing persists its cause in the check
   // The final-gates log is the last host step before the integrity check, so a
   // drift committed here bypasses every earlier repair boundary.
   h.logs.push = (...lines: string[]): number => {
-    if (lines.some((line) => line.includes("final plan gates passed; landing the plan"))) {
+    if (
+      lines.some((line) =>
+        line.includes("final plan gates passed on the combined tree; landing the plan"),
+      )
+    ) {
       writeFileSync(join(worktree, PLAN_RECORD_PATH, "ARCHITECTURE.md"), "late drift\n")
       for (const args of [
         ["add", "--", PLAN_RECORD_PATH],

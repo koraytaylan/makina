@@ -200,7 +200,7 @@ async function sweepPlanTier(
   )
   const head = await revParse(integrationWorktree, "HEAD")
   deps.log(`${occasion.label} passed (${gates.length}/${gates.length}); ${occasion.next}.`)
-  return { ok: true, plan: deps.plan, head }
+  return { ok: true, plan: deps.plan, head, gates }
 }
 
 /**

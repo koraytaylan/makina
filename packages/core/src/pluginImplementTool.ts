@@ -134,11 +134,12 @@ const SETTLED_WITHOUT_RUN: Promise<RunEnding> = Promise.resolve("unfinished")
  */
 async function startImplementationRun(
   dependencies: ImplementDependencies,
-  deps: RunDependencies,
+  loaded: RunDependencies,
   execution: ToolExecution,
   mode: StartMode = {},
 ): Promise<ImplementationStart> {
   const { auto } = mode
+  const deps = { ...loaded, unattended: mode.byMode ?? loaded.unattended }
   const { lifetime, modelExists } = dependencies
   const planPath = deps.plan.relPath
   const framed = (text: string) => frameReport(planPath, text)

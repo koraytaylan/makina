@@ -3,6 +3,7 @@
  * repository one commit behind it, a plan branch whose tip is the completion commit in its own
  * integration checkout, and the factory deps and state `deliverCompletedPlan` reads.
  */
+
 import { mkdir, readFile, writeFile } from "node:fs/promises"
 import { join } from "node:path"
 import { CHECKPOINT_FILE, planBranchName, slugDir } from "../src/checkpoint.ts"
@@ -15,6 +16,7 @@ import { pathPresent, unlessMissing } from "../src/fsPath.ts"
 import { gitOk } from "../src/git.ts"
 import { revParse } from "../src/gitRepository.ts"
 import { commitAll } from "../src/gitTree.ts"
+import { finalSweepChecks } from "../src/planChecks.ts"
 import type { SessionApi } from "../src/sessions.ts"
 import type { FactoryConfig, Plan, Task } from "../src/types.ts"
 import { baseCheckpoint } from "./checkpointFixtures.ts"
@@ -159,7 +161,12 @@ async function deliveryFixture(): Promise<DeliveryFixture> {
       onTaskStage: (event: TaskStageEvent) => stages.push(event),
       signal,
     } as FactoryDeps
-    return deliverCompletedPlan(deps, state, { ok: true, plan, head })
+    return deliverCompletedPlan(deps, state, {
+      ok: true,
+      plan,
+      head,
+      gates: finalSweepChecks(plan, config).gates,
+    })
   }
   return {
     ...repository,

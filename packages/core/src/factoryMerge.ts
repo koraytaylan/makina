@@ -3,6 +3,7 @@ import { gitOk, shortOid } from "./git.ts"
 import { revParse } from "./gitRepository.ts"
 import { diffNameOnly } from "./gitStatus.ts"
 import type { FactoryConfig, Plan, Task } from "./types.ts"
+import { verificationResult } from "./verificationScope.ts"
 
 /**
  * Build the landing commit of the verified completion commit `integration.head` in `directory`, a
@@ -14,7 +15,6 @@ import type { FactoryConfig, Plan, Task } from "./types.ts"
 async function mergePlan(options: {
   directory: string
   strategy: FactoryConfig["landStrategy"]
-  gates: FactoryConfig["gates"]
   planBranch: string
   plan: Plan
   runnable: Task[]
@@ -22,9 +22,9 @@ async function mergePlan(options: {
   integration: IntegrationAcceptance
   taskLines: string
 }): Promise<string> {
-  const { directory, strategy, gates, planBranch, plan, runnable, skipped, integration } = options
+  const { directory, strategy, planBranch, plan, runnable, skipped, integration } = options
   // The verified commit is merged, never the branch name, so the landing is exactly what was checked.
-  const { head } = integration
+  const { head, gates } = integration
   const subject = landingSubject(strategy, plan.slug)
   if (strategy === "merge") {
     await gitOk(directory, ["merge", "--no-ff", head, "-m", subject])
@@ -34,7 +34,7 @@ async function mergePlan(options: {
   await commitSquashedPlan(
     directory,
     { planBranch, head },
-    `${subject}\n\nPlan ${plan.relPath} is complete: ${runnable.length} task(s) landed, final plan gates passed${(skipped.length > 0 && `, ${skipped.length} gated task(s) skipped`) || ""}.\n\nTasks:\n${options.taskLines}\n\nGates:\n${gateLines(gates)}`,
+    `${subject}\n\nPlan ${plan.relPath} is complete: ${runnable.length} task(s) landed, ${verificationResult(gates.length)}${(skipped.length > 0 && `, ${skipped.length} gated task(s) skipped`) || ""}.\n\nTasks:\n${options.taskLines}\n\nGates:\n${gateLines(gates)}`,
   )
   return await revParse(directory, "HEAD")
 }

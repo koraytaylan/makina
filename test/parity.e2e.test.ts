@@ -225,24 +225,25 @@ function itemScenario(hostName: string): void {
 
 /** The factory's pre-dispatch refusals: nothing is created, branched, checkpointed or mutated. */
 function refusalScenarios(hostName: string): void {
-  test(
-    "a missing task-proof route refuses before any session, branch or checkpoint",
-    async () => {
-      const host = await hostFor(hostName, false)
-      const head = await revParse(host.root, "HEAD")
-      const result = await runFactory({
-        api: host.api,
-        root: host.root,
-        plan: await loadedPlan(host.root),
-        config: parseFactoryConfig('base_branch="main"\n'),
-        ...FACTORY_INVOCATION,
-        log: noop,
-      })
-      expect(result).toContain("no approved lightweight proof")
-      expect(host.calls.creates).toBe(0)
-      expect(await revParse(host.root, "HEAD")).toBe(head)
-      expect(await loadCheckpoint(host.root, PLAN_SLUG)).toBeUndefined()
-      expect(await gitOk(host.root, ["branch", "--list", "plan/*", "task/*"])).toBe("")
+  test.each([
+    { strict: false, reason: "no approved lightweight proof" },
+    { strict: true, reason: "unattended implementation requires a combined-tree gate" },
+  ])(
+    "missing proof refuses before any session, branch or checkpoint %j",
+    async ({ strict, reason }) => {
+      const { root, api, calls } = await hostFor(hostName, strict)
+      const plan = await loadedPlan(root)
+      plan.checks = []
+      const config = parseFactoryConfig('base_branch="main"')
+      config.requireUnattendedIntegrationGate = strict
+      const head = await revParse(root, "HEAD")
+      const deps = { api, root, plan, config, ...FACTORY_INVOCATION, log: noop }
+      const result = await runFactory({ ...deps, unattended: strict })
+      expect(result).toContain(reason)
+      expect(calls.creates).toBe(0)
+      expect(await revParse(root, "HEAD")).toBe(head)
+      expect(await loadCheckpoint(root, PLAN_SLUG)).toBeUndefined()
+      expect(await gitOk(root, ["branch", "--list", "plan/*", "task/*"])).toBe("")
     },
     PARITY_TEST_TIMEOUT_MS,
   )

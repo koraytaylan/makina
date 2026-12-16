@@ -137,7 +137,7 @@ export interface Harness {
   /** The loaded plan the run executes; tests derive host catalogs from it. */
   plan: Plan
   logs: string[]
-  run: () => Promise<string>
+  run: (unattended?: boolean) => Promise<string>
 }
 
 export async function harness(
@@ -195,8 +195,9 @@ export async function harness(
     config,
     plan,
     logs,
-    run: () =>
+    run: (unattended?: boolean) =>
       runFactory({
+        unattended,
         api: neutralView(api),
         root,
         plan,

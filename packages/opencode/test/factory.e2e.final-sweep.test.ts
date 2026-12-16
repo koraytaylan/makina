@@ -159,7 +159,9 @@ test(
     h.config.planGateSeconds = 0
     const { gates } = finalSweepChecks(h.plan, h.config)
     expect(gates.map((gate) => gate.name)).toEqual(["integration-whitespace"])
-    expect(await h.run()).toStartWith("completed:")
+    h.config.requireUnattendedIntegrationGate = true
+    expect(await h.run(true)).toContain("final plan gates passed")
+    expect(JSON.stringify(h.api.activity)).toContain("Verification scope: task and combined-tree")
     expect(runs(h.logs, "integration-whitespace")).toBe(1)
     // The task tier passed in each task's own sweep before it landed.
     expect(h.logs.some((line) => line.includes("gate 'unit': started"))).toBe(true)
@@ -198,7 +200,16 @@ test(
       relPath: h.plan.relPath,
     })
     expect(finalSweepChecks(h.plan, h.config).gates).toEqual([])
-    expect(await h.run()).toStartWith("completed:")
+    h.config.requireUnattendedIntegrationGate = true
+    expect(await h.run(true)).toContain("unattended implementation requires a combined-tree gate")
+    h.config.gates.push({ name: "placeholder", command: "exit 0" })
+    expect(await h.run(true)).toContain("unattended implementation requires a combined-tree gate")
+    h.config.gates.pop()
+    expect(await loadCheckpoint(h.root, PLAN_SLUG)).toBeUndefined()
+    const report = await h.run()
+    expect(report).toStartWith("completed:")
+    expect(report).toContain("task-only verification (no combined-tree gate ran)")
+    expect(JSON.stringify(h.api.activity)).toContain("Verification scope: task-only")
     expect(finalSweep(h.logs).filter((line) => line.includes("': started"))).toEqual([])
     expect(h.logs).toContainEqual(
       expect.stringContaining("final plan gates: no plan-tier gate is declared; landing the plan."),

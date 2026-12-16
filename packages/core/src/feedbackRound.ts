@@ -230,7 +230,7 @@ async function settleStoppedRound(
   return stoppedReport(deps.toolCalling, deps.plan.slug, {
     situation: ` while delivering ${name}`,
     cause,
-    kept: "the answer passed independent review and the final plan gates and stays on the plan branch; resuming the plan pushes it",
+    kept: "the independently reviewed answer stays on the plan branch; resuming the plan pushes it",
     planBranch: checkpoint.planBranch,
   })
 }

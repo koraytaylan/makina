@@ -35,6 +35,7 @@ import { withRunTiming } from "./runTiming.ts"
 import { deliveryResumeRefusal } from "./services.ts"
 import { takeActivityWarnings } from "./sessionActivity.ts"
 import { makinaStateHome, repoKey, repositoryIdentity } from "./stateHome.ts"
+import { unattendedGateIssue } from "./verificationScope.ts"
 
 /**
  * Separator placed before the activity delivery warnings appended to a settled
@@ -189,6 +190,10 @@ async function admitRun(deps: FactoryDeps, signal: AbortSignal): Promise<RoleMod
     if (refusal !== undefined) {
       return unrepairable(refusal)
     }
+  }
+  const issue = unattendedGateIssue(deps, saved?.delivery?.round)
+  if (issue !== undefined) {
+    return unrepairable(asRefusal(issue))
   }
   if (isFeedbackRun(saved)) {
     return feedbackAdmission(deps, signal)

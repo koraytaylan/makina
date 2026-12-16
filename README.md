@@ -1808,6 +1808,7 @@ APIs; no private picker imports, patched SDK, or OpenCode source changes are nee
 | `base_branch` | `"develop"` | fork source and land target; `/makina-init` saves the branch it ran on here when that is not `develop` |
 | `land_strategy` | `"squash"` | `squash` or `merge` onto the base branch |
 | `concurrency` | `1` | parallel dependency-ready tasks; on Claude Code it may not exceed the host's concurrent subagent ceiling (20 by default, set by `CLAUDE_CODE_MAX_CONCURRENT_SUBAGENTS` in subagent mode), and a larger value is refused with the ceiling named; the tasks that run at once follow the machine's load (see "Load and gate slots" above) |
+| `require_unattended_integration_gate` | `false` | require a combined-tree check for auto, watch and automatic resume after reload |
 | `gate_slots` | `2` | maximum simultaneous gate commands in this process while the run or proof is active. The smallest active limit wins |
 | `journal.max_megabytes` | `2048` | megabytes the repository's [journals](#the-journal) may take together before the longest untouched are removed |
 | `task_grain` | — | legacy key validated for compatibility but has no effect; must be `intern`, `standard`, or `coarse` |
@@ -2318,7 +2319,16 @@ a waiter leaves the running verification alone. If the owner cancels,
 a waiting request can run the check itself. The Now view distinguishes
 waiting for another verification from waiting for a free gate slot.
 
-At admission, the model announcement includes the plan's automatic task count,
+At admission, makina announces whether verification covers individual tasks
+alone or also the combined tree. To require both for unattended work, set
+`require_unattended_integration_gate = true` at the top of `factory.toml`.
+Auto, watch and automatic resume after reload then require an approved check
+in `PLAN.md` or a repository gate with integration scope or no scope.
+Task checks, setup, witnesses and recognized no-op commands do not qualify.
+A saved feedback answer without a recorded combined-tree proof needs a named
+manual resume. Naming a plan manually still allows task-only verification.
+
+The model announcement includes the plan's automatic task count,
 dependency waves, task and integration check counts, and how many of those
 checks use whole-checkout inputs. It counts grouped duplicates and checks
 with automatic fixes, and flags commands shared across tasks. It also shows
@@ -3774,7 +3784,8 @@ and may not even be callable).
   gates without `scope = "task"` and the plan's own `checks`) run once on the combined
   plan tree. A task's own checks and the task-scoped gates are not run again: each task
   passed them in its own sweep before it landed. A plan that declares no plan-tier gate
-  lands without a sweep, and the conversation is told so. A failed gate does not end the sweep (only a gate that changed
+  lands without a sweep when allowed. Completion and delivery reports label it
+  as task-only verification. A failed gate does not end the sweep (only a gate that changed
   the checkout does), so the failure names every failing gate and quotes the bounded
   output of the first three, which the automatic repair receives with the blocker. A
   failed gate that declares a `fix` is corrected by the host first and the sweep runs

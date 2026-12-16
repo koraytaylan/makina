@@ -82,7 +82,11 @@ function planTotals({ plan, config }: FactoryDeps): string {
   if (repeated > 1) {
     note = ` One check appears in ${repeated} tasks.`
   }
-  return `Plan totals (tasks ${tasks.length}, dependency waves ${waves}, task checks ${checks.length}, integration checks ${gates.length}, whole-checkout inputs ${whole}, duplicate checks grouped ${shared}, automatic fixes ${fixes}).${note} Limits (task concurrency ${config.concurrency}, gate slots ${config.gateSlots}, intermediate sweeps up to ${extra} with ${countOf(early, "check")} each, in-place corrections ${config.gateCorrections} per implementation session and ${config.gateCorrections} across plan gates).`
+  let scope = "task-only"
+  if (gates.length > 0) {
+    scope = "task and combined-tree"
+  }
+  return `Verification scope: ${scope}. Plan totals (tasks ${tasks.length}, dependency waves ${waves}, task checks ${checks.length}, integration checks ${gates.length}, whole-checkout inputs ${whole}, duplicate checks grouped ${shared}, automatic fixes ${fixes}).${note} Limits (task concurrency ${config.concurrency}, gate slots ${config.gateSlots}, intermediate sweeps up to ${extra} with ${countOf(early, "check")} each, in-place corrections ${config.gateCorrections} per implementation session and ${config.gateCorrections} across plan gates).`
 }
 
 /** Make the resolved role models and a shared-reviewer blind spot visible before work starts. */

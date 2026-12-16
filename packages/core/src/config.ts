@@ -161,6 +161,7 @@ const FACTORY_KEYS = [
   CONCURRENCY_CONFIG_KEY,
   GATE_SLOTS_CONFIG_KEY,
   "task_grain",
+  "require_unattended_integration_gate",
   "caps",
   "gates",
   "models",

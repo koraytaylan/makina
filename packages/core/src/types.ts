@@ -207,6 +207,8 @@ export interface FactoryConfig {
   integrationReviewIterations: number
   /** Feedback rounds one request may spend before the run stops and waits for a person. */
   reviewRounds: number
+  /** Require a combined-tree proof before a mode or a reload can implement a plan. */
+  requireUnattendedIntegrationGate?: boolean
   /** Seconds continuous mode waits between looks when it has nothing to do. */
   watchPollSeconds: number
   journalMaxMegabytes: number
