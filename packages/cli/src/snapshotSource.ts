@@ -14,7 +14,7 @@ interface SnapshotSource {
   /** The snapshot's directory name: a commit, or a release's version and digest. */
   readonly name: () => Promise<string>
   /**
-   * Writes every file the snapshot loads, its dependencies among them, into the empty directory `staging`, which
+   * Writes every file the snapshot loads, its dependencies among them, into the marked staging directory `staging`, which
    * becomes the snapshot `name` only once this resolved; a rejection leaves the staging directory to be removed.
    */
   readonly fill: (staging: string, name: string) => Promise<void>

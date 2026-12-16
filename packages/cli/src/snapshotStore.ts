@@ -4,11 +4,13 @@
  */
 import { readdir, rm, utimes } from "node:fs/promises"
 import { basename, join, sep } from "node:path"
-import { SNAPSHOT_COMMIT, SNAPSHOT_POINTERS } from "@makina/core/deployedSnapshot.ts"
+import { isSnapshotName, SNAPSHOT_COMMIT } from "@makina/core/deployedSnapshot.ts"
+import { readBoundedStateFile } from "@makina/core/fsBoundedRead.ts"
 import { canonicalPath } from "@makina/core/fsCanonicalPath.ts"
 import { lstatIfPresent, pathPresent, unlessAbsent, writeFileAtomic } from "@makina/core/fsPath.ts"
 import { gitOk } from "@makina/core/git.ts"
 import { relativeInside } from "@makina/core/planPaths.ts"
+import { forEachSequentially } from "@makina/core/sequential.ts"
 import { entryPath, GUARD_PLUGIN_FOLDER, pluginName, readPluginDirs } from "./claudeSettings.ts"
 import { NODE_MODULES } from "./snapshotDependencies.ts"
 import type { PluginValidator } from "./snapshotValidate.ts"
@@ -19,7 +21,7 @@ const STAGING_PREFIX = ".staging-"
 const RETAINED_SNAPSHOT_MS = 1_209_600_000
 /** The guard plugin's folder before the workspace layout, which a checkout's earlier `live` entry may still name. */
 const LEGACY_GUARD_PLUGIN_FOLDER = "claude-guard"
-/** Written into a snapshot last, just before it is renamed into place, and removed first when it is pruned. */
+/** Names the staging directory during assembly and the completed snapshot just before publication. */
 const COMPLETE_MARKER = ".makina-snapshot-complete"
 
 /** Where a deploy reads and writes: the checkout, its snapshots, the OpenCode entries and the Claude Code settings. */
@@ -84,53 +86,43 @@ function snapshotOf(paths: SnapshotPaths, path: string, home: string): string | 
   return join(paths.snapshotHome, name)
 }
 
-/**
- * Remove every snapshot directory except the ones to keep (the new snapshot and the
- * ones the entries and the Claude Code settings named before it, which a host may
- * still be loading) and every one deployed or named within RETAINED_SNAPSHOT_MS, which
- * a Claude Code session started from it may still run from. That time is its completion
- * marker's modification time, which each deploy renews for every snapshot it keeps; an
- * entry that is not a complete snapshot is removed, but another deploy's young staging
- * directory is kept.
- */
+/** A staging marker names the staging directory until the finished snapshot takes its final name. */
+function snapshotCandidate(name: string): boolean {
+  if (!name.startsWith(STAGING_PREFIX)) {
+    return isSnapshotName(name)
+  }
+  const suffix = name.lastIndexOf(".")
+  return suffix > STAGING_PREFIX.length && isSnapshotName(name.slice(STAGING_PREFIX.length, suffix))
+}
+
+/** Only an expired directory whose own marker names it belongs to this prune. */
 async function pruneSnapshots(paths: SnapshotPaths, keep: readonly string[]): Promise<void> {
-  const now = Date.now()
-  const candidates = (await readdir(paths.snapshotHome, { withFileTypes: true }))
-    .map((entry) => ({
-      path: join(paths.snapshotHome, entry.name),
-      directory: entry.isDirectory(),
-    }))
-    .filter(({ path }) => !(keep.includes(path) || SNAPSHOT_POINTERS.includes(basename(path))))
-  const deployed = await Promise.all(
-    candidates.map(async ({ path, directory }) => {
-      if (!directory) {
-        return
-      }
-      // Another deploy's snapshot still being built carries no marker yet; it counts from when it was begun.
-      if (basename(path).startsWith(STAGING_PREFIX)) {
-        return (await lstatIfPresent(path))?.mtimeMs
-      }
-      return (await lstatIfPresent(join(path, COMPLETE_MARKER)))?.mtimeMs
-    }),
-  )
-  await Promise.all(
-    candidates
-      .filter((_, index) => {
-        const at = deployed[index]
-        return at === undefined || now - at >= RETAINED_SNAPSHOT_MS
-      })
-      .map(async ({ path, directory }) => {
-        if (directory) {
-          // Judged again just before the removal: a concurrent deploy may have renewed it since.
-          const renewed = (await lstatIfPresent(join(path, COMPLETE_MARKER)))?.mtimeMs
-          if (renewed !== undefined && now - renewed < RETAINED_SNAPSHOT_MS) {
-            return
-          }
-          await rm(join(path, COMPLETE_MARKER), { force: true })
-        }
-        await rm(path, { recursive: true, force: true })
-      }),
-  )
+  const cutoff = Date.now() - RETAINED_SNAPSHOT_MS
+  const entries = await readdir(paths.snapshotHome, { withFileTypes: true })
+  await forEachSequentially(entries, async (entry) => {
+    if (!(entry.isDirectory() && snapshotCandidate(entry.name))) {
+      return
+    }
+    const path = join(paths.snapshotHome, entry.name)
+    if (keep.includes(path)) {
+      return
+    }
+    const marker = join(path, COMPLETE_MARKER)
+    const info = await lstatIfPresent(marker)
+    const expected = `${entry.name}\n`
+    if (!info?.isFile() || info.mtimeMs > cutoff || info.size !== expected.length) {
+      return
+    }
+    if ((await readBoundedStateFile(marker, expected.length)) !== expected) {
+      return
+    }
+    const current = await lstatIfPresent(marker)
+    if (current?.ino !== info.ino || current.ctimeMs !== info.ctimeMs || current.mtimeMs > cutoff) {
+      return
+    }
+    await rm(marker)
+    await rm(path, { recursive: true, force: true })
+  })
 }
 
 /** The real path of `path`, or `path` itself when it cannot be resolved (an unreadable directory on the way). */

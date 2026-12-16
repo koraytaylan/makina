@@ -83,8 +83,10 @@ async function buildSnapshot(
   }
   // Each build has its own staging directory, so a concurrent install of the same snapshot never removes this one.
   const staging = join(paths.snapshotHome, `${STAGING_PREFIX}${name}.${randomUUID()}`)
-  await mkdir(staging, { recursive: true })
+  await mkdir(paths.snapshotHome, { recursive: true })
+  await mkdir(staging)
   try {
+    await writeFileAtomic(join(staging, COMPLETE_MARKER), `${basename(staging)}\n`)
     await source.fill(staging, name)
     await writeFileAtomic(join(staging, COMPLETE_MARKER), `${name}\n`)
     return { target, built: await placeSnapshot(paths, staging, target, name) }

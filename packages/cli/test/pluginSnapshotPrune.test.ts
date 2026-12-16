@@ -108,13 +108,13 @@ test("the snapshot the entries load is kept when the snapshot home is reached th
   expect(await readdir(paths.snapshotHome)).toContain(basename(first))
 })
 
-test("a refresh removes a stray file in the snapshot home, which is no snapshot", async () => {
+test("a refresh preserves unrelated files in the snapshot home", async () => {
   const paths = await checkout(fixture)
   await installSnapshot(paths)
   await writeFile(join(paths.snapshotHome, "stray.tar"), "")
   await commitRevision(paths.repository, SECOND_REVISION)
   await installSnapshot(paths)
-  expect(await readdir(paths.snapshotHome)).not.toContain("stray.tar")
+  expect(await readdir(paths.snapshotHome)).toContain("stray.tar")
 })
 
 test("an incomplete snapshot directory without the completion marker is built again, never reused", async () => {
@@ -165,17 +165,18 @@ test("a snapshot built before the completion marker that lost a tracked file is 
   )
 })
 
-test("an unnamed directory without the completion marker is removed, and another deploy's young staging one is kept", async () => {
+test("a refresh keeps unrelated directories and unmarked staging lookalikes", async () => {
   const paths = await checkout(fixture)
   await installSnapshot(paths)
   const leftover = join(paths.snapshotHome, "leftover")
   await mkdir(leftover)
   const building = join(paths.snapshotHome, `${STAGING_PREFIX}another-commit`)
   await mkdir(building)
+  await agePath(building)
   await commitRevision(paths.repository, SECOND_REVISION)
   await installSnapshot(paths)
   const names = await readdir(paths.snapshotHome)
-  expect(names).not.toContain("leftover")
+  expect(names).toContain("leftover")
   expect(names).toContain(basename(building))
 })
 
@@ -215,10 +216,11 @@ test("an entry naming a URL of another kind, or an invalid literal, is replaced 
 
 test("a staging directory older than the retention, left by a cut-off deploy, is removed", async () => {
   const paths = await checkout(fixture)
-  await installSnapshot(paths)
-  const abandoned = join(paths.snapshotHome, `${STAGING_PREFIX}another-commit`)
+  const name = basename(await installSnapshot(paths))
+  const abandoned = join(paths.snapshotHome, `${STAGING_PREFIX}${name}.abandoned`)
   await mkdir(abandoned)
-  await agePath(abandoned)
+  await writeFile(join(abandoned, COMPLETE_MARKER), `${basename(abandoned)}\n`)
+  await ageSnapshot(abandoned)
   await commitRevision(paths.repository, SECOND_REVISION)
   await installSnapshot(paths)
   expect(await readdir(paths.snapshotHome)).not.toContain(basename(abandoned))
@@ -275,4 +277,22 @@ test("a directory under the snapshot home named after no commit is replaced in t
   await writeSettings(paths, Object.fromEntries([[CLAUDE_CODE_PLUGIN_DIRS_KEY, scratchDirectory]]))
   const snapshot = await installSnapshot(paths)
   expect(await pluginDirs(paths.claudeSettings)).toEqual(pluginEntries(snapshot))
+})
+
+test("pruning preserves old lookalikes with missing, mismatched and linked markers", async () => {
+  const paths = await checkout(fixture)
+  const { length } = basename(await installSnapshot(paths))
+  const dirs = ["a", "b", "c"].map((letter) => join(paths.snapshotHome, letter.repeat(length)))
+  await forEachSequentially(dirs, async (dir) => {
+    await mkdir(dir)
+    await writeFile(join(dir, "notes"), "keep")
+  })
+  const [, wrong, linked] = dirs as [string, string, string]
+  await writeFile(join(wrong, COMPLETE_MARKER), `${basename(linked)}\n`)
+  await ageSnapshot(wrong)
+  await symlink(join(wrong, COMPLETE_MARKER), join(linked, COMPLETE_MARKER))
+  await installSnapshot(paths)
+  await forEachSequentially(dirs, async (dir) => {
+    expect(await readFile(join(dir, "notes"), "utf8")).toBe("keep")
+  })
 })

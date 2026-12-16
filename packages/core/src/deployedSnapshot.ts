@@ -114,6 +114,7 @@ async function supersededSnapshotNotice(
 export {
   CURRENT_CLAUDE_SNAPSHOT,
   CURRENT_SNAPSHOT,
+  isSnapshotName,
   SNAPSHOT_COMMIT,
   SNAPSHOT_POINTERS,
   supersededSnapshotNotice,
