@@ -259,6 +259,19 @@ function itemRecord(context: IntakeContext, item: WorkItem): IntakeRecord {
   }
 }
 
+/** Check the graph before saving a claim, so a partial listing can defer just this item. */
+async function prepareItem(context: IntakeContext, item: WorkItem): Promise<WorkItem> {
+  const { withDependencies } = context.source
+  if (
+    withDependencies === undefined ||
+    item.refusal !== undefined ||
+    itemQuotationRefusal(item) !== undefined
+  ) {
+    return item
+  }
+  return await withDependencies(item, context.signal)
+}
+
 /**
  * Take `item`: save its claim before anything else, tell the tracker, then read it. `previous` is
  * the record of an earlier attempt; its attempts count only while the item is unchanged and its
@@ -292,4 +305,4 @@ async function takeItem(
   return await readClaimed(context, record, item)
 }
 
-export { itemRecord, MAX_READING_ATTEMPTS, takeItem }
+export { itemRecord, MAX_READING_ATTEMPTS, prepareItem, takeItem }

@@ -251,8 +251,9 @@ const listSubIssues: Handler = (request, number, context) =>
 
 const listBlockedBy: Handler = (request, number, context) => {
   const { store, site } = context
-  if (store.dependenciesStatus !== undefined) {
-    return jsonReply({ message: "Dependencies are not served" }, store.dependenciesStatus)
+  const status = store.issues.get(number)?.dependenciesStatus ?? store.dependenciesStatus
+  if (status !== undefined) {
+    return jsonReply({ message: "Dependencies are not served" }, status)
   }
   if (!store.issues.has(number)) {
     return notFound()

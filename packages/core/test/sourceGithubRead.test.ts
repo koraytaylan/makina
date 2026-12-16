@@ -2,7 +2,7 @@ import { expect, test } from "bun:test"
 import { HttpRequestError } from "../src/httpRequestError.ts"
 import { mapSequentially } from "../src/sequential.ts"
 import { githubSource } from "../src/sourceGithub.ts"
-import { MAX_COMMENT_CHARACTERS, MAX_COMMENTS } from "../src/sourceGithubRead.ts"
+import { MAX_COMMENT_CHARACTERS, MAX_COMMENTS, READ_CONCURRENCY } from "../src/sourceGithubRead.ts"
 import {
   CREATED,
   FAST_LIMITS,
@@ -14,6 +14,7 @@ import {
 } from "./httpServer.ts"
 import { required } from "./required.ts"
 import {
+  failureOf,
   itemWithParts,
   LABEL,
   onlyItem,
@@ -214,6 +215,34 @@ test("read takes a server that answers 404 or 410 for the dependencies as one wi
       expect(read.parts?.[0]?.blockedBy).toBeUndefined()
       const blocked = requestPaths(github).filter((path) => path.endsWith("/blocked_by"))
       expect(blocked).toHaveLength(PARTS_OF_TWO)
+    }),
+  )
+})
+
+test("a missing blocker listing before or after successful ones refuses the entire graph", async () => {
+  await mapSequentially([NOT_FOUND, GONE], (status) =>
+    withGithub(async (github) => {
+      const { parent, parts } = itemWithParts(github, READ_CONCURRENCY + 1)
+      const first = required(parts[0], "first")
+      const last = required(parts.at(-1), "last")
+      let missing = first
+      if (status === GONE) {
+        missing = last
+      }
+      github.issue(missing).dependenciesStatus = status
+      github.setBlockers(last, [{ number: first }])
+      const source = sourceOf(github)
+      const item = await onlyItem(source)
+      const before = structuredClone(item)
+      expect(await failureOf(readOf(source, item))).toContain(
+        `GitHub listed dependencies for only some open sub-issues of issue #${parent}`,
+      )
+      expect(item).toEqual(before)
+      expect(requestPaths(github).filter((path) => path.endsWith("/blocked_by"))).toHaveLength(
+        parts.length,
+      )
+      github.issue(missing).dependenciesStatus = undefined
+      expect((await readOf(source, item)).parts?.at(-1)?.blockedBy).toEqual([String(first)])
     }),
   )
 })

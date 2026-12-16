@@ -30,7 +30,7 @@ import {
   sameRepositoryParent,
   withoutSelectedSubIssues,
 } from "./sourceGithubParts.ts"
-import { type DependenciesState, READ_CONCURRENCY, readGithubWorkItem } from "./sourceGithubRead.ts"
+import { READ_CONCURRENCY, readDependencies, readWorkItem } from "./sourceGithubRead.ts"
 import type { IssueFilter } from "./types.ts"
 import {
   trackerTarget,
@@ -259,7 +259,7 @@ function githubSource(
   const filter = queryableFilter(settings, "GitHub")
   const listedIssues = new WeakMap<WorkItem, RepliedIssue>()
   const milestones = milestoneCacheFor(connection)
-  const dependenciesState: DependenciesState = { unavailable: false }
+  const prepared = new WeakSet<WorkItem>()
   return {
     target: trackerTarget("github", connection.apiUrl, connection.repository),
     scanKey: sha256Hex(
@@ -275,12 +275,18 @@ function githubSource(
       }
       return await itemWithParts(api, issue, { filter, listedIssues }, signal)
     },
-    read: (item, own, signal) =>
-      readGithubWorkItem(
-        api,
-        { item, ownIds: own, knownIssue: listedIssues.get(item), dependenciesState },
-        signal,
-      ),
+    withDependencies: async (item, signal) => {
+      const checked = await readDependencies(api, item, listedIssues.get(item), signal)
+      prepared.add(checked)
+      return checked
+    },
+    read: async (item, own, signal) => {
+      let checked = item
+      if (!prepared.delete(item)) {
+        checked = await readDependencies(api, item, listedIssues.get(item), signal)
+      }
+      return await readWorkItem(api, checked, own, signal)
+    },
     comment: async (item, text, signal) => {
       const number = githubKeyNumber(item.key, ISSUE_NOUN)
       const reply = await api.send("POST", `/issues/${number}/comments`, { body: text }, signal)

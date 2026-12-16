@@ -267,6 +267,7 @@ test("an item too large to quote whole is blocked with no claim, no reading and 
     })
     expect(harness.reader.requests).toEqual([])
     expect(marked).toEqual([])
+    expect(await intakeStep(harness.inputs)).toEqual({ kind: "idle" })
     expect(posted).toEqual([expect.stringContaining("split it into several items")])
     expect(await harness.record("1")).toMatchObject({
       state: "blocked",

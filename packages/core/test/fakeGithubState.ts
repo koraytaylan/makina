@@ -33,6 +33,8 @@ interface FakeIssue {
   parent: number | null
   /** Override the summary when a credential can see only part of the listing. */
   reportedSubIssues?: number
+  /** Override just this issue's blocked-by response. */
+  dependenciesStatus?: number | undefined
   readonly createdAt: string
   updatedAt: string
   /** Set on the issue entry of a pull request. */

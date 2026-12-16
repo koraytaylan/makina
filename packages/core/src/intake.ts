@@ -24,7 +24,7 @@ import {
   MAX_INTAKE_CAUSE_CHARACTERS,
 } from "./intakeRecordShape.ts"
 import { retakeAuthored, retakeInterrupted } from "./intakeRetake.ts"
-import { itemRecord, takeItem } from "./intakeTake.ts"
+import { itemRecord, prepareItem, takeItem } from "./intakeTake.ts"
 import { intakeRetryTime, itemDigest } from "./intakeText.ts"
 import type { IntakeInputs, IntakeStep } from "./intakeTypes.ts"
 import { PLAN_DOCUMENT_READ_LIMIT } from "./planPaths.ts"
@@ -155,7 +155,11 @@ async function nextItem(
       return
     }
     if (previous?.state !== "blocked" || asked || previous.digest !== itemDigest(hydrated)) {
-      return { item: hydrated, previous }
+      const item = await tryItem(context, hydrated, previous, () => prepareItem(context, hydrated))
+      if (item !== undefined) {
+        return { item, previous }
+      }
+      return
     }
     if (previous.partsRetry !== undefined) {
       const { partsRetry: _retry, ...blocked } = previous

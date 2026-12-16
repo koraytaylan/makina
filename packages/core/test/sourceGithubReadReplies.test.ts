@@ -203,18 +203,16 @@ test("read stops when its signal aborts, in flight or before it starts", async (
   )
 })
 
-test("dependencies 404/410 is cached across open sub-issues on the same source instance", async () => {
+test("a uniform 404 does not suppress a later blocker read on the same source", async () => {
   await withGithub(async (github) => {
     github.refuseDependencies(NOT_FOUND)
-    itemWithParts(github, PARTS_OF_TWO)
+    const { parts } = itemWithParts(github, PARTS_OF_TWO)
+    const [first, second] = parts as [number, number]
     const source = sourceOf(github)
     const item = await onlyItem(source)
-    await readOf(source, item)
-    const afterFirstRead = github.requests.length
-    await readOf(source, item)
-    const secondReadBlockedBy = github.requests
-      .slice(afterFirstRead)
-      .filter((request) => request.path.endsWith("/dependencies/blocked_by"))
-    expect(secondReadBlockedBy).toEqual([])
+    expect(await readOf(source, item)).toEqual(item)
+    github.refuseDependencies(undefined)
+    github.setBlockers(first, [{ number: second }])
+    expect((await readOf(source, item)).parts?.[0]?.blockedBy).toEqual([String(second)])
   })
 })

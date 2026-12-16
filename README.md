@@ -3125,7 +3125,11 @@ asked of anyone.
    id and never by its text. The newest 30 comments of each issue are read, each
    cut to 4,000 characters. A blocker counts only when it is another open
    sub-issue of the same item in the same repository, and a server without the
-   dependencies API is read as having none. Comments are not part of what tells
+   dependencies API is read as having none. Before claiming the item, makina
+   checks every open sub-issue. If some listings succeed while others return
+   404 or 410, it defers that item and retries with the same delay as an
+   incomplete sub-issue listing. Only a consistent 404 or 410 across all
+   listings allows the fallback for that item. Comments are not part of what tells
    that an item changed. A GitLab, Jira or Azure DevOps item is read as listed,
    by its title and description.
 2. **Two kinds of reader.** One read-only architect reads the whole item with

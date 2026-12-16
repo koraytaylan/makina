@@ -7,7 +7,7 @@ import { saveIntakeRecord } from "../src/intakeRecord.ts"
 import { forEachSequentially } from "../src/sequential.ts"
 import { withEnv } from "./env.ts"
 import { withFakeGithub } from "./fakeGithub.ts"
-import { SERVICE_UNAVAILABLE, UNAUTHORIZED } from "./httpServer.ts"
+import { NOT_FOUND, SERVICE_UNAVAILABLE, UNAUTHORIZED } from "./httpServer.ts"
 import {
   admittedIssue,
   approvedRecord,
@@ -78,6 +78,42 @@ test("a persistent sub-issue mismatch defers only its parent, backs off across s
     })
     expect((await record(parent))?.partsRetry).toBeUndefined()
     expect(reader.requests.at(-1)?.item.parts?.map(({ key }) => key)).toEqual([String(child)])
+  })
+})
+
+test("incomplete dependencies defer only the parent before a claim or reading", async () => {
+  await withFakeGithub(GITHUB, async (github) => {
+    const parent = admittedIssue(github, "Incomplete")
+    const first = github.addIssue({ title: "First", parent })
+    const second = github.addIssue({ title: "Second", parent })
+    github.issue(first).dependenciesStatus = NOT_FOUND
+    github.setBlockers(second, [{ number: first }])
+    const other = admittedIssue(github, "Independent")
+    const { inputs, notices, reader, record } = await intakeHarness(github, {
+      script: [DECLINED, DECLINED],
+    })
+    expect(await intakeStep(inputs)).toMatchObject({
+      kind: "blocked",
+      item: { key: String(other) },
+    })
+    const cause = `GitHub listed dependencies for only some open sub-issues of issue #${parent}`
+    const saved = required(await record(parent), "deferred parent")
+    expect(saved).toMatchObject({
+      state: "deferred",
+      attempts: 0,
+      partsRetry: { cause: expect.stringContaining(cause) },
+    })
+    expect(notices.join("\n")).toContain(cause)
+    expect(github.comments(parent)).toEqual([])
+    expect(reader.requests.map(({ item }) => item.key)).toEqual([String(other)])
+    github.issue(first).dependenciesStatus = undefined
+    setSystemTime(required(saved.partsRetry, "retry").at)
+    expect(await intakeStep(inputs)).toMatchObject({
+      kind: "blocked",
+      item: { key: String(parent) },
+    })
+    expect(reader.requests.at(-1)?.item.parts?.[1]?.blockedBy).toEqual([String(first)])
+    expect((await record(parent))?.partsRetry).toBeUndefined()
   })
 })
 

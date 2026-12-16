@@ -5,7 +5,7 @@
 import { branchApproved } from "./intakeApprove.ts"
 import { blockItem, type IntakeContext, nameOf, tell } from "./intakeContext.ts"
 import type { IntakeRecord } from "./intakeRecordShape.ts"
-import { MAX_READING_ATTEMPTS, takeItem } from "./intakeTake.ts"
+import { MAX_READING_ATTEMPTS, prepareItem, takeItem } from "./intakeTake.ts"
 import { itemDigest } from "./intakeText.ts"
 import type { IntakeStep } from "./intakeTypes.ts"
 import { sourceSelection } from "./sourceSelection.ts"
@@ -49,7 +49,7 @@ async function retakeInterrupted(
       `its reading was interrupted ${record.attempts} times without settling`,
     )
   }
-  return await takeItem(context, item, record)
+  return await takeItem(context, await prepareItem(context, item), record)
 }
 
 /**
@@ -82,7 +82,7 @@ async function retakeAuthored(
     context,
     `Intake: ${nameOf(context, item)} has plans authored for it on ${branch}. An item is read as it is written now, so that branch is not started and is left as it is; the item is read again.`,
   )
-  return await takeItem(context, item, record)
+  return await takeItem(context, await prepareItem(context, item), record)
 }
 
 export { retakeAuthored, retakeInterrupted }

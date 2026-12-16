@@ -96,7 +96,7 @@ interface WorkItemPart extends WorkItemBody {
   readonly comments?: readonly string[]
   /**
    * The keys of the other open parts of the same item that the tracker says this part waits for.
-   * Absent until the item is read whole, and for a part that waits for none.
+   * Absent until dependencies are read, and for a part that waits for none.
    */
   readonly blockedBy?: readonly string[]
 }
@@ -171,6 +171,8 @@ interface WorkSource {
     own: readonly string[],
     signal?: AbortSignal,
   ) => Promise<WorkItem>
+  /** Check blockers before claiming the item, without reading comments. The next read uses this graph. */
+  readonly withDependencies?: (item: WorkItem, signal?: AbortSignal) => Promise<WorkItem>
   /** Adds sub-items to a shallow listing, or returns undefined if a refresh drops the item. */
   readonly withParts?: (item: WorkItem, signal?: AbortSignal) => Promise<WorkItem | undefined>
   /**
