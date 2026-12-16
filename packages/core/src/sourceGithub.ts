@@ -15,10 +15,11 @@ import {
 } from "./githubApi.ts"
 import { MAX_GITHUB_LISTING_ITEMS } from "./githubListingCache.ts"
 import { reloadSafeRegistry } from "./hostRegistry.ts"
-import type { HttpLimits } from "./httpClient.ts"
+import { type HttpLimits, MAX_SERVICE_PAGES } from "./httpClient.ts"
 import { HttpRequestError } from "./httpRequestError.ts"
 import { isPlainRecord, isPositiveSafeInteger } from "./record.ts"
 import { mapBounded } from "./sequential.ts"
+import { sha256Hex } from "./sha256.ts"
 import { issueSelected, labelQuery, queryableFilter } from "./sourceFilter.ts"
 import { type RepliedIssue, repliedIssue } from "./sourceGithubIssue.ts"
 import {
@@ -104,7 +105,7 @@ async function resolveMilestone(
   return { kind: "missing" }
 }
 
-/** A truncated list cannot establish that an omitted same-repository parent is ineligible. */
+/** A partial list cannot establish that an omitted same-repository parent is ineligible. */
 async function checkOmittedParents(
   api: GithubApi,
   filter: IssueFilter,
@@ -145,7 +146,7 @@ async function checkOmittedParents(
  * The open issues `filter` selects, oldest first, within the client's page cap. GitHub is asked for
  * the labels, the assignee and the resolved milestone number; every condition is checked again on
  * each issue it returns. A selected parent's sub-issues are its parts, even when the listing's
- * page cap omits the parent.
+ * page cap omits the parent or it appeared in an earlier pass.
  * @throws {HttpRequestError} When the listing stops at the page cap and the filter holds a title, or
  * a milestone could not be resolved because the milestones listing hit the page cap, or a missing
  * parent's selection cannot be checked.
@@ -154,7 +155,10 @@ async function listedSelection(
   api: GithubApi,
   filter: IssueFilter,
   signal: AbortSignal | undefined,
-  milestones: Map<string, MilestoneCacheEntry>,
+  {
+    milestones,
+    scan,
+  }: WorkItemsOptions & { readonly milestones: Map<string, MilestoneCacheEntry> },
 ): Promise<readonly RepliedIssue[]> {
   const query: Record<string, string> = {
     state: "open",
@@ -175,16 +179,24 @@ async function listedSelection(
   if (filter.assignee !== undefined) {
     query.assignee = filter.assignee
   }
+  const firstPage = scan?.firstPage ?? 1
+  if (firstPage > 1) {
+    query.page = String(firstPage)
+  }
   const { items, truncated } = await api.list("/issues", query, LISTING, signal)
-  if (truncated && (filter.title !== undefined || milestoneResolution?.kind === "truncated")) {
+  const partial = truncated || firstPage > 1
+  if (partial && (filter.title !== undefined || milestoneResolution?.kind === "truncated")) {
     throw truncatedListing(LISTING)
   }
   const listed = items.flatMap((value) => repliedIssue(value, LISTING) ?? [])
   const candidates = withoutSelectedSubIssues(
     listed.filter((issue) => issueSelected(filter, issue.facts)),
   )
-  if (!truncated) {
+  if (!partial) {
     return candidates
+  }
+  if (truncated && scan !== undefined) {
+    scan.nextPage = firstPage + MAX_SERVICE_PAGES
   }
   return await checkOmittedParents(api, filter, candidates, { listed, signal })
 }
@@ -199,10 +211,10 @@ async function selectedIssues(
     readonly milestones: Map<string, MilestoneCacheEntry>
   },
 ): Promise<readonly WorkItem[]> {
-  const { listedIssues, milestones } = options
+  const { listedIssues } = options
   let topLevel: readonly RepliedIssue[]
   if (options.only === undefined) {
-    topLevel = await listedSelection(api, filter, signal, milestones)
+    topLevel = await listedSelection(api, filter, signal, options)
   } else {
     const issue = await namedSelection(api, filter, signal, options.only)
     if (issue === undefined) {
@@ -250,6 +262,9 @@ function githubSource(
   const dependenciesState: DependenciesState = { unavailable: false }
   return {
     target: trackerTarget("github", connection.apiUrl, connection.repository),
+    scanKey: sha256Hex(
+      JSON.stringify([filter.labels, filter.assignee, filter.milestone, filter.title]),
+    ),
     name: "GitHub",
     items: (signal, options) =>
       selectedIssues(api, filter, signal, { ...options, listedIssues, milestones }),

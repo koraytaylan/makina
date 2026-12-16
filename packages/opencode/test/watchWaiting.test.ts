@@ -2,6 +2,7 @@ import { afterEach, expect, test } from "bun:test"
 import { mkdir, rename, writeFile } from "node:fs/promises"
 import { join } from "node:path"
 import { draftsDir } from "@makina/core/drafts.ts"
+import { MAX_SERVICE_PAGES } from "@makina/core/httpClient.ts"
 import { plansDirPath } from "@makina/core/planPaths.ts"
 import { pollUntil } from "@makina/core/test/timing.ts"
 import type { WatchPorts } from "@makina/core/watchSession.ts"
@@ -17,6 +18,22 @@ import {
 } from "./watchHarness.ts"
 
 afterEach(cleanUpCommandFixtures)
+
+test("the watch names the next page of an incomplete GitHub scan and waits for the next poll", async () => {
+  await repository()
+  const page = MAX_SERVICE_PAGES + 1
+  const probe = await startWatch({
+    source: () => Promise.resolve(fakeSource()),
+    intake: () => Promise.resolve({ kind: "scanning", page }),
+  })
+  try {
+    expect(await pollUntil(() => probe.waits > 0, WATCH_POLLS)).toBe(true)
+    expect(probe.notices.at(-1)).toContain(`more GitHub items remain to check from page ${page}`)
+    expect(probe.intakes).toHaveLength(1)
+  } finally {
+    await stopWatch(probe)
+  }
+})
 
 test.each(["plans", "tracker"])(
   "an idle %s watch names a plan and its missing prerequisite",

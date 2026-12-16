@@ -33,6 +33,7 @@ interface IntakeInputs {
  */
 type IntakeStep =
   | { readonly kind: "idle" }
+  | { readonly kind: "scanning"; readonly page: number }
   | { readonly kind: "deferred"; readonly item: WorkItem; readonly retry: IntakeRetry }
   | {
       readonly kind: "planned"

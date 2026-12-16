@@ -136,8 +136,15 @@ class ItemRetrievalError extends HttpRequestError {
   }
 }
 
-/** Options controlling how much detail {@link WorkSource.items} fetches for each item. */
+/** A single bounded look at a queue. The adapter sets nextPage only when more pages remain. */
+interface WorkItemScan {
+  readonly firstPage: number
+  nextPage?: number
+}
+
+/** Options controlling which items and how much detail {@link WorkSource.items} fetches. */
 interface WorkItemsOptions {
+  readonly scan?: WorkItemScan | undefined
   /** Restrict selection to this key at the tracker, even beyond the queue's page cap. */
   readonly only?: string | undefined
   /** Whether to fetch sub-issues (`parts`) for each selected item; defaults to `true`. */
@@ -147,6 +154,8 @@ interface WorkItemsOptions {
 /** One tracker's admitted items. Every operation honors `signal` and never returns unvalidated data. */
 interface WorkSource {
   readonly target: TrackerTarget
+  /** Digest of the selection for a queue that can resume a capped listing. */
+  readonly scanKey?: string
   /** The service's name as a person reads it. */
   readonly name: "GitHub" | "GitLab" | "Azure DevOps" | "Jira"
   /** The open items the configured gate admits, oldest first, within the client's page cap. */
@@ -184,6 +193,7 @@ export type {
   WorkItem,
   WorkItemBody,
   WorkItemPart,
+  WorkItemScan,
   WorkItemsOptions,
   WorkSource,
 }

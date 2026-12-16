@@ -12,6 +12,7 @@ import { closeItem } from "./intakeClose.ts"
 import { type IntakeContext, nameOf, recordItem, tell } from "./intakeContext.ts"
 import {
   intakeDirectory,
+  intakeScan,
   listIntakeRecords,
   readIntakeRecord,
   saveIntakeRecord,
@@ -198,14 +199,21 @@ async function continueOrTake(
   if (waiting !== undefined && !context.skipInProgress) {
     return undefined
   }
-  const includeParts = context.source.withParts === undefined
-  const items = (
-    await context.source.items(context.signal, { includeParts, only: context.only })
-  ).filter((item) => context.only === undefined || item.key === context.only)
+  const { source, only, signal } = context
+  const includeParts = source.withParts === undefined
+  const cursor = await intakeScan(context.root, source, only)
+  const items = (await source.items(signal, { includeParts, only, scan: cursor?.scan })).filter(
+    (item) => only === undefined || item.key === only,
+  )
   const next = await nextItem(context, items, records)
   context.signal.throwIfAborted()
   if (next !== undefined) {
     return await takeItem(context, next.item, next.previous)
+  }
+  // Only advance after checking every candidate, so taking one never skips its neighbours.
+  await cursor?.save()
+  if (cursor?.scan.nextPage !== undefined) {
+    return { kind: "scanning", page: cursor.scan.nextPage }
   }
   return undefined
 }
@@ -227,12 +235,20 @@ async function step(context: IntakeContext): Promise<IntakeStep> {
   }
   const waiting = finished ?? approved[0]
   const work = await continueOrTake(context, records, waiting)
-  if (work !== undefined) {
+  if (work !== undefined && work.kind !== "scanning") {
     return work
   }
   if (finished !== undefined && due) {
     return await closeItem(context, finished)
   }
+  return work ?? waitingStep(context, waiting, retry)
+}
+
+function waitingStep(
+  context: IntakeContext,
+  waiting: IntakeRecord | undefined,
+  retry: IntakeRetry | undefined,
+): IntakeStep {
   if (waiting === undefined) {
     return context.deferred ?? { kind: "idle" }
   }

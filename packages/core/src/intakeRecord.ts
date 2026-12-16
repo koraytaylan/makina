@@ -3,7 +3,7 @@
  * the authority on what was taken, so an unreadable or invalid record is a failure naming its file,
  * never an empty state, and an item is never taken twice because its record was damaged.
  */
-import { lstat, mkdir, readdir } from "node:fs/promises"
+import { lstat, mkdir, readdir, unlink } from "node:fs/promises"
 import { join } from "node:path"
 import { compareCodeUnits } from "./compare.ts"
 import { asRefusal, errorMessage } from "./errorMessage.ts"
@@ -16,16 +16,21 @@ import {
   writeFileAtomic,
 } from "./fsPath.ts"
 import { boundedCacheScan, reloadSafeRegistry } from "./hostRegistry.ts"
+import { MAX_SERVICE_PAGES } from "./httpClient.ts"
 import { type IntakeRecord, intakeRecordIssue, withPostedId } from "./intakeRecordShape.ts"
-import { parseJsonTextOrError } from "./jsonSpans.ts"
+import { parseJsonText, parseJsonTextOrError } from "./jsonSpans.ts"
+import { hasExactKeys, isPlainRecord, isPositiveSafeInteger } from "./record.ts"
 import { createKeyedSerializer, type KeyedSerializer, mapBounded } from "./sequential.ts"
+import { DIGEST_PATTERN } from "./sha256.ts"
 import { makinaStateHome, repoKey, repositoryIdentity } from "./stateHome.ts"
-import type { TrackerTarget } from "./workSource.ts"
+import type { TrackerTarget, WorkItemScan, WorkSource } from "./workSource.ts"
 
 /** The state directory under the state home that holds every repository's intake records. */
 const INTAKE_DIRECTORY = "intake"
 /** The extension of a record file. */
 const INTAKE_RECORD_EXTENSION = ".json"
+const INTAKE_CURSOR = "listing.cursor"
+const MAX_CURSOR_BYTES = 128
 /**
  * Bytes of a record a reader accepts; a larger file is not one this module wrote. It holds the
  * fullest record the shape allows: every bounded list at its limit.
@@ -90,6 +95,47 @@ async function intakeDirectory(
     )
   }
   return join(parent, target.tracker)
+}
+
+/** Keep a single position per tracker, separate from the item records. Changing filters starts over. */
+async function intakeScan(root: string, { target, scanKey: key }: WorkSource, only?: string) {
+  if (only !== undefined || key === undefined) {
+    return
+  }
+  const directory = await intakeDirectory(root, target)
+  const path = join(directory, INTAKE_CURSOR)
+  const saved = await readBoundedStateFile(path, MAX_CURSOR_BYTES)
+  let firstPage = 1
+  if (saved !== undefined) {
+    const value = parseJsonText(saved)
+    if (
+      !(isPlainRecord(value) && hasExactKeys(value, ["key", "page"])) ||
+      typeof value.key !== "string" ||
+      !DIGEST_PATTERN.test(value.key) ||
+      !isPositiveSafeInteger(value.page) ||
+      !Number.isSafeInteger(value.page + MAX_SERVICE_PAGES)
+    ) {
+      throw new Error(
+        `invalid intake cursor ${path}: expected a selection digest and a page number`,
+      )
+    }
+    if (value.key === key) {
+      firstPage = value.page
+    }
+  }
+  const scan: WorkItemScan = { firstPage }
+  return {
+    scan,
+    save: async () => {
+      const page = scan.nextPage
+      if (page !== undefined) {
+        await mkdir(directory, { recursive: true, mode: PRIVATE_DIRECTORY_MODE })
+        await writeFileAtomic(path, JSON.stringify({ key, page }), { mode: PRIVATE_FILE_MODE })
+      } else if (saved !== undefined) {
+        await unlessMissing(unlink(path))
+      }
+    },
+  }
 }
 
 /** Save `record` atomically and privately, replacing the item's previous record. */
@@ -249,8 +295,10 @@ async function rememberPostedComment(
 }
 
 export {
+  INTAKE_CURSOR,
   intakeDirectory,
   intakeFileName,
+  intakeScan,
   listDashboardIntake,
   listIntakeRecords,
   MAX_DASHBOARD_RECORDS,

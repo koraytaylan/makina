@@ -1860,14 +1860,22 @@ and assigned to octocat`. When a plan filter leaves unfinished plans out, a
 bare `/makina-implement` that starts nothing, the watch's wait and
 `/makina-watch status` say so, with the filter text and how many plans it
 leaves out. A bare `/makina-implement` whose settings cannot be read is
-refused, since its plan filter cannot be read. GitHub is asked for the labels
-and the assignee and answers the oldest 1,000 open issues and pull requests that
-match; a milestone and a title are matched on those. When more match and the
-source names a milestone or a title, the look fails with `GitHub listed more
-than 10 pages of the open issues the source's filter selects, so they cannot
-all be read` rather than report no work: narrow the source with a label or an
-assignee. For example, to take only the
-issues labelled `makina` that are assigned to you:
+refused, since its plan filter cannot be read.
+
+GitHub is asked for the labels, assignee and milestone number when makina
+can resolve it. Each look reads up to 10 pages of matching open issues and
+pull requests (at most 1,000 entries), oldest first. If the watch finds
+nothing it can take in those pages and more remain, it reports the next page
+and continues there on the next poll, even after a restart. It starts over
+after checking the last page or when you change the filter. Naming an item
+directly leaves the watch's place unchanged.
+
+When the listing exceeds 10 pages and makina must match a title or could
+not resolve the milestone within GitHub's first 10 pages of milestones,
+the look fails with `GitHub listed more than 10 pages of the open issues the
+source's filter selects, so they cannot all be read`. Narrow the source with
+a label or an assignee. For example, to take only the issues labelled
+`makina` that are assigned to you:
 
 ```toml
 [source]
@@ -1903,8 +1911,9 @@ number and title, nothing more. Nothing is planned or cut up; see
   ```
 
 - A sub-issue that the filter also selects is never taken as an item of its own
-  while its parent issue is selected. If the listing reaches its page limit,
-  makina checks each missing parent in the same repository once per listing.
+  while its parent issue is selected. If the listing spans several passes,
+  makina checks each missing parent in the same repository once per listing,
+  including parents on earlier pages.
   If GitHub cannot identify a required parent, intake waits and reports the
   failure.
 - If GitHub's sub-issue count and listing disagree, or the listing repeats a

@@ -118,7 +118,7 @@ function intakeWait(step: WaitingStep, name: string): string {
 }
 
 /**
- * What an intake step means to the watch: an idle queue, deferred item, unfinished plans and a
+ * What an intake step means to the watch: a partial scan, idle queue, deferred item, unfinished plans and a
  * pending approval are waits; anything else changed something, so the next pass starts at
  * once. Intake says each of its own steps itself. Each text is built twice: with the item's title
  * for a person, and with its key alone for a status a model reads.
@@ -134,6 +134,9 @@ function intakeOutcome(
     if (ended !== undefined) {
       return ended
     }
+  }
+  if (step.kind === "scanning") {
+    return waitFor(`more ${source.name} items remain to check from page ${step.page}`)
   }
   if (step.kind === "idle") {
     return (
