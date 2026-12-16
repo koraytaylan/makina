@@ -89,3 +89,26 @@ test("recordedPlanTierProofs reuses precomputedSnapshot without re-snapshotting 
     snapshotSpy.mockRestore()
   }
 })
+
+test("a plan-tier evidence lookup hashes shared inputs once and keeps proofs distinct across edits", async () => {
+  const root = await checkout()
+  const gates = ["first", "second"].map((name) => ({
+    name,
+    command: `cat input # ${name}`,
+    inputs: ["input"],
+  }))
+  const config = { ...parseFactoryConfig(""), gates }
+  await verifyByName(config, root, "first")
+  const hashes = spyOn(await import("../src/snapshotEntries.ts"), "hashRegularFile")
+  try {
+    const proofs = await recordedPlanTierProofs({ plan, task, config }, root)
+    expect(proofs).toHaveLength(1)
+    expect(proofs[0]?.output).toContain("gate 'first'")
+    expect(hashes).toHaveBeenCalledTimes(1)
+    await writeFile(join(root, "input"), "changed")
+    expect(await recordedPlanTierProofs({ plan, task, config }, root)).toEqual([])
+    expect(hashes).toHaveBeenCalledTimes(2)
+  } finally {
+    hashes.mockRestore()
+  }
+})

@@ -2,6 +2,7 @@
 import { checkoutSnapshot } from "./checkoutSnapshot.ts"
 import type { GateResult } from "./gateResult.ts"
 import { acceptanceChecks, architectTaskChecks, planScopedChecks } from "./planChecks.ts"
+import { sweepInputReader } from "./proofDigest.ts"
 import { mapSequentially } from "./sequential.ts"
 import type { FactoryConfig, Plan, Task } from "./types.ts"
 import { reusableProof } from "./verifiedGate.ts"
@@ -30,8 +31,14 @@ async function recordedPlanTierProofs(
     signal?.throwIfAborted()
     sharedSnapshot = await checkoutSnapshot(worktree, signal).catch(() => undefined)
   }
+  const { read } = sweepInputReader(worktree, signal)
   const lookups = await mapSequentially(gates, (gate) =>
-    reusableProof(gate, worktree, { signal, checked: true, precomputedSnapshot: sharedSnapshot }),
+    reusableProof(gate, worktree, {
+      signal,
+      checked: true,
+      readInputs: read,
+      precomputedSnapshot: sharedSnapshot,
+    }),
   )
   return lookups
     .map((lookup) => lookup.proof)
