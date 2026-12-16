@@ -22,6 +22,7 @@ import {
   deliveredRun,
   fakeSource,
   HOLD_MS,
+  heldRun,
   REQUEST_URL,
   refusedStart,
   SHORT_POLL_MS,
@@ -44,28 +45,6 @@ const REVIEW_PASSES = 3
 const DELIVERY_SETTINGS = `${PASSING_PROOF_SETTINGS}\n[github]\ntoken_env = "GITHUB_TOKEN"\n\n[delivery]\nkind = "pull_request"\nforge = "github"\n`
 /** The answer `/makina-implement <plan>` gives for a request still open. */
 const OPEN_REQUEST = `nothing to run: plan ${RESULT_SLUG} is in review; ${URL} is open`
-
-/** A run of the fixture plan the watch starts, holding its lock until `ending` settles. */
-function heldRun(): {
-  start: () => ReturnType<typeof startedRun>
-  ending: PromiseWithResolvers<RunEnding>
-  locked: () => boolean
-} {
-  const ending = Promise.withResolvers<RunEnding>()
-  let release: (() => Promise<void>) | undefined
-  ending.promise.then(
-    () => release?.(),
-    () => release?.(),
-  )
-  return {
-    start: async () => {
-      release = await acquireLock(root, RESULT_SLUG)
-      return startedRun("started", ending.promise)
-    },
-    ending,
-    locked: () => release !== undefined,
-  }
-}
 
 test("a stop while a run is on writes the run's marker as the watch's and ends once the run settled", async () => {
   await repository()

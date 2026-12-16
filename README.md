@@ -2930,7 +2930,8 @@ it is not said again.
 - **Stop:** `/makina-watch stop`, or `/makina-stop`. The watch ends at once,
   wherever it is: a wait is cut short, the reading of an item is interrupted
   and the item stays for the next watch, and a run the watch started is
-  stopped, with `/makina-watch stop` recorded as the cause unless the run
+  stopped even while the chat is receiving the start or repair notice,
+  with `/makina-watch stop` recorded as the cause unless the run
   already has a stop request. Landed work is preserved. A stopped watch stays
   off. With no watch running, `/makina-watch stop` turns off a watch that
   would have resumed at the next plugin load, or says that none is running.

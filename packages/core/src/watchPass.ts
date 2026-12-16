@@ -164,8 +164,7 @@ async function lookAtRequest(
       watch.said.delete(roundSubject(slug))
       watch.said.delete(requestSubject(slug))
       didSomething(watch, `started a run for the request of ${slug}`)
-      await say(watch, text)
-      await settleStopping(watch.mode, slug, start.settled)
+      await Promise.all([settleStopping(watch.mode, slug, start.settled), say(watch, text)])
       return
     }
     await start.settled

@@ -1,3 +1,4 @@
+import { acquireLock } from "@makina/core/checkpointLock.ts"
 /**
  * A watch run against the fixture repository with recording ports: every start, intake step,
  * source read and poll wait is counted, every notice and log line kept, and the stop marker
@@ -126,6 +127,7 @@ const ITEM: WorkItem = {
 async function startWatch(
   ports: Partial<WatchPorts> = {},
   scope: WatchScope & Pick<WatchStart, "history"> = {},
+  onNotice?: Notifier["notice"],
 ): Promise<WatchProbe> {
   const probe: WatchProbe = {
     lifetime: new PluginLifetime(),
@@ -139,7 +141,7 @@ async function startWatch(
   }
   const notice = (text: string): Promise<void> => {
     probe.notices.push(text)
-    return Promise.resolve()
+    return onNotice?.(text) ?? Promise.resolve()
   }
   const outcome = (text: string): Promise<void> => {
     probe.outcomes.push(text)
@@ -249,11 +251,34 @@ function watchRecord() {
   return readWatchRecord(root)
 }
 
+/** A run of the fixture plan the watch starts, holding its lock until `ending` settles. */
+function heldRun(): {
+  start: () => ReturnType<typeof startedRun>
+  ending: PromiseWithResolvers<RunEnding>
+  locked: () => boolean
+} {
+  const ending = Promise.withResolvers<RunEnding>()
+  let release: (() => Promise<void>) | undefined
+  ending.promise.then(
+    () => release?.(),
+    () => release?.(),
+  )
+  return {
+    start: async () => {
+      release = await acquireLock(root, RESULT_SLUG)
+      return startedRun("started", ending.promise)
+    },
+    ending,
+    locked: () => release !== undefined,
+  }
+}
+
 export type { WatchProbe }
 export {
   deliveredRun,
   fakeSource,
   HOLD_MS,
+  heldRun,
   ITEM,
   ORIGINAL_TRACKER,
   OTHER_TRACKER,

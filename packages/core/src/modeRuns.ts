@@ -294,10 +294,16 @@ async function runModeTarget(
     if (start.waitReason !== undefined) {
       return { ending: await start.settled, waitReason: start.waitReason }
     }
+    // An admission repair may already be running while the chat receives its notice.
+    const settlement = settleStopping(mode, target.slug, start.settled)
     if (start.result.started !== true) {
-      await reportUnstarted(mode, target.slug, start.result.content)
+      const [ending] = await Promise.all([
+        settlement,
+        reportUnstarted(mode, target.slug, start.result.content),
+      ])
+      return { ending }
     }
-    return { ending: await settleStopping(mode, target.slug, start.settled) }
+    return { ending: await settlement }
   } catch (error) {
     await reportUnstarted(mode, target.slug, errorMessage(error))
     return { ending: "unfinished" }
