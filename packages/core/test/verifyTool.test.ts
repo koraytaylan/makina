@@ -1,10 +1,13 @@
 import { afterEach, expect, test } from "bun:test"
 import { SESSION_ID_FIELD } from "../src/externalKeys.ts"
+import type { GateResult } from "../src/gateResult.ts"
 import { gitOk } from "../src/git.ts"
 import type { ToolExecution } from "../src/pluginContract.ts"
 import { bindVerification, clearVerification } from "../src/verification.ts"
 import { MAX_SWEEP_FAILURE_CHARACTERS, verifyToolDefinition } from "../src/verifyTool.ts"
 import { initTestRepository, scratchDirectories } from "./execution.ts"
+
+import { SHORT_GATE_TIMEOUT_MS } from "./gatesFixtures.ts"
 
 const scratch = scratchDirectories("verify-tool-")
 const SESSION = "verify-tool-session"
@@ -60,13 +63,13 @@ test("a failure's output in an all sweep stays within its bound", async () => {
   expect(row?.output.length).toBeLessThanOrEqual(MAX_SWEEP_FAILURE_CHARACTERS)
 })
 
-test("a failed check with a fix tells the role the host corrects it, by name and in an all sweep", async () => {
+test("an eligible command failure tells the role to leave the fix to the host, by name and in an all sweep", async () => {
   bindVerification(SESSION, await committedRepository(), [
     { name: "style", command: "echo unformatted; exit 1", scope: "task", fix: "fmt --write" },
     { name: "broken", command: "exit 3", scope: "task" },
   ])
   const notice =
-    "The host corrects this failure itself: it runs this check's approved fix (fmt --write)"
+    "If this command fails during acceptance, the host can run its approved fix (fmt --write)"
   const [named] = (await verify({ name: "style" })) as { passed: boolean; output: string }[]
   expect(named?.passed).toBe(false)
   expect(named?.output).toContain("unformatted")
@@ -76,6 +79,24 @@ test("a failed check with a fix tells the role the host corrects it, by name and
   // The role never runs the fix: the check still fails in its checkout.
   const [again] = (await verify({ name: "style" })) as { passed: boolean }[]
   expect(again?.passed).toBe(false)
+})
+
+test("a failed setup, a timeout and a checkout violation never promise an automatic fix", async () => {
+  const check = { command: "true", fix: "touch should-not-run" }
+  bindVerification(SESSION, await committedRepository(), [
+    { ...check, name: "setup", setup: [{ name: "prepare", command: "exit 1" }] },
+    { ...check, name: "slow", command: "sleep 30", timeoutMs: SHORT_GATE_TIMEOUT_MS },
+    { ...check, name: "mutation", command: "touch stray" },
+  ])
+  const failure = async (name: string) => {
+    const [row] = (await verify({ name })) as GateResult[]
+    expect(row?.passed).toBe(false)
+    expect(row?.output).not.toContain("approved fix")
+    return row
+  }
+  expect((await failure("setup"))?.preparation).toBe(true)
+  expect((await failure("slow"))?.timedOut).toBe(true)
+  expect((await failure("mutation"))?.violation).toBe(true)
 })
 
 test("a failed check without a fix, and a passing check with one, carry no fix notice", async () => {

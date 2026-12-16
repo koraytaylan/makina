@@ -1,6 +1,6 @@
 import { errorMessage } from "./errorMessage.ts"
 import { excerpt } from "./excerpt.ts"
-import type { GateResult } from "./gateResult.ts"
+import { type GateResult, gateCommandFailed } from "./gateResult.ts"
 import { runGates } from "./gates.ts"
 import { noop } from "./noop.ts"
 import { MAKINA_PERMISSIONS, toolResult, VERIFY_ALL_ARGUMENT } from "./permissions.ts"
@@ -27,7 +27,7 @@ const MAX_SWEEP_FAILURE_CHARACTERS = 6000
 function verifyToolDefinition(): MakinaTool {
   return {
     name: "verify",
-    description: `List approved checks, run one by name, or run every check that judges this role's work in order with ${VERIFY_ALL_ARGUMENT}=true after related edits; a check marked requestOnly runs only by name, identical inputs reuse host evidence, and a failed check that lists a fix is corrected by the host when it judges the work.`,
+    description: `List approved checks, run one by name, or run every check that judges this role's work in order with ${VERIFY_ALL_ARGUMENT}=true after related edits; a check marked requestOnly runs only by name, identical inputs reuse host evidence, and the host can apply an approved fix only if the check's own command fails during acceptance.`,
     input: {
       type: "object",
       properties: { name: { type: "string" }, [VERIFY_ALL_ARGUMENT]: { type: "boolean" } },
@@ -97,17 +97,15 @@ async function sweep(
 }
 
 /**
- * A failed check's result, saying when the host corrects it: a role never runs a
- * fix, so without this it would hand-correct, or report, a failure the host's own
- * sweep removes.
+ * Only a failure eligible for correction in an acceptance sweep should lead a role to defer a fix.
  */
 function withFixNotice(result: GateResult, gate: Gate | undefined): GateResult {
-  if (result.passed || gate?.fix === undefined) {
+  if (!gateCommandFailed(result) || gate?.fix === undefined) {
     return result
   }
   return {
     ...result,
-    output: `${result.output}\nThe host corrects this failure itself: it runs this check's approved fix (${gate.fix}) when it judges the work. Do not correct it by hand and do not report it as a failure.`,
+    output: `${result.output}\nIf this command fails during acceptance, the host can run its approved fix (${gate.fix}). Leave the fix to the host.`,
   }
 }
 

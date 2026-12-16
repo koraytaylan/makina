@@ -2252,6 +2252,8 @@ touches or to scope the command so it cannot reach them.
 - Only the host runs a fix, and only when the gate's own command exits with a
   failure during task acceptance or the final plan gates. A failed setup or a
   command that never started, timed out or was terminated receives no fix.
+  `makina_verify` only suggests leaving a fix to the host for an eligible
+  command failure. It never runs the fix itself.
   Each gate's fix runs at most once per sweep. If any gate violates the
   checkout or input rules, the host skips every fix and architect correction
   for that pass, including fixes for earlier failures.
