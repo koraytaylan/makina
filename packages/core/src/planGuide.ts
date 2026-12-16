@@ -7,7 +7,7 @@ import {
   SUMMARY_COMMAND_NAME,
 } from "./commandText.ts"
 import { implementInvocation, MAKINA_PERMISSIONS, permissionCallName } from "./permissions.ts"
-import { CHECK_REACH_RULE, DONE_WHEN_RULE } from "./promptsRules.ts"
+import { CHECK_REACH_RULE, DONE_WHEN_RULE, PREFLIGHT_SETUP_RULE } from "./promptsRules.ts"
 import { DEFAULT_BASE_BRANCH, type ToolCalling } from "./types.ts"
 
 /** The approval guarantees both hosts state, identical wherever the review step names approval. */
@@ -132,9 +132,7 @@ PLAN.md also declares nonempty preflight_checks with that schema: lightweight
 baseline witnesses executable before future product code exists, proving the
 Feasibility table's assumptions; approval, implementation and saved-run repair
 acceptance execute these checks and refuse on failure or checkout mutation.
-Preflights run in a fresh isolated checkout with no installed dependencies:
-provision packages inside the preflight command itself, or use a dependency-free
-source/API witness; setup_checks prepare execution witnesses, not preflights.
+${PREFLIGHT_SETUP_RULE}
 Never hand contradictory acceptance requirements to implementation; repairing
 records or saved baselines alone does not establish the pending plan's feasibility.
 Existing project checks in .makina/factory.toml remain supported: lightweight

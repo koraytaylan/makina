@@ -41,6 +41,9 @@ function sharedExecutionRules(toolCalling: ToolCalling): string {
 export const CHECK_REACH_RULE =
   "A task must be able to pass each of its checks by editing only its touches. A formatter or linter judges more files than its command names: a format check follows module declarations into the files they pull in, and a package-wide lint judges every file of the package. Run such a check on the baseline before you approve it, then either add every file it fails on to the task's touches, saying in a step that the task rewrites it, or scope the command so it cannot reach files outside the touches."
 
+export const PREFLIGHT_SETUP_RULE =
+  "Preflights start in a fresh checkout. A preflight that matches a PLAN.md check by name and definition runs the plan's setup_checks first. Other preflights must work without that setup. Use a dependency-free witness or provision required packages in the preflight command."
+
 export const DONE_WHEN_RULE =
   "If the Done when spells a command in backticks, a task check or PLAN.md check must run the whole command with the same arguments and options. A check that only prints the command or runs a narrower selection proves less. You can name the check instead."
 

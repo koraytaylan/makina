@@ -7,6 +7,7 @@ import {
   SUMMARY_COMMAND_NAME,
 } from "../src/commandText.ts"
 import { planGuide } from "../src/planGuide.ts"
+import { planContract } from "../src/planningPrompts.ts"
 
 test("the plan guide names verify and validate_plan as the calling host names them", () => {
   const direct = planGuide("direct")
@@ -61,4 +62,12 @@ test(`the direct host guide names its /${SUMMARY_COMMAND_NAME} and /${APPROVE_CO
   expect(direct).not.toContain("OpenCode")
   expect(direct).toContain(`/${APPROVE_COMMAND_NAME} <branch or number>`)
   expect(planGuide("code-mode")).toContain(`/${APPROVE_COMMAND_NAME} <branch or number>`)
+})
+
+test("both planning instructions explain when preflights receive plan setup", () => {
+  for (const guidance of [planGuide("direct"), planContract("direct")]) {
+    expect(guidance).toContain("matches a PLAN.md check by name and definition")
+    expect(guidance).toContain("runs the plan's setup_checks")
+    expect(guidance).toContain("Other preflights must work without that setup")
+  }
 })
