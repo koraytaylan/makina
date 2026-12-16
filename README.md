@@ -1193,7 +1193,8 @@ Task and plan gates, the verify tool and preparation commands share one
 process-wide limit (`gate_slots`). When runs or proofs overlap, the smallest
 active limit applies. A lower limit lets running commands finish and queues
 new ones. When the stricter work ends, waiting commands take the freed slots
-in order. Reading settings alone never changes the limit. Legacy draft
+in request order, even when a queue notification is slow or fails.
+Reading settings alone never changes the limit. Legacy draft
 approval reads the invoking checkout's settings before proving the draft,
 so invalid settings stop publication.
 

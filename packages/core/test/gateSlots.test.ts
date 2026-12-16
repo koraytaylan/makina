@@ -36,6 +36,41 @@ function recordingGate(name: string, file: string, looks = SERIAL_LOOKS): Gate {
 
 const scratch = scratchDirectories("makina-gate-slots-")
 
+test("a slow queue notice cannot delay a free slot or let another gate overtake", async () => {
+  using _limit = holdGateSlotLimit(ONE_SLOT)
+  const release = await gateSlot()
+  const notice = Promise.withResolvers<void>()
+  const order: string[] = []
+  const take = async (name: string, report?: () => Promise<void>) => {
+    const free = await gateSlot(undefined, report)
+    order.push(name)
+    free()
+  }
+  const first = take("first", () => notice.promise)
+  const second = take("second")
+  release()
+  try {
+    await within(second, "both queued gates to run before the notice settles")
+    expect(order).toEqual(["first", "second"])
+  } finally {
+    notice.resolve()
+    await within(Promise.all([first, second]), "queued gates to drain")
+  }
+})
+
+test("a failed queue notice cannot leak a slot or prevent cancellation", async () => {
+  using _limit = holdGateSlotLimit(ONE_SLOT)
+  const release = await gateSlot()
+  const controller = new AbortController()
+  const queued = gateSlot(controller.signal, () => {
+    throw new Error("notice unavailable")
+  })
+  controller.abort(new Error("gate cancelled"))
+  release()
+  await expect(queued).rejects.toThrow("gate cancelled")
+  expect(gateSlots().saturated()).toBe(false)
+})
+
 test("gates beyond the bound wait for a free slot instead of running at once", async () => {
   using _limit = holdGateSlotLimit(ONE_SLOT)
   const directory = await scratch()

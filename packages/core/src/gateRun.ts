@@ -9,7 +9,7 @@ interface GateCommandOptions {
   readonly signal?: AbortSignal
   /** Each decoded chunk of the command's output as it arrives; display only. */
   readonly onOutput?: (text: string) => void
-  /** Awaited when every gate slot is taken, before the command queues for one. */
+  /** Called when the command joins the queue for a gate slot. */
   readonly onWait?: () => Promise<void> | void
   /** Called once the command holds its slot, before it runs; display only. */
   readonly onRun?: () => void

@@ -58,7 +58,7 @@ function sweepReporter(
   return {
     announce: (phase: GateProgress["phase"], step: string, command: string) =>
       onProgress?.({ ...event(phase, step, command), kind: "start" }),
-    // A queued command reports its wait; the wait is awaited so it precedes the queueing.
+    // Report the reason as soon as the command queues.
     waiting: (
       phase: GateProgress["phase"],
       step: string,

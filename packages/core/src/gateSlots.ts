@@ -9,6 +9,7 @@
  * process shares it. The smallest limit held by active work wins.
  */
 import { reloadSafeRegistry } from "./hostRegistry.ts"
+import { journalFailure } from "./journal.ts"
 import { PlanningPool } from "./planningPool.ts"
 
 /** The number of gate executions allowed at once when no settings say otherwise. */
@@ -50,19 +51,18 @@ function holdGateSlotLimit(limit: number): Disposable {
 
 /**
  * Take one gate slot, waiting for a free one in the order the callers asked
- * for it. `onWait` is awaited before the wait begins, only when every slot is
- * taken, so a caller can show that it is queued. The returned release is idempotent.
+ * for it. Reserve the queue position before reporting the wait, so a slow or
+ * failed notice cannot change the order or hold a slot. Release is idempotent.
  * @throws The abort reason when `signal` aborts while the caller waits.
  */
-async function gateSlot(
-  signal?: AbortSignal,
-  onWait?: () => Promise<void> | void,
-): Promise<() => void> {
+function gateSlot(signal?: AbortSignal, onWait?: () => Promise<void> | void): Promise<() => void> {
   const pool = gateSlots()
-  if (onWait && pool.saturated()) {
-    await onWait()
+  const waiting = pool.saturated()
+  const slot = pool.acquire(signal ?? new AbortController().signal)
+  if (waiting && onWait && !signal?.aborted) {
+    Promise.try(onWait).catch((error: unknown) => journalFailure("gate queue notice", error))
   }
-  return pool.acquire(signal ?? new AbortController().signal)
+  return slot
 }
 
 export { DEFAULT_GATE_SLOTS, gateSlot, gateSlots, holdGateSlotLimit }

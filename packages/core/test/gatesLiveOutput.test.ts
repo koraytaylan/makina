@@ -76,7 +76,7 @@ test("a sweep reports each command as a start and its output as output events", 
   expect(outputs.every((event) => event.phase === "gate" && event.step === "say")).toBe(true)
 })
 
-test("a command queued behind every gate slot reports its wait before it waits", async () => {
+test("a command reports its wait as soon as it queues for a gate slot", async () => {
   using _limit = holdGateSlotLimit(TWO_SLOTS)
   const first = await gateSlot()
   const second = await gateSlot()
