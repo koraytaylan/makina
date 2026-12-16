@@ -79,7 +79,7 @@ test.each(["local", "external"] as const)(
     const expected = {
       local: { kind: "next" },
       external: { kind: "wait", reason: `${slug} is already running` },
-    }
+    } as const
     const manual = async () => {
       const release = await acquireLock(root, slug)
       const run = Promise.withResolvers<RunEnding>()
