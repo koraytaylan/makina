@@ -47,6 +47,12 @@ interface ControlKind {
   readonly stopReason: string
   /** What a stop request for work that is no longer registered is refused with. */
   readonly finished: string
+  /** Clear work-specific observations before a token is reused and while disposing its owner. */
+  readonly clearObservation?: (
+    kind: ControlKind,
+    repository: string,
+    token: string,
+  ) => Promise<void>
 }
 
 /**
@@ -184,6 +190,7 @@ async function writeControlLock(
     await afterDirectory()
     if (!(await pathPresent(lock))) {
       await rm(controlStopPath(kind, repository, work.token), { force: true })
+      await kind.clearObservation?.(kind, repository, work.token)
     }
     try {
       const owner = { pid: process.pid, at: Date.now(), label: work.label }
@@ -335,7 +342,7 @@ async function releaseControl(
 }
 
 /**
- * Remove `token`'s lock, then its stop marker: the lock goes first (see requestControlStop), and a
+ * Clear the observation before releasing its token, then remove the lock and its stop marker. A
  * failed step never skips the next one.
  */
 async function removeControlFiles(
@@ -346,6 +353,7 @@ async function removeControlFiles(
 ): Promise<void> {
   await runCleanupSteps(
     [
+      ["clear the activity record", async () => kind.clearObservation?.(kind, repository, token)],
       [
         `remove ${kind.directory} lock`,
         () => rm(lockPath(kind, repository, token), { force: true }),

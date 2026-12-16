@@ -12,7 +12,6 @@ import {
   underwayPlans,
   underwayReason,
 } from "./autoModeUnderway.ts"
-import type { BackgroundControl } from "./backgroundControl.ts"
 import { readAutoResumeMarker } from "./backgroundRun.ts"
 import { IMPLEMENT_COMMAND_NAME } from "./commandText.ts"
 import { compareCodeUnits } from "./compare.ts"
@@ -24,6 +23,7 @@ import type { DashboardPlan } from "./dashboardTypes.ts"
 import { type AutoModeEnd, autoDeliveredNotice, endAfter } from "./deliveredEnding.ts"
 import { errorMessage } from "./errorMessage.ts"
 import { journalFailure } from "./journal.ts"
+import type { ModeControl } from "./modeAttempts.ts"
 import { autoModeKeptOut, startAutoModeControl } from "./modeControl.ts"
 import {
   type AutoTarget,
@@ -57,6 +57,7 @@ interface AutoModeInput {
 
 /** Auto mode as the plans it runs see it, with the plan filter it chooses them by. */
 type AutoMode = ModeRun &
+  Pick<ModeControl, "publishAttempts"> &
   Pick<AutoModeInput, "planFilter"> & {
     readonly visited: Set<string>
     readonly planPoll: DashboardPlanPoll
@@ -110,7 +111,7 @@ async function unfinishedPlans({ root, planPoll }: AutoMode): Promise<string[]> 
 async function acquireAutoControl(
   dependencies: ImplementDependencies,
   root: string,
-): Promise<{ control: BackgroundControl } | { refusal: MakinaToolResult }> {
+): Promise<{ control: ModeControl } | { refusal: MakinaToolResult }> {
   try {
     const control = await startAutoModeControl(root, dependencies.lifetime.signal, {
       onCleanupFailure: (step, error) =>
@@ -206,7 +207,7 @@ function startAutoModeInBackground(
   dependencies: ImplementDependencies,
   input: AutoModeInput,
   previous?: PreviousRun,
-  control?: BackgroundControl,
+  control?: ModeControl,
 ): void {
   ignoreRejection(dependencies.lifetime.hold(runAutoMode(dependencies, input, previous, control)))
 }
@@ -220,7 +221,7 @@ async function runAutoMode(
   dependencies: ImplementDependencies,
   input: AutoModeInput,
   previous?: PreviousRun,
-  preacquiredControl?: BackgroundControl,
+  preacquiredControl?: ModeControl,
 ): Promise<void> {
   const { log, lifetime } = dependencies
   const notify = notifier(dependencies.api, input.sessionId)
@@ -239,10 +240,12 @@ async function runAutoMode(
     }
     ;({ control } = acquired)
   }
+  let outcome: string
   try {
     const visited = new Set(previous?.visited)
     const mode: AutoMode = {
       visited,
+      publishAttempts: control.publishAttempts,
       name: AUTO_MODE_NAME,
       root: input.root,
       log,
@@ -252,10 +255,11 @@ async function runAutoMode(
       planFilter: input.planFilter,
       planPoll: input.planPoll ?? {},
     }
-    await say(await autoModeEnding(mode, control.signal, previous))
+    outcome = await autoModeEnding(mode, control.signal, previous)
   } finally {
     await control.dispose()
   }
+  await say(outcome)
 }
 
 /** Run auto mode to its end and answer the notice it ends with. */
@@ -268,6 +272,7 @@ async function autoModeEnding(
   let end: AutoModeEnd | undefined
   if (previous) {
     visited.add(previous.slug)
+    await mode.publishAttempts(visited)
     end = await endAfter(mode.log, mode.root, {
       slug: previous.slug,
       ending: await previous.ending,
@@ -329,6 +334,7 @@ function runRemainingPlans(
     const read = plansForPass(() => readAutoPlans(root, mode.planPoll))
     const underway = await awaitUnderwayRun(root, visited, { ...mode, signal: ended }, read)
     if (underway !== undefined) {
+      await mode.publishAttempts(visited)
       return (await endAfter(log, root, underway)) ?? REPEAT
     }
     if (ended.aborted) {
@@ -364,6 +370,7 @@ function runRemainingPlans(
       )
     }
     visited.add(target.slug)
+    await mode.publishAttempts(visited)
     return (await endAfter(log, root, { slug: target.slug, ending })) ?? REPEAT
   })
 }

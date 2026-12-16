@@ -1,26 +1,46 @@
 /** The loader of the Now view over a fixture repository: what it reads on its own, and what it says it could not. */
 
 import { afterEach, expect, spyOn, test } from "bun:test"
+import { mkdir, readFile } from "node:fs/promises"
+import { dirname } from "node:path"
 import { startApprovalControl } from "../src/approvalControl.ts"
 import { compareCodeUnits } from "../src/compare.ts"
+import {
+  PRIVATE_DIRECTORY_MODE,
+  PRIVATE_FILE_MODE,
+  pathPresent,
+  writeFileAtomic,
+} from "../src/fsPath.ts"
 import { saveIntakeRecord } from "../src/intakeRecord.ts"
 import type { IntakeRecord } from "../src/intakeRecordShape.ts"
-import { startAutoModeControl } from "../src/modeControl.ts"
+import { attemptsPath } from "../src/modeAttempts.ts"
+import { startAutoModeControl, startWatchControl, WATCH } from "../src/modeControl.ts"
 import { loadNowView, loadNowViewInputs } from "../src/nowViewLoad.ts"
+import { repositoryIdentity } from "../src/stateHome.ts"
 import { saveWorkCard } from "../src/workCards.ts"
 import { trackerTarget } from "../src/workSource.ts"
 import { useDashboardFixtures, withDashboardState } from "./dashboardFixtures.ts"
-import { captureEnv } from "./env.ts"
+import { captureEnv, withEnv } from "./env.ts"
 import { scratchDirectories } from "./execution.ts"
 import { withFakeJira } from "./fakeJira.ts"
+import { LIVE_WATCH, never } from "./modeControlFixtures.ts"
 import { labelsOf, NOW, plan, section, stage, task } from "./nowViewFixture.ts"
-import { jiraOptions } from "./sourceJiraFixture.ts"
-import { JIRA_SOURCE, jiraTable, writeSettings } from "./watchToolFixture.ts"
+import { EMAIL, jiraOptions, TOKEN } from "./sourceJiraFixture.ts"
+import {
+  JIRA_EMAIL_VARIABLE,
+  JIRA_SOURCE,
+  JIRA_TOKEN_VARIABLE,
+  jiraTable,
+  writeSettings,
+} from "./watchToolFixture.ts"
 import { sampleCard } from "./workCardFixture.ts"
 
 const dashboardWorkModule = await import("../src/dashboardWork.ts")
 const scratch = scratchDirectories("makina-now-view-")
 const restoreEnv = captureEnv(["XDG_STATE_HOME"])
+const SOURCE_LINES = Object.entries(JIRA_SOURCE).map(
+  ([key, value]) => `${key} = ${JSON.stringify(value)}`,
+)
 const DIGEST_LENGTH = 64
 const DIGEST = "0".repeat(DIGEST_LENGTH)
 
@@ -44,13 +64,26 @@ test("the repository's plans, drafts and runs become blocks, with nothing left u
   })
 })
 
+test("Up next keeps the tracker's order across digit boundaries and custom ordering", async () => {
+  await withDashboardState(scratch, "tracker-order", async ({ root }) => {
+    await withFakeJira(jiraOptions("cloud"), async (jira) => {
+      await writeSettings(root, ...jiraTable(jira), "", "[source]", ...SOURCE_LINES)
+      const keys = ["ABC-9", "ABC-10", "ABC-2"]
+      for (const key of keys) {
+        jira.addIssue({ key, summary: "Ready" })
+      }
+      const variables = { [JIRA_EMAIL_VARIABLE]: EMAIL, [JIRA_TOKEN_VARIABLE]: TOKEN }
+      const view = await withEnv(variables, () => loadNowView(root, { plans: [] }))
+      const next = section(view, "next")
+      expect(next?.kind === "rows" && next.rows.map((row) => row.item)).toEqual(keys)
+    })
+  })
+})
+
 test("a tracker's item being read and its record come from the state home and the settings", async () => {
   await withDashboardState(scratch, "tracker", async ({ root }) => {
     await withFakeJira(jiraOptions("cloud"), async (jira) => {
-      const source = Object.entries(JIRA_SOURCE).map(
-        ([key, value]) => `${key} = ${JSON.stringify(value)}`,
-      )
-      await writeSettings(root, ...jiraTable(jira), "", "[source]", ...source)
+      await writeSettings(root, ...jiraTable(jira), "", "[source]", ...SOURCE_LINES)
       const record: IntakeRecord = {
         ...trackerTarget("jira", jira.url, "cloud"),
         key: "ABC-1",
@@ -105,6 +138,34 @@ test("the configured plan title filter selects Up Next while other ready plans r
   })
 })
 
+test("a new watch clears stale attempts and a damaged list withholds predictions without losing manual starts", async () => {
+  await withDashboardState(scratch, "mode-attempts", async ({ root }) => {
+    const path = attemptsPath(WATCH, await repositoryIdentity(root), LIVE_WATCH.token)
+    await mkdir(dirname(path), { recursive: true, mode: PRIVATE_DIRECTORY_MODE })
+    const ready = plan("0001-ready")
+    await writeFileAtomic(path, JSON.stringify([ready.slug]), { mode: PRIVATE_FILE_MODE })
+    const control = await startWatchControl(root, never())
+    const read = () => loadNowView(root, { plans: [ready] })
+    try {
+      expect(labelsOf(await read(), "next")).toEqual([ready.title])
+      const broken = JSON.stringify([ready.slug, 0])
+      await writeFileAtomic(path, broken, { mode: PRIVATE_FILE_MODE })
+      const view = await read()
+      expect(view.failures).toEqual([
+        expect.stringContaining(
+          "the attempted plans cannot be read: expected a list of plan slugs",
+        ),
+      ])
+      expect(labelsOf(view, "next")).toEqual([])
+      expect(labelsOf(view, "manual-start")).toEqual([ready.title])
+      expect(await readFile(path, "utf8")).toBe(broken)
+    } finally {
+      await control.dispose()
+    }
+    expect(await pathPresent(path)).toBe(false)
+  })
+})
+
 test("plans the host already loaded are not read again", async () => {
   await withDashboardState(scratch, "given", async ({ root }) => {
     const view = await loadNowView(root, { now: NOW, plans: [], work: undefined })
@@ -120,10 +181,7 @@ test("the tracker is asked only by a reader that did not hand its work over, whe
       await loadNowViewInputs(root, { now: NOW, plans: [] })
       expect(look).not.toHaveBeenCalled()
       await withFakeJira(jiraOptions("cloud"), async (jira) => {
-        const source = Object.entries(JIRA_SOURCE).map(
-          ([key, value]) => `${key} = ${JSON.stringify(value)}`,
-        )
-        await writeSettings(root, ...jiraTable(jira), "", "[source]", ...source)
+        await writeSettings(root, ...jiraTable(jira), "", "[source]", ...SOURCE_LINES)
         await loadNowViewInputs(root, { now: NOW, plans: [], work: undefined })
         expect(look).not.toHaveBeenCalled()
         await loadNowViewInputs(root, { now: NOW, plans: [] })

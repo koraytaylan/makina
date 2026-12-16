@@ -705,12 +705,14 @@ resume request for the next load instead.
 #### Watching a background run
 
 On both hosts, **Up next** shows up to three candidates. Plans come first,
-in plan-number order, followed by available tracker items. While auto mode or
-a watch is on, or a watch is set to resume, eligible resumes come before new
-starts. Their actions stay with the original run. The plan list respects
-`source.title` and a watch limited to one item. **Available to start manually**
-lists fresh plans outside that selection. A mode still skips plans it already
-attempted and waits for competing runs or open requests when required.
+in plan-number order, followed by available tracker items in the order the
+source supplies them. While auto mode or a watch is on, or a watch is set to
+resume, eligible resumes come before new starts. Their actions stay with the
+original run. **Up next** skips plans the mode already tried, including
+attempts carried across a reload. The plan list respects `source.title` and
+a watch limited to one item. **Available to start manually** lists fresh
+plans outside that selection, including plans the mode could not start.
+A mode waits for competing runs or open requests when required.
 
 The Now view reads scope and status for quiet plans. It also reads task
 packets for proposals, unfinished runs and open task tabs. A refresh reports

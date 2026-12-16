@@ -25,7 +25,7 @@ import { sourceSelection } from "./sourceSelection.ts"
 import { readStageRecord, type StageRecord } from "./stageRecord.ts"
 import { repositoryIdentity } from "./stateHome.ts"
 import type { FactoryConfig } from "./types.ts"
-import { watchView } from "./watchView.ts"
+import { viewAttempts, watchView } from "./watchView.ts"
 import { readWorkCards, type StoredWorkCard } from "./workCards.ts"
 import { sourceSkipsCompletion } from "./workSource.ts"
 
@@ -281,10 +281,7 @@ async function loadNowViewInputs(
       return records.map((record) => ({ ...record, destination: target }))
     }),
     cardsOf(root, failures, repositoryOf),
-    repositoryOf().then(
-      (repository) => watchView(root, repository),
-      () => watchView(root),
-    ),
+    watchView(root, repositoryOf()),
     workOf(root, sources, sharedContext),
     autoOf(root, failures, repositoryOf),
     approvingOf(root, failures, repositoryOf),
@@ -296,6 +293,9 @@ async function loadNowViewInputs(
     workCards,
     watch,
     auto,
+    attempted: await guarded(failures, "the attempted plans", null, () =>
+      viewAttempts(repositoryOf, auto, watch),
+    ),
     approving,
     ...(work !== undefined && { work }),
     settings: settingsOf(config),

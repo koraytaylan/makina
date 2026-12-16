@@ -5,7 +5,12 @@
  * its steps may name a tracker item by its title, so none of it is for a model.
  */
 import { errorMessage } from "./errorMessage.ts"
-import { isLegacyScopedWatch, readWatchRecord, registeredWatchOf } from "./modeControl.ts"
+import {
+  isLegacyScopedWatch,
+  liveModeAttempts,
+  readWatchRecord,
+  registeredWatchOf,
+} from "./modeControl.ts"
 import { repositoryIdentity } from "./stateHome.ts"
 import { readWatchActivity } from "./watchActivityRecord.ts"
 
@@ -17,11 +22,17 @@ import { readWatchActivity } from "./watchActivityRecord.ts"
  */
 type WatchView =
   | { readonly kind: "off" }
-  | { readonly kind: "resumes"; readonly item?: string; readonly since: number }
+  | {
+      readonly kind: "resumes"
+      readonly item?: string
+      readonly since: number
+      readonly attempted?: readonly string[]
+    }
   | { readonly kind: "unverified"; readonly cause: string }
   | { readonly kind: "unreadable"; readonly cause: string }
   | {
       readonly kind: "on"
+      readonly attempted?: readonly string[]
       readonly item?: string
       readonly since?: number
       readonly now?: string
@@ -30,15 +41,18 @@ type WatchView =
     }
 
 /** The watch of `root`'s repository as a view reads it. */
-async function watchView(root: string, repository?: string): Promise<WatchView> {
+async function watchView(root: string, repository?: string | Promise<string>): Promise<WatchView> {
   try {
-    const resolved = repository ?? (await repositoryIdentity(root))
+    const resolved = await (repository ?? repositoryIdentity(root))
     const registered = await registeredWatchOf(root, resolved)
     if (registered?.lockError !== undefined) {
       return { kind: "unverified", cause: registered.lockError }
     }
     const record = await readWatchRecord(root, resolved)
-    const scoped = { ...(record?.item !== undefined && { item: record.item }) }
+    const scoped = {
+      ...(record?.item !== undefined && { item: record.item }),
+      ...(record?.history !== undefined && { attempted: Object.keys(record.history) }),
+    }
     if (registered === undefined) {
       if (record === undefined || isLegacyScopedWatch(record)) {
         return { kind: "off" }
@@ -61,5 +75,23 @@ async function watchView(root: string, repository?: string): Promise<WatchView> 
   }
 }
 
+/** A live auto mode takes precedence over a watch awaiting reload. */
+async function viewAttempts(
+  repositoryOf: () => Promise<string>,
+  auto: boolean,
+  watch: WatchView,
+): Promise<ReadonlySet<string> | undefined> {
+  if (auto) {
+    return liveModeAttempts("auto", await repositoryOf())
+  }
+  if (watch.kind === "on") {
+    return (await liveModeAttempts("watch", await repositoryOf())) ?? new Set(watch.attempted)
+  }
+  if (watch.kind === "resumes") {
+    return new Set(watch.attempted)
+  }
+  return undefined
+}
+
 export type { WatchView }
-export { watchView }
+export { viewAttempts, watchView }

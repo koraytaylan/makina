@@ -137,9 +137,9 @@ function watchPlans(ctx: NowContext): ReadonlySet<string> | undefined {
 
 /** The mode's candidates come before untaken tracker items. Fresh plans outside its selection can be started by name. */
 function nextSections(ctx: NowContext, shown: ReadonlySet<string>): NowSection[] {
-  const { auto, settings, watch } = ctx.inputs
+  const { attempted, auto, settings, watch } = ctx.inputs
   const offered = offeredPlans(ctx.published)
-  const scheduled = scheduledPlans(offered, settings.planFilter, watchPlans(ctx))
+  const scheduled = scheduledPlans(offered, settings.planFilter, watchPlans(ctx), attempted)
   const selected = new Set(scheduled.map(({ plan }) => plan.slug))
   const activeMode = auto || watch.kind === "on" || watch.kind === "resumes"
   const next = scheduled.flatMap(({ plan, resumed }) => {

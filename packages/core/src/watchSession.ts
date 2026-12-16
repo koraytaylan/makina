@@ -3,11 +3,11 @@
  * step a person would want to see is one notice in the invoking conversation, and nothing a person
  * already read is said again: each subject keeps the last text said about it.
  */
-import type { BackgroundControl } from "./backgroundControl.ts"
 import type { DashboardPlanPoll } from "./dashboard.ts"
 import { errorMessage } from "./errorMessage.ts"
 import { reloadSafeRegistry } from "./hostRegistry.ts"
 import type { IntakeInputs, IntakeStep } from "./intakeTypes.ts"
+import type { ModeControl } from "./modeAttempts.ts"
 import type { WatchScope } from "./modeControl.ts"
 import type { ModeRun, PlanStart } from "./modeRuns.ts"
 import type { Log } from "./pluginContract.ts"
@@ -115,7 +115,7 @@ type WatchSession = WatchHost &
     readonly root: string
     /** How its notices begin: the watch's name, or the name of the one item it implements. */
     readonly name: string
-    readonly control: BackgroundControl
+    readonly control: ModeControl
     /** The plans it runs, under its name, stopped by a person's stop only. */
     readonly mode: ModeRun
     readonly planPoll: DashboardPlanPoll

@@ -168,6 +168,7 @@ async function watchPass(watch: WatchSession): Promise<WatchEnd | typeof REPEAT>
     return ended
   }
   const step = await watchStep(watch)
+  await watch.control.publishAttempts(watch.attempted)
   if (step.kind === "halted" || step.kind === "ended") {
     return step
   }

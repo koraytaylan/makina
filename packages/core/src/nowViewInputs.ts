@@ -68,6 +68,8 @@ interface NowViewInputs {
   readonly watch: WatchView
   /** Whether auto mode is live in this checkout. */
   readonly auto: boolean
+  /** Plans the active mode already tried. Null withholds predictions when its record is unreadable. */
+  readonly attempted?: ReadonlySet<string> | null
   /** The targets of the plan approvals being proven in the background right now: a planning branch, or a legacy draft as `legacy/<name>`. */
   readonly approving: readonly string[]
   /** The tracker's work, absent when the settings name no tracker. */

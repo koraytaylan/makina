@@ -2,8 +2,11 @@ import { afterEach, beforeEach, expect, test } from "bun:test"
 import { mkdir, readdir, stat, writeFile } from "node:fs/promises"
 import { dirname, join } from "node:path"
 import { type BackgroundControl, startControl } from "../src/backgroundControl.ts"
+import { withJournal } from "../src/journal.ts"
+import { MAX_MODE_RECORD_BYTES } from "../src/modeAttempts.ts"
 import {
   AUTO_MODE_STOP_REASON,
+  liveModeAttempts,
   liveModes,
   readWatchRecord,
   removeWatchRecord,
@@ -21,6 +24,7 @@ import {
 import { mapSequentially } from "../src/sequential.ts"
 import { assignEnv, captureEnv } from "./env.ts"
 import { PERMISSION_BITS, scratchDirectories } from "./execution.ts"
+import { journalOfType, testJournal } from "./journalFixture.ts"
 import { GUARD_TEST_TIMEOUT_MS } from "./lockGuardFixture.ts"
 import {
   LIVE_WATCH,
@@ -179,11 +183,31 @@ test("the watch record round-trips, is private, and its removal is idempotent", 
   await expect(readdir(dirname(watchRecordPath(root)))).rejects.toThrow("ENOENT")
 })
 
+test("an oversized attempt list leaves the previous observation and the mode running", async () => {
+  const journal = await testJournal()
+  const watch = await startWatchControl(root, never())
+  try {
+    const attempted = new Set(["0001-first"])
+    await watch.publishAttempts(attempted)
+    const large = new Set([...attempted, `0002-${"x".repeat(MAX_MODE_RECORD_BYTES)}`])
+    await withJournal(journal, () => watch.publishAttempts(large))
+    expect(await journalOfType(journal.directory, "failure")).toMatchObject([
+      {
+        where: "watch attempted plans",
+        error: { message: expect.stringContaining("exceed their size limit") },
+      },
+    ])
+    expect(await liveModeAttempts("watch", root)).toEqual(attempted)
+    expect(watch.signal.aborted).toBe(false)
+  } finally {
+    await watch.dispose()
+  }
+})
+
 test("an oversized watch record cannot replace one the next load can read", async () => {
   await writeWatchRecord(root, RECORD)
-  const tooLarge = 5_000_000
   await expect(
-    writeWatchRecord(root, { ...RECORD, sessionId: "x".repeat(tooLarge) }),
+    writeWatchRecord(root, { ...RECORD, sessionId: "x".repeat(MAX_MODE_RECORD_BYTES) }),
   ).rejects.toThrow("the watch record exceeds its size limit")
   expect(await readWatchRecord(root)).toEqual(RECORD)
 })

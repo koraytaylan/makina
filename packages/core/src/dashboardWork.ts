@@ -145,7 +145,8 @@ function listedItem(
 
 /**
  * The tracker's items with where each stands, then the items taken that the tracker no longer lists
- * (closed, or no longer selected), sorted so what wants a person comes first.
+ * (closed, or no longer selected), sorted so what wants a person comes first. A stable tie keeps
+ * available items in intake order, including the order a Jira query requests.
  */
 function mergedItems(
   look: TrackerLook,
@@ -159,10 +160,13 @@ function mergedItems(
       .filter((record) => !listedKeys.has(record.key))
       .map((record) => listedItem(record, record)),
   ]
-  return items.toSorted(
-    (left, right) =>
-      STATE_RANK[left.state] - STATE_RANK[right.state] || compareCodeUnits(left.key, right.key),
-  )
+  return items.toSorted((left, right) => {
+    const rank = STATE_RANK[left.state] - STATE_RANK[right.state]
+    if (rank !== 0 || left.state === "available") {
+      return rank
+    }
+    return compareCodeUnits(left.key, right.key)
+  })
 }
 
 /**

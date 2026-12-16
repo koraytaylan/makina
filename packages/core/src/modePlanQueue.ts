@@ -32,13 +32,18 @@ function leftReason(plan: DashboardPlan): string | undefined {
   return undefined
 }
 
-/** Select from plans in plan-number order. Saved work resumes before any fresh start. */
+/** Select untried plans in plan-number order. Saved work resumes before any fresh start. */
 function scheduledPlans(
   offered: readonly DashboardPlan[],
   filter?: PlanFilter,
   only?: ReadonlySet<string>,
+  attempted?: ReadonlySet<string> | null,
 ): { plan: DashboardPlan; resumed: boolean }[] {
+  if (attempted === null) {
+    return []
+  }
   const selected = offered
+    .filter((plan) => !attempted?.has(plan.slug))
     .filter((plan) => (only === undefined || only.has(plan.slug)) && planSelected(filter, plan))
     .filter((plan) => leftReason(plan) === undefined)
     .map((plan) => ({ plan, resumed: RESUMED_EXECUTIONS.has(plan.execution) }))

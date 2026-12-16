@@ -66,16 +66,17 @@ interface LeftPlan {
  * plan the dashboard would not offer is never run: a proposal, a landed plan, a plan in review, a
  * live or stopping run, an unverified lock, a plan behind its dependencies and a plan whose own
  * record states it completed. Nor is a plan left for a person ({@link plansLeftForPerson}). With
- * `filter` and `only`, among the plans they select.
+ * `filter` and `only`, among the plans they select. Each attempt removes its plan from that queue.
  */
 async function autoImplementTargets(
   root: string,
   filter?: PlanFilter,
   preloaded?: readonly DashboardPlan[],
-  only?: ReadonlySet<string>,
+  selection: { only?: ReadonlySet<string>; attempted?: ReadonlySet<string> } = {},
 ): Promise<AutoTarget[]> {
   const plans = preloaded ?? (await loadDashboardPlans(root, "schedule"))
-  return scheduledPlans(offeredPlans(plans), filter, only).map(({ plan, resumed }) => ({
+  const { only, attempted } = selection
+  return scheduledPlans(offeredPlans(plans), filter, only, attempted).map(({ plan, resumed }) => ({
     slug: plan.slug,
     resumed,
   }))
@@ -155,9 +156,8 @@ async function nextTarget(
   } else {
     only = selector
   }
-  return (await autoImplementTargets(root, filter, preloaded, only)).find(
-    (candidate) => !attempted.has(candidate.slug),
-  )
+  const [next] = await autoImplementTargets(root, filter, preloaded, { only, attempted })
+  return next
 }
 
 /**

@@ -10,9 +10,11 @@ import { SESSION_ID_FIELD } from "@makina/core/externalKeys.ts"
 import { revParse } from "@makina/core/gitRepository.ts"
 import { commitAll } from "@makina/core/gitTree.ts"
 import { autoImplementTargets } from "@makina/core/modeRuns.ts"
+import { loadNowView } from "@makina/core/nowViewLoad.ts"
 import type { RunDependencies } from "@makina/core/pluginContract.ts"
 import type { PluginLifetime } from "@makina/core/pluginLifetime.ts"
 import { repairEnd } from "@makina/core/pluginSelfRepair.ts"
+import { labelsOf } from "@makina/core/test/nowViewFixture.ts"
 import { CommandSessions, RESULT_SLUG } from "./commandSessions.ts"
 import {
   cleanUpCommandFixtures,
@@ -78,17 +80,23 @@ async function stoppedRun(slug: string): Promise<void> {
 const noticeTexts = (api: CommandSessions): string[] =>
   api.notices.map((notice) => String(notice.description))
 
+async function invokeAuto(
+  implement: Awaited<ReturnType<typeof command>>["command"],
+): Promise<void> {
+  await implement.execute({
+    [SESSION_ID_FIELD]: "parent",
+    prompt: { text: `/${IMPLEMENT_COMMAND_NAME}` },
+    delivery: "steer",
+  } as never)
+}
+
 test("a bare implement starts auto mode and runs the plans it finds, one after another", async () => {
   await repository()
   // The second plan cannot be loaded, so its start is refused and auto mode continues past it.
   await secondPlan("# no frontmatter\n")
   const api = new CommandSessions(() => root)
   const { command: implement } = await command(api)
-  await implement.execute({
-    [SESSION_ID_FIELD]: "parent",
-    prompt: { text: `/${IMPLEMENT_COMMAND_NAME}` },
-    delivery: "steer",
-  } as never)
+  await invokeAuto(implement)
   expect(api.lastNotice()).toContain("Makina auto mode started")
   const finished = await api.waitForNoticeContaining("Makina auto mode finished")
   expect(String(finished.description)).toBe(
@@ -110,11 +118,7 @@ test("auto mode names a plan it could not start as still unfinished", async () =
   await blockedPlan()
   const api = new CommandSessions(() => root)
   const { command: implement } = await command(api)
-  await implement.execute({
-    [SESSION_ID_FIELD]: "parent",
-    prompt: { text: `/${IMPLEMENT_COMMAND_NAME}` },
-    delivery: "steer",
-  } as never)
+  await invokeAuto(implement)
   const finished = await api.waitForNoticeContaining("Makina auto mode finished")
   expect(String(finished.description)).toBe(
     `Makina auto mode finished: 1 plan attempted; these are still unfinished: ${SECOND_SLUG}.`,
@@ -125,11 +129,7 @@ test("auto mode tells the conversation why a plan could not start when its model
   await repository()
   const api = new CommandSessions(() => root)
   const { command: implement } = await command(api, false)
-  await implement.execute({
-    [SESSION_ID_FIELD]: "parent",
-    prompt: { text: `/${IMPLEMENT_COMMAND_NAME}` },
-    delivery: "steer",
-  } as never)
+  await invokeAuto(implement)
   const refusal = await api.waitForNoticeContaining("could not start")
   expect(String(refusal.description)).toContain(
     `Makina auto mode could not start ${FIRST_SLUG}: Makina factory refused to start: `,
@@ -154,11 +154,7 @@ test("a bare implement with no plan left to run refuses and starts nothing", asy
   await commitAll(root, "chore: complete the plan")
   const api = new CommandSessions(() => root)
   const { command: implement } = await command(api)
-  await implement.execute({
-    [SESSION_ID_FIELD]: "parent",
-    prompt: { text: `/${IMPLEMENT_COMMAND_NAME}` },
-    delivery: "steer",
-  } as never)
+  await invokeAuto(implement)
   expect(api.lastNotice()).toBe(
     "No unfinished plan is waiting to be implemented; nothing was started.",
   )
@@ -208,11 +204,7 @@ async function reloadDuringAutoMode(
     // The unload drains this very run, so it must not be awaited here.
     setTimeout(() => dispose(), 0)
   }
-  await implement.execute({
-    [SESSION_ID_FIELD]: "parent",
-    prompt: { text: `/${IMPLEMENT_COMMAND_NAME}` },
-    delivery: "steer",
-  } as never)
+  await invokeAuto(implement)
   const interruption = await api.waitForNoticeContaining(INTERRUPTED_AUTO_MODE)
   return String(interruption.description)
 }
@@ -236,12 +228,16 @@ test("a plugin reload during auto mode resumes the interrupted run and carries a
   expect(api.reports.some((text) => text.includes("completed: plan 0001-result"))).toBe(true)
 })
 
-test("auto mode remembers a refused plan across a reload until a new invocation", async () => {
+test("auto mode leaves a refused resume out of Up next and remembers it across a reload until a new invocation", async () => {
   await repository()
   await secondPlan("# no frontmatter\n")
   await stoppedRun(SECOND_SLUG)
   const api = new CommandSessions(() => root)
-  await reloadDuringAutoMode(api)
+  let queued: string[] | undefined
+  await reloadDuringAutoMode(api, async () => {
+    queued = labelsOf(await loadNowView(root), "next")
+  })
+  expect(queued).toEqual([])
   await command(api)
   const finished = await api.waitForNoticeContaining("Makina auto mode finished")
   const attempt = `Makina auto mode: resuming ${SECOND_SLUG}.`
@@ -249,11 +245,7 @@ test("auto mode remembers a refused plan across a reload until a new invocation"
   expect(String(finished.description)).toContain("2 plans attempted")
   const next = new CommandSessions(() => root)
   const { command: implement } = await command(next)
-  await implement.execute({
-    [SESSION_ID_FIELD]: "parent",
-    prompt: { text: `/${IMPLEMENT_COMMAND_NAME}` },
-    delivery: "steer",
-  } as never)
+  await invokeAuto(implement)
   await next.waitForNoticeContaining("Makina auto mode finished")
   expect(noticeTexts(next)).toContain(attempt)
 })

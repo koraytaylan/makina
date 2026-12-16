@@ -6,8 +6,10 @@ import { afterEach, expect, setDefaultTimeout, test } from "bun:test"
 import { mkdir, writeFile } from "node:fs/promises"
 import { dirname } from "node:path"
 import { watchRecordPath, writeWatchRecord } from "@makina/core/modeControl.ts"
+import { loadNowView } from "@makina/core/nowViewLoad.ts"
 import { repositoryIdentity } from "@makina/core/stateHome.ts"
 import { plantUnverifiableWatch } from "@makina/core/test/modeControlFixtures.ts"
+import { labelsOf, plan, section } from "@makina/core/test/nowViewFixture.ts"
 import { pollUntil } from "@makina/core/test/timing.ts"
 import { readWatchActivity } from "@makina/core/watchActivityRecord.ts"
 import { watchStatusText } from "@makina/core/watchStatus.ts"
@@ -25,6 +27,7 @@ import {
   fakeSource,
   ITEM,
   REQUEST_URL,
+  refusedStart,
   STARTED_AT,
   said,
   startWatch,
@@ -133,12 +136,37 @@ test("a watch scoped to one item names it in the view", async () => {
   await stopWatch(probe)
 })
 
+test("a watch leaves a refused start out of Up next but offers a manual start, including after unload", async () => {
+  await repository()
+  const probe = await startWatch({ start: () => refusedStart("refused: the plan is not ready") })
+  const read = () => loadNowView(root, { plans: [plan(RESULT_SLUG), plan("0002-next")] })
+  try {
+    expect(await pollUntil(() => probe.waits > 0, WATCH_POLLS)).toBe(true)
+    const live = await read()
+    expect(labelsOf(live, "next")).toEqual(["Plan 0002-next"])
+    const manual = section(live, "manual-start")
+    expect(manual?.kind === "rows" && manual.rows[0]?.actions).toMatchObject([
+      { kind: "start", plan: RESULT_SLUG },
+    ])
+  } finally {
+    await unloadWatch(probe)
+  }
+  const resuming = await read()
+  expect(resuming.watch.kind).toBe("resumes")
+  expect(labelsOf(resuming, "next")).toEqual(["Plan 0002-next"])
+  expect(labelsOf(resuming, "manual-start")).toEqual([`Plan ${RESULT_SLUG}`])
+})
+
 test("an unloaded watch leaves its record to resume, and the view says so with no steps", async () => {
   await repository()
   const probe = await startWatch()
-  await onView()
+  await onView(IDLE)
   await unloadWatch(probe)
-  expect(await watchView(root)).toEqual({ kind: "resumes", since: STARTED_AT })
+  expect(await watchView(root)).toEqual({
+    kind: "resumes",
+    since: STARTED_AT,
+    attempted: [RESULT_SLUG],
+  })
 })
 
 test("a record without a process is a watch that resumes, with its item when it has one", async () => {

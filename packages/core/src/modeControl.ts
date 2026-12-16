@@ -7,7 +7,6 @@
 import { mkdir, rm } from "node:fs/promises"
 import { dirname, join } from "node:path"
 import {
-  type BackgroundControl,
   type ControlKind,
   type ControlOptions,
   type ControlTarget,
@@ -30,6 +29,13 @@ import {
   writeFileAtomic,
 } from "./fsPath.ts"
 import { parseJsonText } from "./jsonSpans.ts"
+import {
+  clearAttempts,
+  MAX_MODE_RECORD_BYTES,
+  type ModeControl,
+  observeAttempts,
+  readAttempts,
+} from "./modeAttempts.ts"
 import { planDirectoryPattern } from "./patterns.ts"
 import { hasExactKeys, isNonNegativeSafeInteger, isPlainRecord } from "./record.ts"
 import { DIGEST_PATTERN } from "./sha256.ts"
@@ -44,12 +50,14 @@ const AUTO_MODE: ControlKind = {
   directory: "auto",
   stopReason: AUTO_MODE_STOP_REASON,
   finished: "auto mode already ended",
+  clearObservation: clearAttempts,
 }
 
 const WATCH: ControlKind = {
   directory: "watch",
   stopReason: WATCH_STOP_REASON,
   finished: "the watch already ended",
+  clearObservation: clearAttempts,
 }
 
 /** The watch's one lock name: a second watch of the repository finds it taken. */
@@ -58,8 +66,6 @@ const WATCH_TOKEN = "watch"
 const AUTO_MODE_TOKEN = "auto"
 /** The file beside the watch's lock that says the watch is on, kept across a plugin reload. */
 const WATCH_RECORD_NAME = "on.json"
-/** Room for a feedback digest and a full directory name for every four-digit plan number. */
-const MAX_WATCH_RECORD_BYTES = 4_194_304
 /** The error code of an exclusive write that found its file. */
 const FILE_EXISTS_CODE = "EEXIST"
 
@@ -159,13 +165,19 @@ async function registerExclusiveControl(
   checkout: string,
   parent: AbortSignal,
   options: ModeOptions & { readonly reaping: boolean; readonly repository: string },
-): Promise<BackgroundControl> {
+): Promise<ModeControl> {
   const { kind, modeKey, token, busyText, repository } = specWithRepo(spec, options)
   const label = MODE_LABELS[modeKey]
   const refusalText = (lockError: string | undefined) =>
     unverifiedModeText(modeKey, lockError) ?? busyText
   try {
-    return await startControl(kind, checkout, parent, { ...options, label, token, repository })
+    const control = await startControl(kind, checkout, parent, {
+      ...options,
+      label,
+      token,
+      repository,
+    })
+    return observeAttempts(control, kind, repository, token)
   } catch (error) {
     if (error instanceof LockHeldError) {
       throw new Error(asRefusal(refusalText(error.message)), { cause: error })
@@ -197,7 +209,7 @@ async function startExclusiveControl(
   checkout: string,
   parent: AbortSignal,
   options: ModeOptions = {},
-): Promise<BackgroundControl> {
+): Promise<ModeControl> {
   const { modeKey, busyText } = spec
   const repository = await repositoryIdentity(checkout)
   const guard = modeGuardPath(repository)
@@ -232,7 +244,7 @@ function startAutoModeControl(
   checkout: string,
   parent: AbortSignal,
   options: ModeOptions = {},
-): Promise<BackgroundControl> {
+): Promise<ModeControl> {
   return startExclusiveControl(AUTO_MODE_SPEC, checkout, parent, options)
 }
 
@@ -258,8 +270,18 @@ function startWatchControl(
   checkout: string,
   parent: AbortSignal,
   options: ModeOptions = {},
-): Promise<BackgroundControl> {
+): Promise<ModeControl> {
   return startExclusiveControl(WATCH_SPEC, checkout, parent, options)
+}
+
+function liveModeAttempts(
+  kind: ModeTarget["kind"],
+  repository: string,
+): Promise<ReadonlySet<string> | undefined> {
+  if (kind === "auto") {
+    return readAttempts(AUTO_MODE, repository, AUTO_MODE_TOKEN)
+  }
+  return readAttempts(WATCH, repository, WATCH_TOKEN)
 }
 
 /** The live modes of `checkout`'s repository: its watch first, then every auto mode. */
@@ -409,7 +431,7 @@ async function readWatchRecord(
   repository?: string,
 ): Promise<WatchRecord | undefined> {
   const path = watchRecordPath(repository ?? (await repositoryIdentity(checkout)))
-  const text = await readBoundedStateFile(path, MAX_WATCH_RECORD_BYTES)
+  const text = await readBoundedStateFile(path, MAX_MODE_RECORD_BYTES)
   if (text === undefined) {
     return undefined
   }
@@ -428,7 +450,7 @@ async function writeWatchRecord(checkout: string, record: WatchRecord): Promise<
   const path = watchRecordPath(await repositoryIdentity(checkout))
   await mkdir(dirname(path), { recursive: true, mode: PRIVATE_DIRECTORY_MODE })
   const text = `${JSON.stringify(record)}\n`
-  if (Buffer.byteLength(text) > MAX_WATCH_RECORD_BYTES) {
+  if (Buffer.byteLength(text) > MAX_MODE_RECORD_BYTES) {
     throw new Error("the watch record exceeds its size limit")
   }
   await writeFileAtomic(path, text, { mode: PRIVATE_FILE_MODE })
@@ -477,6 +499,7 @@ export {
   autoModeKeptOut,
   isLegacyScopedWatch,
   liveAutoModes,
+  liveModeAttempts,
   liveModes,
   MODE_LABELS,
   readWatchRecord,
