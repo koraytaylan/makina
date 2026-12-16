@@ -822,7 +822,10 @@ ends the run as failed instead. `/makina-stop-plan`, the dashboard stop and the
 and end the repair, reporting the failure and the stop. An automatic repair steps
 aside only for a live process its lock names; a repair lock that names no owner
 stops the repair with `the lock <path> holds no owner; remove it if no makina
-process is at work on it`. A plugin unload during a
+process is at work on it`. If a named start cannot verify the automatic
+repair lock, it refuses to start and reports the cause. The dashboard shows
+`lock unverified`. Check whether another session owns the repair before
+acting on the refusal. A plugin unload during a
 repair leaves an automatic resume request, and the next plugin instance for the
 invoking conversation's location continues the repair rather than rerunning the
 failed run. A failed run that no makina instance is repairing — one that failed

@@ -173,7 +173,7 @@ async function liveBeforeRun(
   root: string,
   slug: string,
 ): Promise<"repairing" | "starting" | undefined> {
-  if (await selfRepairIsLive(root, slug)) {
+  if (await selfRepairIsLive(root, slug, { requireOwner: true })) {
     return "repairing"
   }
   if (await admissionIsLive(root, slug)) {

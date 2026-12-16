@@ -1,12 +1,19 @@
-/** Auto mode reports published plan listing failures on both hosts. */
+/** Implementation refusals for unreadable plans and repair locks on both hosts. */
 import { expect, test } from "bun:test"
-import { rename, writeFile } from "node:fs/promises"
-import { MAIN_CHAT, PARITY_TEST_TIMEOUT_MS, PLAN_SLUG } from "@makina/claude/test/parityFixtures.ts"
+import { mkdir, readFile, rename, utimes, writeFile } from "node:fs/promises"
+import {
+  MAIN_CHAT,
+  PARITY_TEST_TIMEOUT_MS,
+  PLAN_RECORD,
+  PLAN_SLUG,
+} from "@makina/claude/test/parityFixtures.ts"
+import { loadCheckpoint, selfRepairLockPath, slugDir } from "@makina/core/checkpoint.ts"
+import { acquireAdmissionLock } from "@makina/core/checkpointLock.ts"
 import { revParse } from "@makina/core/gitRepository.ts"
 import { liveModes } from "@makina/core/modeControl.ts"
 import { noop } from "@makina/core/noop.ts"
 import { plansDirPath } from "@makina/core/planPaths.ts"
-import { startAutoModeInBackground } from "@makina/core/pluginAutoImplement.ts"
+import { startAutoImplement, startAutoModeInBackground } from "@makina/core/pluginAutoImplement.ts"
 import type { RunEnding } from "@makina/core/pluginContract.ts"
 import { PluginLifetime } from "@makina/core/pluginLifetime.ts"
 import type { SessionApi } from "@makina/core/sessions.ts"
@@ -114,4 +121,78 @@ function autoModeListingScenarios(
   )
 }
 
-export { autoModeListingScenarios }
+function admissionScenarios(
+  makeHost: () => Promise<Hosted>,
+  start: (host: Hosted) => Promise<string>,
+): void {
+  competingAdmission(makeHost)
+  test(
+    "a named start reports an unverifiable repair lock and leaves the plan untouched",
+    async () => {
+      const host = await makeHost()
+      const { root } = host
+      const before = await revParse(root, "HEAD")
+      const lock = selfRepairLockPath(root, PLAN_SLUG)
+      await mkdir(slugDir(root, PLAN_SLUG), { recursive: true })
+      await writeFile(lock, "{broken")
+      await utimes(lock, 0, 0)
+      const notice = await start(host)
+      expect(notice).toContain(`cannot verify the automatic repair lock for ${PLAN_RECORD}`)
+      expect(notice).toContain(`cannot parse owner of ${lock}`)
+      expect(notice).not.toContain("is repairing")
+      expect(await readFile(lock, "utf8")).toBe("{broken")
+      expect(await loadCheckpoint(root, PLAN_SLUG)).toBeUndefined()
+      expect(await revParse(root, "HEAD")).toBe(before)
+    },
+    PARITY_TEST_TIMEOUT_MS,
+  )
+}
+
+function competingAdmission(makeHost: () => Promise<Hosted>): void {
+  test(
+    "auto mode leaves a plan unattempted when another admission wins after selection",
+    async () => {
+      const host = await makeHost()
+      const before = await revParse(host.root, "HEAD")
+      const lifetime = new PluginLifetime()
+      const notices: string[] = []
+      let release: (() => Promise<void>) | undefined
+      const api: SessionApi = {
+        ...host.api,
+        synthetic: async (input) => {
+          const text = String(input.description)
+          notices.push(text)
+          if (text.includes(`implementing ${PLAN_SLUG}.`)) {
+            release = await acquireAdmissionLock(host.root, PLAN_SLUG)
+          }
+          return host.api.synthetic?.(input)
+        },
+      }
+      try {
+        const result = await startAutoImplement(
+          {
+            ...supervisionOf(lifetime, () => Promise.reject(new Error("unexpected repair"))),
+            api,
+            log: noop,
+            toolCalling: "code-mode",
+            onTaskStage: undefined,
+            keepRunLocationLoaded: undefined,
+          },
+          { root: host.root, sessionId: MAIN_CHAT },
+        )
+        expect(result.started).toBe(true)
+        await within(lifetime.settled(), "auto mode contention", STEP_WAIT_MS)
+        expect(notices.at(-1)).toContain(`0 plans attempted. ${PLAN_SLUG} is waiting`)
+        expect(notices.at(-1)).toContain("already being admitted")
+        expect(host.calls.creates).toBe(0)
+        expect(await revParse(host.root, "HEAD")).toBe(before)
+      } finally {
+        lifetime.end()
+        await release?.()
+      }
+    },
+    PARITY_TEST_TIMEOUT_MS,
+  )
+}
+
+export { admissionScenarios, autoModeListingScenarios }

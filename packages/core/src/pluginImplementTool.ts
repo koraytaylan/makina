@@ -3,7 +3,7 @@ import { autoModeField } from "./backgroundRun.ts"
 import { LockHeldError, selfRepairIsLive } from "./checkpointLock.ts"
 import { PRODUCT_NAME, STOP_PLAN_COMMAND_TEXT, SUMMARY_COMMAND_NAME } from "./commandText.ts"
 import { answerDeliveredPlan } from "./deliveryStart.ts"
-import { errorMessage, isRefusal, refusalReason } from "./errorMessage.ts"
+import { asRefusal, errorMessage, isRefusal, refusalReason, shownCause } from "./errorMessage.ts"
 import { INVOKING_SESSION_ID_KEY } from "./externalKeys.ts"
 import { INTERRUPTED_BEFORE_START } from "./factoryAdmission.ts"
 import { MAKINA_PERMISSIONS } from "./permissions.ts"
@@ -156,11 +156,18 @@ async function startImplementationRun(
     }
   }
   // An automatic repair resumes the run itself; a second start would race it.
-  if (await selfRepairIsLive(deps.root, deps.plan.slug).catch(() => true)) {
-    const message = `${PRODUCT_NAME} is repairing ${planPath} automatically and starts it itself; stop the repair with /${STOP_PLAN_COMMAND_TEXT.name} ${planPath} to take over`
+  let message: string | undefined
+  try {
+    if (await selfRepairIsLive(deps.root, deps.plan.slug, { requireOwner: true })) {
+      message = `${PRODUCT_NAME} is repairing ${planPath} automatically and starts it itself; stop the repair with /${STOP_PLAN_COMMAND_TEXT.name} ${planPath} to take over`
+    }
+  } catch (error) {
+    message = `cannot verify the automatic repair lock for ${planPath}: ${shownCause(error)}`
+  }
+  if (message !== undefined) {
     return {
       waitReason: message,
-      result: failedStart(new Error(`refused: ${message}`)),
+      result: failedStart(new Error(asRefusal(message))),
       settled: SETTLED_WITHOUT_RUN,
     }
   }

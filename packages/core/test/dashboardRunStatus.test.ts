@@ -20,6 +20,7 @@ import {
 } from "./dashboardFixtures.ts"
 import { scratchDirectories } from "./execution.ts"
 
+const CACHE_SETTLED_OFFSET_MS = 5000
 const scratch = scratchDirectories("makina-dashboard-")
 
 afterEach(() => {
@@ -263,13 +264,15 @@ test("reports an unverifiable pre-run self-repair or admission lock as lock unve
     await rm(join(runDir, "run.lock"))
     const selfRepairLock = join(runDir, "self-repair.lock")
     await writeFile(selfRepairLock, JSON.stringify({ owner: "unknown" }))
+    // Even if the file clock is ahead, an incomplete lock cannot confirm a live repair.
+    const ahead = new Date(Date.now() + CACHE_SETTLED_OFFSET_MS)
+    await utimes(selfRepairLock, ahead, ahead)
+    expect((await loadDashboardPlans(root))[1]?.execution).toBe("lock unverified")
     await utimes(selfRepairLock, STALE_LOCK_TIME, STALE_LOCK_TIME)
     const [, plan] = await loadDashboardPlans(root)
     expect(plan?.execution).toBe("lock unverified")
     expect(plan?.lockError).toBe(UNEXPECTED_FAILURE_CAUSE)
   }))
-
-const CACHE_SETTLED_OFFSET_MS = 5000
 
 test("stat-keyed checkpoint cache and lockless readdir fast-path avoid redundant reads and lock probes", () =>
   withDashboardState(scratch, "cache-fastpath", async ({ root, stateBase }) => {

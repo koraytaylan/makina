@@ -179,9 +179,17 @@ function runLockIsLive(root: string, slug: string): Promise<boolean> {
   return lockIsLive(runLockPath(root, slug), LIVENESS_RULES)
 }
 
-/** Whether a failed run's automatic repair holds its lock, judged as {@link runLockIsLive} judges a run lock. */
-function selfRepairIsLive(root: string, slug: string): Promise<boolean> {
-  return lockIsLive(selfRepairLockPath(root, slug), LIVENESS_RULES)
+/** A young incomplete lock blocks acquisition but cannot confirm a repair to a person. */
+function selfRepairIsLive(
+  root: string,
+  slug: string,
+  options?: { requireOwner: true },
+): Promise<boolean> {
+  const path = selfRepairLockPath(root, slug)
+  if (options?.requireOwner) {
+    return lockIsLive(path, { ...LIVENESS_RULES, staleMs: 0 })
+  }
+  return lockIsLive(path, LIVENESS_RULES)
 }
 
 /** Whether a stop marker may target a live automatic repair or admission rather than be a leftover. */

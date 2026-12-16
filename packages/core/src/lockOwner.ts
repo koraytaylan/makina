@@ -109,7 +109,7 @@ async function lockIsLive(path: string, rules: LockLivenessRules): Promise<boole
   if ("pid" in owner) {
     return rules.isPidLive(owner.pid)
   }
-  if (Date.now() - info.mtimeMs < rules.staleMs) {
+  if (rules.staleMs > 0 && Date.now() - info.mtimeMs < rules.staleMs) {
     return true
   }
   if ("parseError" in owner) {

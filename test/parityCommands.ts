@@ -10,7 +10,7 @@ import {
   PLAN_RECORD,
   PLAN_SLUG,
 } from "@makina/claude/test/parityFixtures.ts"
-import { acquireAdmissionLock, acquireLock } from "@makina/core/checkpointLock.ts"
+import { acquireLock } from "@makina/core/checkpointLock.ts"
 import { stopRequested } from "@makina/core/checkpointStop.ts"
 import {
   APPROVE_COMMAND_NAME,
@@ -29,20 +29,17 @@ import { noop } from "@makina/core/noop.ts"
 import { actionSteps, ITEM_TRACKER_FLAG } from "@makina/core/nowAction.ts"
 import { loadNowView } from "@makina/core/nowViewLoad.ts"
 import { startMakina } from "@makina/core/plugin.ts"
-import { startAutoImplement } from "@makina/core/pluginAutoImplement.ts"
-import { PluginLifetime } from "@makina/core/pluginLifetime.ts"
 import type { SessionApi } from "@makina/core/sessions.ts"
 import { withStateHome } from "@makina/core/test/env.ts"
 import { githubLines } from "@makina/core/test/factoryDeliveryFixture.ts"
 import type { FakeGithub } from "@makina/core/test/fakeGithub.ts"
 import { admittedIssue, LABEL } from "@makina/core/test/intakeFixture.ts"
-import { supervisionOf } from "@makina/core/test/pluginSelfRepairFixture.ts"
 import { required } from "@makina/core/test/required.ts"
 import { STEP_WAIT_MS, within } from "@makina/core/test/timing.ts"
 import { writeSettings } from "@makina/core/test/watchToolFixture.ts"
 import { WATCH_NAME } from "@makina/core/watchSession.ts"
 import { makinaHost } from "@makina/opencode/test/pluginHooks.ts"
-import { autoModeListingScenarios } from "./parityAutoMode.ts"
+import { admissionScenarios, autoModeListingScenarios } from "./parityAutoMode.ts"
 import type { Hosted } from "./parityHosts.ts"
 import { itemCommandScenarios } from "./parityItemCommands.ts"
 
@@ -54,7 +51,7 @@ const APPROVAL_REFUSAL_PATTERN = /did not run|failed|refused/u
  * What the person is told by a typed `/makina-retry-task <args>` on `host`: OpenCode's notices in the
  * conversation, and the second host's reply, which its mod shows. Both are one text.
  */
-async function toldBy(host: Hosted, name: string, args: string): Promise<string> {
+async function toldBy(host: Hosted, name: string, args: string, waitFor?: string): Promise<string> {
   if (host.name !== OPENCODE) {
     const { host: made, commands } = createClaudeHost(engineConfig(host.root, MAIN_CHAT))
     const unload = await withStateHome("parity-command-", () => startMakina(made, { log: noop }))
@@ -73,10 +70,15 @@ async function toldBy(host: Hosted, name: string, args: string): Promise<string>
     }
   }
   const notices: string[] = []
+  const outcome = Promise.withResolvers<void>()
   const noticing: SessionApi = {
     ...host.api,
     synthetic: (input) => {
-      notices.push(String(input.description))
+      const text = String(input.description)
+      notices.push(text)
+      if (waitFor && text.includes(waitFor)) {
+        outcome.resolve()
+      }
       return host.api.synthetic?.(input) ?? Promise.resolve()
     },
   }
@@ -92,6 +94,9 @@ async function toldBy(host: Hosted, name: string, args: string): Promise<string>
       prompt: { text },
       delivery: "steer",
     } as never)
+    if (waitFor) {
+      await within(outcome.promise, waitFor, STEP_WAIT_MS)
+    }
   } finally {
     await unload()
   }
@@ -219,51 +224,11 @@ function commandScenarios(
   hostFor: (name: string, proof: boolean) => Promise<Hosted>,
 ): void {
   autoModeListingScenarios(hostName, hostFor, (host) => toldBy(host, IMPLEMENT_COMMAND_NAME, ""))
-  itemCommandScenarios(() => hostFor(hostName, true), toldBy)
-  test(
-    "auto mode leaves a plan unattempted when another admission wins after selection",
-    async () => {
-      const host = await hostFor(hostName, true)
-      const before = await revParse(host.root, "HEAD")
-      const lifetime = new PluginLifetime()
-      const notices: string[] = []
-      let release: (() => Promise<void>) | undefined
-      const api: SessionApi = {
-        ...host.api,
-        synthetic: async (input) => {
-          const text = String(input.description)
-          notices.push(text)
-          if (text.includes(`implementing ${PLAN_SLUG}.`)) {
-            release = await acquireAdmissionLock(host.root, PLAN_SLUG)
-          }
-          return host.api.synthetic?.(input)
-        },
-      }
-      try {
-        const result = await startAutoImplement(
-          {
-            ...supervisionOf(lifetime, () => Promise.reject(new Error("unexpected repair"))),
-            api,
-            log: noop,
-            toolCalling: "code-mode",
-            onTaskStage: undefined,
-            keepRunLocationLoaded: undefined,
-          },
-          { root: host.root, sessionId: MAIN_CHAT },
-        )
-        expect(result.started).toBe(true)
-        await within(lifetime.settled(), "auto mode contention", STEP_WAIT_MS)
-        expect(notices.at(-1)).toContain(`0 plans attempted. ${PLAN_SLUG} is waiting`)
-        expect(notices.at(-1)).toContain("already being admitted")
-        expect(host.calls.creates).toBe(0)
-        expect(await revParse(host.root, "HEAD")).toBe(before)
-      } finally {
-        lifetime.end()
-        await release?.()
-      }
-    },
-    PARITY_TEST_TIMEOUT_MS,
+  admissionScenarios(
+    () => hostFor(hostName, true),
+    (host) => toldBy(host, IMPLEMENT_COMMAND_NAME, PLAN_SLUG, "refused to start"),
   )
+  itemCommandScenarios(() => hostFor(hostName, true), toldBy)
   watchCommandScenario(hostName, hostFor)
   stopPlanCommandScenario(hostName, hostFor)
   approveCommandScenario(hostName, hostFor)
