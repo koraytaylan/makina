@@ -150,7 +150,10 @@ async function itemIssue(
 async function readDependencies(
   api: GithubApi,
   item: WorkItem,
-  knownIssue: RepliedIssue | undefined,
+  {
+    knownIssue,
+    knownCycle,
+  }: { readonly knownIssue: RepliedIssue | undefined; readonly knownCycle?: boolean },
   signal: AbortSignal | undefined,
 ): Promise<WorkItem> {
   const parts = item.parts ?? []
@@ -170,6 +173,12 @@ async function readDependencies(
     throw new ItemRetrievalError(
       "GitHub",
       `GitHub listed dependencies for only some open sub-issues of issue #${item.key}. The blockers of #${openKeys[missing]} could not be checked.`,
+    )
+  }
+  if (knownCycle && missing >= 0) {
+    throw new ItemRetrievalError(
+      "GitHub",
+      `GitHub could not verify the dependency cycle of issue #${item.key} because the dependencies API is unavailable.`,
     )
   }
   const blockers = new Map(openKeys.map((key, index) => [key, results[index]]))

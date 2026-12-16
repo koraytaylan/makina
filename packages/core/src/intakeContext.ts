@@ -245,7 +245,12 @@ async function blockItem(
   author: CauseAuthor = "host",
 ): Promise<IntakeStep> {
   const postable = postableText(context.root, cause)
-  const blocked: IntakeRecord = { ...itemFields(record), state: "blocked", cause: postable }
+  const blocked: IntakeRecord = {
+    ...itemFields(record),
+    state: "blocked",
+    cause: postable,
+    ...(record.cycleCheck !== undefined && { cycleCheck: record.cycleCheck }),
+  }
   await saveIntakeRecord(context.root, blocked)
   const item = recordItem(record)
   let posted = postable

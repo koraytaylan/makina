@@ -172,7 +172,11 @@ interface WorkSource {
     signal?: AbortSignal,
   ) => Promise<WorkItem>
   /** Check blockers before claiming the item, without reading comments. The next read uses this graph. */
-  readonly withDependencies?: (item: WorkItem, signal?: AbortSignal) => Promise<WorkItem>
+  readonly withDependencies?: (
+    item: WorkItem,
+    signal: AbortSignal,
+    knownCycle: boolean,
+  ) => Promise<WorkItem>
   /** Adds sub-items to a shallow listing, or returns undefined if a refresh drops the item. */
   readonly withParts?: (item: WorkItem, signal?: AbortSignal) => Promise<WorkItem | undefined>
   /**

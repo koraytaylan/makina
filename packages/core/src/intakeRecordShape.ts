@@ -5,9 +5,10 @@ import {
   boundedList,
   boundedText,
   closeStateIssue,
+  cycleCheckRule,
   isIntakeRetry,
   oneOf,
-  partsRetryIssue,
+  retryStateIssue,
 } from "./intakeRecordChecks.ts"
 import { planDirectoryPattern } from "./patterns.ts"
 import { isNonNegativeSafeInteger, isPlainRecord, isPositiveSafeInteger } from "./record.ts"
@@ -61,6 +62,8 @@ interface IntakeRecord extends TrackerTarget {
   approvalRetry?: IntakeRetry
   /** Retry fetching sub-items without spending a reading attempt or replacing an earlier block. */
   partsRetry?: IntakeRetry
+  /** A cycle confirmed in the tracker, checked again without reading comments or starting readers. */
+  cycleCheck?: Pick<IntakeRetry, "at" | "failures">
   /** The last notice given about this item's approval or its close, so an unchanged one is not repeated. */
   noticed?: string
   /**
@@ -221,6 +224,7 @@ const FIELD_RULES: readonly FieldRule[] = [
   { key: "approvalRetry", required: false, ...RETRY },
   { key: "closeRetry", required: false, ...RETRY },
   { key: "partsRetry", required: false, ...RETRY },
+  { key: "cycleCheck", required: false, ...cycleCheckRule },
   { key: "completionPosted", required: false, valid: (value) => value === true, expected: "true" },
   { key: "read", required: false, valid: (value) => value === true, expected: "true" },
   {
@@ -277,10 +281,7 @@ function intakeRecordIssue(value: unknown): string | undefined {
     return reasons
   }
   const state = value.state as IntakeState
-  if (value.approvalRetry !== undefined && (state !== "ready" || value.read !== true)) {
-    return `${RECORD} has an approval retry without a ready reading`
-  }
-  const retryIssue = partsRetryIssue(value, state) ?? closeStateIssue(value, state)
+  const retryIssue = retryStateIssue(value, state) ?? closeStateIssue(value, state)
   if (retryIssue !== undefined) {
     return RECORD + retryIssue
   }

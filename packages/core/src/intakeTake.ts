@@ -15,6 +15,7 @@ import {
   tell,
   toldTracker,
 } from "./intakeContext.ts"
+import type { PreparedItem } from "./intakeDependencies.ts"
 import { blockDeclined, postFindings } from "./intakeFindings.ts"
 import { leftReasonsOf } from "./intakeLeftReasons.ts"
 import { saveIntakeRecord } from "./intakeRecord.ts"
@@ -259,19 +260,6 @@ function itemRecord(context: IntakeContext, item: WorkItem): IntakeRecord {
   }
 }
 
-/** Check the graph before saving a claim, so a partial listing can defer just this item. */
-async function prepareItem(context: IntakeContext, item: WorkItem): Promise<WorkItem> {
-  const { withDependencies } = context.source
-  if (
-    withDependencies === undefined ||
-    item.refusal !== undefined ||
-    itemQuotationRefusal(item) !== undefined
-  ) {
-    return item
-  }
-  return await withDependencies(item, context.signal)
-}
-
 /**
  * Take `item`: save its claim before anything else, tell the tracker, then read it. `previous` is
  * the record of an earlier attempt; its attempts count only while the item is unchanged and its
@@ -282,16 +270,20 @@ async function prepareItem(context: IntakeContext, item: WorkItem): Promise<Work
  */
 async function takeItem(
   context: IntakeContext,
-  item: WorkItem,
+  { item, refusal, cycleCheck }: PreparedItem,
   previous?: IntakeRecord,
 ): Promise<IntakeStep> {
+  context.signal.throwIfAborted()
   const claim = { ...itemRecord(context, item), ...carriedFrom(previous) }
   if (previous?.state === "planning" && previous.digest === claim.digest) {
     claim.attempts = previous.attempts
   }
-  const refusal = item.refusal ?? itemQuotationRefusal(item)
   if (refusal !== undefined) {
-    return await blockItem(context, claim, refusal)
+    return await blockItem(
+      context,
+      { ...claim, ...(cycleCheck !== undefined && { cycleCheck }) },
+      refusal,
+    )
   }
   let record: IntakeRecord = { ...claim, attempts: claim.attempts + 1, ...openPartKeys(item) }
   await saveIntakeRecord(context.root, record)
@@ -305,4 +297,4 @@ async function takeItem(
   return await readClaimed(context, record, item)
 }
 
-export { itemRecord, MAX_READING_ATTEMPTS, prepareItem, takeItem }
+export { itemRecord, MAX_READING_ATTEMPTS, takeItem }

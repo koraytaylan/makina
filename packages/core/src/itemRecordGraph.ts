@@ -16,15 +16,8 @@ interface GraphTask {
   readonly touches: readonly string[]
 }
 
-/**
- * The final `dependsOn` of every task, in the order of `tasks`, each listing its dependencies in that
- * order. A key that is not another task's is dropped, so a closed or unknown sub-item and a task's own
- * key wait for nothing. The tracker's edges are the person's: a cycle among them alone is refused. A
- * reader's edge is added, in the item's order, only when it closes no cycle, and is dropped when it
- * would. Tasks that change one non-lockfile file and are not already ordered through any chain are
- * then ordered, the later of a stable topological order depending on the earlier.
- * @throws {Error} Naming the keys of a cycle among the tracker's own edges.
- */
+class TrackerCycleError extends Error {}
+
 /** Throws when `tasks` contain a dependency cycle among the tracker's `blockedBy` edges. */
 function assertTrackerDependenciesAcyclic(
   tasks: readonly Pick<GraphTask, "key" | "blockedBy">[],
@@ -37,6 +30,15 @@ function assertTrackerDependenciesAcyclic(
   return byKey
 }
 
+/**
+ * The final `dependsOn` of every task, in the order of `tasks`, each listing its dependencies in that
+ * order. A key that is not another task's is dropped, so a closed or unknown sub-item and a task's own
+ * key wait for nothing. The tracker's edges are the person's: a cycle among them alone is refused. A
+ * reader's edge is added, in the item's order, only when it closes no cycle, and is dropped when it
+ * would. Tasks that change one non-lockfile file and are not already ordered through any chain are
+ * then ordered, the later of a stable topological order depending on the earlier.
+ * @throws {Error} Naming the keys of a cycle among the tracker's own edges.
+ */
 function taskDependencies(tasks: readonly GraphTask[]): string[][] {
   const order = new Map(tasks.map((task, index) => [task.key, index]))
   const byKey = assertTrackerDependenciesAcyclic(tasks)
@@ -101,7 +103,9 @@ function topologicalOrder<T extends Pick<GraphTask, "key">>(
         (byKey.get(task.key)?.dependsOn ?? []).every((key) => placed.has(key)),
     )
     if (next === undefined) {
-      throw new Error(`sub-items wait for each other in a cycle: ${cycleOf(tasks, byKey, placed)}`)
+      throw new TrackerCycleError(
+        `sub-items wait for each other in a cycle: ${cycleOf(tasks, byKey, placed)}`,
+      )
     }
     placed.add(next.key)
     ordered.push(next)
@@ -129,4 +133,4 @@ function cycleOf(
 }
 
 export type { GraphTask }
-export { assertTrackerDependenciesAcyclic, taskDependencies }
+export { assertTrackerDependenciesAcyclic, TrackerCycleError, taskDependencies }

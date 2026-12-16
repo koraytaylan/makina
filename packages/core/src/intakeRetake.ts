@@ -4,8 +4,9 @@
  */
 import { branchApproved } from "./intakeApprove.ts"
 import { blockItem, type IntakeContext, nameOf, tell } from "./intakeContext.ts"
+import { prepareItem } from "./intakeDependencies.ts"
 import type { IntakeRecord } from "./intakeRecordShape.ts"
-import { MAX_READING_ATTEMPTS, prepareItem, takeItem } from "./intakeTake.ts"
+import { MAX_READING_ATTEMPTS, takeItem } from "./intakeTake.ts"
 import { itemDigest } from "./intakeText.ts"
 import type { IntakeStep } from "./intakeTypes.ts"
 import { sourceSelection } from "./sourceSelection.ts"

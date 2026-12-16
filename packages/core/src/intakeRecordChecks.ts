@@ -21,19 +21,40 @@ function boundedList(
   return (value) => Array.isArray(value) && value.length <= limit && value.every(entry)
 }
 
+function isRetrySchedule(value: Record<string, unknown>): boolean {
+  return (
+    isPositiveSafeInteger(value.at) &&
+    Number.isFinite(new Date(value.at).getTime()) &&
+    isPositiveSafeInteger(value.failures)
+  )
+}
+
+function isCycleCheck(value: unknown): boolean {
+  return isPlainRecord(value) && hasExactKeys(value, ["at", "failures"]) && isRetrySchedule(value)
+}
+
+const cycleCheckRule = {
+  valid: isCycleCheck,
+  expected: "a check time and positive failure count",
+}
+
 function isIntakeRetry(value: unknown, validCause: (cause: unknown) => boolean): boolean {
   return (
     isPlainRecord(value) &&
     hasExactKeys(value, ["at", "failures", "cause"]) &&
-    isPositiveSafeInteger(value.at) &&
-    Number.isFinite(new Date(value.at).getTime()) &&
-    isPositiveSafeInteger(value.failures) &&
+    isRetrySchedule(value) &&
     validCause(value.cause)
   )
 }
 
 /** A retry can delay an initial look, a check for changes or an interrupted or legacy reading. */
-function partsRetryIssue(record: Record<string, unknown>, state: string): string | undefined {
+function retryStateIssue(record: Record<string, unknown>, state: string): string | undefined {
+  if (record.approvalRetry !== undefined && (state !== "ready" || record.read !== true)) {
+    return " has an approval retry without a ready reading"
+  }
+  if (record.cycleCheck !== undefined && (state !== "blocked" || record.source !== "github")) {
+    return " has a cycle check without a blocked GitHub item"
+  }
   if (
     record.partsRetry === undefined ||
     state === "deferred" ||
@@ -65,4 +86,12 @@ function closeStateIssue(record: Record<string, unknown>, state: string): string
   return undefined
 }
 
-export { boundedList, boundedText, closeStateIssue, isIntakeRetry, oneOf, partsRetryIssue }
+export {
+  boundedList,
+  boundedText,
+  closeStateIssue,
+  cycleCheckRule,
+  isIntakeRetry,
+  oneOf,
+  retryStateIssue,
+}

@@ -3232,6 +3232,14 @@ asked of anyone.
    `/makina-implement <item>` has it read again as it is, unchanged or not, so
    a reader's question answered in a comment needs only the command again. A
    reading interrupted twice for one version of the item blocks it.
+
+   A cycle between open GitHub sub-issues blocks the item before a claim.
+   Watch checks those dependencies again after one minute, doubling the delay
+   up to ten minutes while the cycle remains. This schedule survives a restart.
+   It does not fetch comments or start readers for these checks. If GitHub
+   stops supplying dependency data, the item waits for a complete answer.
+   Removing a blocking link is enough to resume. For a block recorded before
+   this feature, name the item once to start these checks.
 10. **Plans an earlier version authored.** An item whose branch holds plans an
    earlier version authored and a person has not approved is read again; that
    branch is never approved in code and is left as it is, for you to approve

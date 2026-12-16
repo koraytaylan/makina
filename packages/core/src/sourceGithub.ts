@@ -275,15 +275,20 @@ function githubSource(
       }
       return await itemWithParts(api, issue, { filter, listedIssues }, signal)
     },
-    withDependencies: async (item, signal) => {
-      const checked = await readDependencies(api, item, listedIssues.get(item), signal)
+    withDependencies: async (item, signal, knownCycle) => {
+      const checked = await readDependencies(
+        api,
+        item,
+        { knownIssue: listedIssues.get(item), knownCycle },
+        signal,
+      )
       prepared.add(checked)
       return checked
     },
     read: async (item, own, signal) => {
       let checked = item
       if (!prepared.delete(item)) {
-        checked = await readDependencies(api, item, listedIssues.get(item), signal)
+        checked = await readDependencies(api, item, { knownIssue: listedIssues.get(item) }, signal)
       }
       return await readWorkItem(api, checked, own, signal)
     },

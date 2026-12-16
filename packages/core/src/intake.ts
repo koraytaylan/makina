@@ -10,6 +10,7 @@ import { reloadSafeRegistry } from "./hostRegistry.ts"
 import { continueReady } from "./intakeApprove.ts"
 import { closeItem } from "./intakeClose.ts"
 import { type IntakeContext, nameOf, recordItem, tell } from "./intakeContext.ts"
+import { type PreparedItem, prepareCandidate } from "./intakeDependencies.ts"
 import {
   intakeDirectory,
   intakeScan,
@@ -24,8 +25,8 @@ import {
   MAX_INTAKE_CAUSE_CHARACTERS,
 } from "./intakeRecordShape.ts"
 import { retakeAuthored, retakeInterrupted } from "./intakeRetake.ts"
-import { itemRecord, prepareItem, takeItem } from "./intakeTake.ts"
-import { intakeRetryTime, itemDigest } from "./intakeText.ts"
+import { itemRecord, takeItem } from "./intakeTake.ts"
+import { intakeRetryTime } from "./intakeText.ts"
 import type { IntakeInputs, IntakeStep } from "./intakeTypes.ts"
 import { PLAN_DOCUMENT_READ_LIMIT } from "./planPaths.ts"
 import { findSequentially, mapBounded } from "./sequential.ts"
@@ -131,8 +132,7 @@ async function nextItem(
   context: IntakeContext,
   items: readonly WorkItem[],
   records: readonly IntakeRecord[],
-): Promise<{ item: WorkItem; previous?: IntakeRecord } | undefined> {
-  const asked = context.only !== undefined
+): Promise<{ prepared: PreparedItem; previous?: IntakeRecord } | undefined> {
   const byKey = new Map(records.map((record) => [record.key, record]))
   const seen = new Set<string>()
   const hydrate = (candidate: WorkItem): Promise<WorkItem | undefined> => {
@@ -150,21 +150,16 @@ async function nextItem(
     if (previous !== undefined && previous.state !== "blocked" && previous.state !== "deferred") {
       return
     }
-    const hydrated = await tryItem(context, candidate, previous, () => hydrate(candidate))
-    if (hydrated === undefined) {
-      return
-    }
-    if (previous?.state !== "blocked" || asked || previous.digest !== itemDigest(hydrated)) {
-      const item = await tryItem(context, hydrated, previous, () => prepareItem(context, hydrated))
-      if (item !== undefined) {
-        return { item, previous }
+    return await tryItem(context, candidate, previous, async () => {
+      const hydrated = await hydrate(candidate)
+      context.signal.throwIfAborted()
+      if (hydrated !== undefined) {
+        const prepared = await prepareCandidate(context, hydrated, previous)
+        if (prepared !== undefined) {
+          return { prepared, previous }
+        }
       }
-      return
-    }
-    if (previous.partsRetry !== undefined) {
-      const { partsRetry: _retry, ...blocked } = previous
-      await saveIntakeRecord(context.root, blocked)
-    }
+    })
   })
   return found
 }
@@ -222,7 +217,7 @@ async function continueOrTake(
   const next = await nextItem(context, items, records)
   context.signal.throwIfAborted()
   if (next !== undefined) {
-    return await takeItem(context, next.item, next.previous)
+    return await takeItem(context, next.prepared, next.previous)
   }
   // Only advance after checking every candidate, so taking one never skips its neighbours.
   await cursor?.save()
