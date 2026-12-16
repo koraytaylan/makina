@@ -3126,7 +3126,9 @@ asked of anyone.
    If the tracker refuses a close, the item stays approved. The watch gives
    other work a turn and retries the close on a later pass. The first retry
    waits at least one minute. Each further refusal doubles the delay up to
-   ten minutes. The delay survives a restart. The watch status and dashboard
+   ten minutes. After each successful sub-issue close, makina saves its progress.
+   A retry resumes at the first close without a saved acknowledgement. Both
+   progress and the delay survive a restart. The watch status and dashboard
    show the failure, and a retry never repeats the completion comment.
    When no mode is running, `/makina-implement <item>` retries that item
    without waiting for its delay to expire.

@@ -75,6 +75,7 @@ test("a record round-trips through a private file in a private directory", async
   const withParts = {
     ...RECORD,
     parts: TOO_MANY_PARTS.slice(1),
+    closedPartCount: MAX_INTAKE_PARTS,
     left: ["ABC-13"],
     completionPosted: true as const,
   }

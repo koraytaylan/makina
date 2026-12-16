@@ -1,14 +1,15 @@
 /** The shape of an intake record, its bounds and its fail-closed validator. */
 import { PLANNING_BRANCH_PREFIX } from "./checkpoint.ts"
 import { type LeftReason, leftReasonsIssue, leftReasonsRule } from "./intakeLeftReasons.ts"
-import { boundedList, boundedText, oneOf } from "./intakeRecordChecks.ts"
-import { planDirectoryPattern } from "./patterns.ts"
 import {
-  hasExactKeys,
-  isNonNegativeSafeInteger,
-  isPlainRecord,
-  isPositiveSafeInteger,
-} from "./record.ts"
+  boundedList,
+  boundedText,
+  closeStateIssue,
+  isCloseRetry,
+  oneOf,
+} from "./intakeRecordChecks.ts"
+import { planDirectoryPattern } from "./patterns.ts"
+import { isNonNegativeSafeInteger, isPlainRecord, isPositiveSafeInteger } from "./record.ts"
 import { DIGEST_PATTERN } from "./sha256.ts"
 import type { TrackerTarget } from "./workSource.ts"
 
@@ -34,6 +35,8 @@ interface IntakeRecord extends TrackerTarget {
   plans?: string[]
   /** The keys of the open sub-items the item was read with, which are closed with it. */
   parts?: string[]
+  /** The length of the prefix of `parts` the tracker has acknowledged closing, while approved. */
+  closedPartCount?: number
   /**
    * The keys of the open sub-items the reading left out of the work: they stay open on the tracker,
    * each with a comment, and the item's completion comment names them. Absent when none was left out.
@@ -191,6 +194,12 @@ const FIELD_RULES: readonly FieldRule[] = [
     expected: `a list of 1 to ${MAX_INTAKE_PLANS} plan names`,
   },
   { key: "parts", required: false, ...PARTS },
+  {
+    key: "closedPartCount",
+    required: false,
+    valid: (value) => isPositiveSafeInteger(value) && value <= MAX_INTAKE_PARTS,
+    expected: `a whole number between 1 and ${MAX_INTAKE_PARTS}`,
+  },
   { key: "left", required: false, ...PARTS },
   { key: "leftReasons", required: false, ...leftReasonsRule },
   { key: "cause", required: false, ...CAUSE },
@@ -198,13 +207,7 @@ const FIELD_RULES: readonly FieldRule[] = [
   {
     key: "closeRetry",
     required: false,
-    valid: (value) =>
-      isPlainRecord(value) &&
-      hasExactKeys(value, ["at", "failures", "cause"]) &&
-      isPositiveSafeInteger(value.at) &&
-      Number.isFinite(new Date(value.at).getTime()) &&
-      isPositiveSafeInteger(value.failures) &&
-      CAUSE.valid(value.cause),
+    valid: (value) => isCloseRetry(value, CAUSE.valid),
     expected: "a retry time, positive failure count and bounded cause",
   },
   { key: "completionPosted", required: false, valid: (value) => value === true, expected: "true" },
@@ -272,8 +275,9 @@ function intakeRecordIssue(value: unknown): string | undefined {
     return reasons
   }
   const state = value.state as IntakeState
-  if (value.closeRetry !== undefined && state !== "approved") {
-    return `${RECORD} is ${state} but has a close retry`
+  const closeIssue = closeStateIssue(value, state)
+  if (closeIssue !== undefined) {
+    return RECORD + closeIssue
   }
   const missing = STATE_NEEDS[state].find((key) => value[key] === undefined)
   if (missing !== undefined) {
