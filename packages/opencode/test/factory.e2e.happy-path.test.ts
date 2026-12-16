@@ -93,6 +93,9 @@ test(
     expect(activity).toContainEqual(expect.stringContaining("validating the plan, saved baseline"))
     const models = activity.filter((entry) => entry.includes("Models: developer"))
     expect(models).toHaveLength(1)
+    expect(models[0]).toContain("Plan totals (tasks 2, dependency waves 2, task checks")
+    expect(models[0]).toContain("integration checks")
+    expect(models[0]).toContain("whole-checkout inputs")
     // Every role is pinned before dispatch, so no role is announced as unresolved.
     expect(models[0]).not.toContain("inherited")
     expect(activity).toContainEqual(

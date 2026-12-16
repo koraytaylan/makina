@@ -31,7 +31,7 @@ const CHECK_RULE = `A check is {"name":"<lowercase words joined by single hyphen
 const ITEM_REPLY = `Reply with exactly one JSON object, bare or in one JSON code fence, and no other JSON: {"toolchains":["<program name>"],"setup":[<check>],"baseline":<check>,"checks":[<check>],"notes":"<text>"}.
 - toolchains: every program the checks and the roles run from a shell, as a bare program name (1 to ${MAX_READ_TOOLCHAINS}); read the repository's build and toolchain files to find them.
 - setup: the commands that prepare a fresh checkout so the checks can run, such as a frozen dependency install (0 to ${MAX_READ_SETUP}); they change ignored dependency and build output only, never a tracked file.
-- baseline: ONE check that passes on the repository as it stands and that every task must keep passing. Prefer one the repository's own CI or scripts run, and one that fails when code is broken, such as a type check, a lint or the existing test suite.
+- baseline: ONE check that passes on the repository as it stands and that every task must keep passing. Choose the cheapest meaningful check from the repository's own CI or scripts that catches broken code. This runs for every task. Put expensive repository-wide checks in checks unless they are the only meaningful baseline.
 - checks: the checks the finished work is judged by, beside the baseline (0 to ${MAX_ITEM_CHECKS}).
 - notes: what the item as a whole lacks that an implementer needs, at most ${MAX_READ_NOTES_CHARACTERS} characters; empty when nothing.
 ${CHECK_RULE}`

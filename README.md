@@ -2259,6 +2259,23 @@ a waiter leaves the running verification alone. If the owner cancels,
 a waiting request can run the check itself. The Now view distinguishes
 waiting for another verification from waiting for a free gate slot.
 
+At admission, the model announcement includes the plan's automatic task count,
+dependency waves, task and integration check counts, and how many of those
+checks use whole-checkout inputs. It flags commands shared across tasks.
+These are plan totals for one pass. Reuse, retries and resumed work change
+how many commands run. For tracker work, the item reader is asked to choose
+the cheapest meaningful baseline because every task must pass it.
+
+Whole-checkout proofs still read every relevant file, even on cache hits.
+Makina collects untracked paths in the same Git status call, so an existing
+proof for a checkout with untracked directories may need one fresh run.
+Declare `inputs` only when they cover every input that can affect the check.
+To measure the difference, run
+`bun test ./packages/core/test/verification.bench.ts` at the repository root.
+It runs five checks over 2,000 tracked and 100 untracked files and reports
+cache hits, elapsed milliseconds and time spent running commands for each
+sweep. The first sweep of each kind starts cold.
+
 Successful results are cached in a bounded in-memory cache and persisted in a
 bounded store under the state home (`proofs/`), so a plugin reload or restart
 reuses them; the cache is shared across developer and architect `makina_verify`

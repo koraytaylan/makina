@@ -46,7 +46,7 @@ const SNAPSHOT_SUMMARY = [
   "--porcelain=v2",
   "--branch",
   "-z",
-  "--untracked-files=normal",
+  "--untracked-files=all",
   "--no-renames",
 ]
 const SUMMARY_HEADER_PREFIX = "# "
@@ -120,6 +120,7 @@ async function summaryRecords(
 /**
  * Porcelain v2 records HEAD and index object IDs and modes, even for conflicts. Read every
  * indexed path too: clean filters and line-ending conversion can hide changes from status.
+ * The summary lists untracked files individually, keeping their names in the same Git read.
  * Only untracked repositories and gitlinks include the entire tree under their paths.
  */
 async function frameSummarized(
@@ -131,10 +132,9 @@ async function frameSummarized(
   if (records.includes(UNBORN_SUMMARY)) {
     throw new Error(`checkout has no HEAD commit: ${directory}`)
   }
-  let untracked: string[] = []
-  if (records.some((record) => record.startsWith(UNTRACKED_SUMMARY_PREFIX))) {
-    untracked = await untrackedPaths(directory, signal)
-  }
+  const untracked = records
+    .filter((record) => record.startsWith(UNTRACKED_SUMMARY_PREFIX))
+    .map((record) => record.slice(UNTRACKED_SUMMARY_PREFIX.length))
   for (const output of [...records, ""]) {
     frameRecord(hash, output)
   }
@@ -209,10 +209,9 @@ async function frameUntrackedEntries(
 }
 
 /** `directory`'s untracked, non-ignored paths. Git lists an untracked repository inside it as its directory alone. */
-async function untrackedPaths(directory: string, signal?: AbortSignal): Promise<string[]> {
+async function untrackedPaths(directory: string): Promise<string[]> {
   return (
     await gitOk(directory, ["ls-files", "--others", "--exclude-standard", "-z"], {
-      signal,
       requireUtf8: true,
     })
   )

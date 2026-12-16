@@ -1,4 +1,5 @@
 import { attemptRecordDirectory, recordNote, writeAttemptRecord } from "./attemptRecord.ts"
+import { indexNodes, resolveNodes } from "./dashboardWaveGraph.ts"
 import { inFlightRefusal } from "./deliveryInFlight.ts"
 import { asRefusal, errorMessage } from "./errorMessage.ts"
 import { clearRunActivity, publishProgress } from "./factoryActivity.ts"
@@ -12,6 +13,7 @@ import {
   implementationPrecheck,
 } from "./feasibilityAdmission.ts"
 import { configuredModelIssue } from "./feasibilityModels.ts"
+import { acceptanceChecks, finalSweepChecks } from "./planChecks.ts"
 import { INTEGRATION_CHECKOUT_NAME } from "./planFrontmatter.ts"
 import { resolveRoleModels } from "./roleModels.ts"
 import { parentAbortCause } from "./runControl.ts"
@@ -43,6 +45,28 @@ function busyRefusal(message: string): AdmissionRefusal {
   return { ...unrepairable(message), busy: true }
 }
 
+/** Count approved checks for one pass, before retries, skips and proof reuse. */
+function planTotals({ plan, config }: FactoryDeps): string {
+  const tasks = plan.tasks.filter((task) => !task.gated)
+  const waves = resolveNodes(indexNodes(plan.tasks))
+  const byTask = tasks.map((task) => acceptanceChecks(task, config))
+  const checks = byTask.flat()
+  const { gates } = finalSweepChecks(plan, config)
+  const whole = [...checks, ...gates].filter((gate) => gate.inputs === undefined).length
+  const commands = new Map<string, number>()
+  for (const taskChecks of byTask) {
+    for (const command of new Set(taskChecks.map((gate) => gate.command))) {
+      commands.set(command, (commands.get(command) ?? 0) + 1)
+    }
+  }
+  const repeated = Math.max(0, ...commands.values())
+  let note = ""
+  if (repeated > 1) {
+    note = ` One check appears in ${repeated} tasks.`
+  }
+  return `Plan totals (tasks ${tasks.length}, dependency waves ${waves}, task checks ${checks.length}, integration checks ${gates.length}, whole-checkout inputs ${whole}).${note}`
+}
+
 /** Make the resolved role models and a shared-reviewer blind spot visible before work starts. */
 async function announceRoleModels(deps: FactoryDeps, roleDeps: FactoryDeps): Promise<void> {
   const developer = resolvedRoleModel(roleDeps.config, "developer")
@@ -61,7 +85,7 @@ async function announceRoleModels(deps: FactoryDeps, roleDeps: FactoryDeps): Pro
   await roleMilestone(
     deps.api,
     deps.invokingSessionID,
-    `Models: developer ${developer}; reviewer ${reviewer}; architect ${architect}.${choice}`,
+    `Models: developer ${developer}; reviewer ${reviewer}; architect ${architect}.${choice} ${planTotals(deps)}`,
     { stage: "preflight" },
   )
 }

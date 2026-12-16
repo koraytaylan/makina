@@ -1,6 +1,6 @@
 import { expect, spyOn, test } from "bun:test"
 import { writeSync } from "node:fs"
-import { writeFile } from "node:fs/promises"
+import { mkdir, writeFile } from "node:fs/promises"
 import { join } from "node:path"
 import { cardGateRows } from "../src/cardGateAgents.ts"
 import type { GateResult } from "../src/gateResult.ts"
@@ -8,12 +8,10 @@ import { runGates } from "../src/gates.ts"
 import { gitOk } from "../src/git.ts"
 import { statusClean } from "../src/gitStatus.ts"
 import { commitAll } from "../src/gitTree.ts"
-import { withJournal } from "../src/journal.ts"
 import { noop } from "../src/noop.ts"
 import { proofRead } from "../src/proofDigest.ts"
 import { verifiedGate } from "../src/verifiedGate.ts"
 import { scratchDirectories } from "./execution.ts"
-import { journalOfType, testJournal } from "./journalFixture.ts"
 import { within } from "./timing.ts"
 import {
   checkoutFixture,
@@ -43,9 +41,13 @@ test("cancelling a proof while reading a clean tracked file interrupts the snaps
   }
 })
 
-test.each(["status", "--stage", "--others"])(
-  "a snapshot refuses an invalid UTF-8 path from %s without running the gate",
-  async (listing) => {
+test.each([
+  ["status", "status", ""],
+  ["the index", "--stage", ""],
+  ["an untracked status record", "status", "? "],
+])(
+  "a snapshot refuses invalid UTF-8 from %s without running the gate",
+  async (_case, listing, prefix) => {
     const { root } = await checkoutFixture(scratch)
     const marker = join(root, "marker")
     await writeFile(join(root, "untracked"), "original")
@@ -55,7 +57,7 @@ test.each(["status", "--stage", "--others"])(
       const code = await run(launch)
       if (launch.args.includes(listing)) {
         const invalid = 0xff
-        writeSync(launch.stdout, Buffer.from([invalid, 0]))
+        writeSync(launch.stdout, Buffer.concat([Buffer.from(prefix), Buffer.from([invalid, 0])]))
       }
       return code
     })
@@ -82,22 +84,36 @@ test("an unchecked proof never satisfies a checked sweep of the same inputs", as
   expect(strict?.output).toContain("gate 'rewrite' changed project files or Git state")
 })
 
-test("a checked gate keyed on its checkout reads the checkout once before its command and once after", async () => {
-  const h = await checkoutFixture(scratch)
-  const journal = await testJournal()
-  try {
-    const [result] = await withJournal(journal, () =>
-      runGates([h.gate], h.root, noop, { rejectCheckoutChanges: true }),
-    )
-    expect(result).toMatchObject({ passed: true })
-    const commands = await journalOfType(journal.directory, "git")
-    const summaries = commands.filter((entry) => String(entry.args).includes("--porcelain=v2"))
-    // The proof key and the guard share each read: the key before the command, the change check after it.
-    expect(summaries).toHaveLength(2)
-  } finally {
-    await h.cleanup()
-  }
-})
+test.each([
+  ["passes with unchanged bytes", "cat 'new/file with spaces'", true, "before"],
+  [
+    "refuses changed bytes",
+    "printf 'edited\\n' > 'new/file with spaces'",
+    false,
+    "gate 'check' changed project files or Git state",
+  ],
+] as const)(
+  "one status call per checked snapshot includes untracked paths and %s",
+  async (_case, command, passed, output) => {
+    const { root } = await checkoutFixture(scratch)
+    await mkdir(join(root, "new"))
+    await writeFile(join(root, "new", "file with spaces"), "before\n")
+    const git = spyOn(await import("../src/gitProcess.ts"), "runGit")
+    try {
+      const [result] = await runGates([{ name: "check", command }], root, noop, {
+        rejectCheckoutChanges: true,
+      })
+      expect(result?.passed).toBe(passed)
+      expect(result?.output).toContain(output)
+      const calls = git.mock.calls.map(([launch]) => launch.args)
+      // The proof key and guard share their exact reads before and after the command.
+      expect(calls.filter((args) => args.includes("--porcelain=v2"))).toHaveLength(2)
+      expect(calls.filter((args) => args.includes("--others"))).toHaveLength(0)
+    } finally {
+      git.mockRestore()
+    }
+  },
+)
 
 test("a checked proof satisfies later checked and unchecked requests", async () => {
   const h = await fixture(scratch)
