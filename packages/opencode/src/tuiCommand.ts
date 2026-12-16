@@ -1,3 +1,5 @@
+import { runIsStoppable } from "@makina/core/checkpointLock.ts"
+import { requestStop } from "@makina/core/checkpointStop.ts"
 import { errorMessage } from "@makina/core/errorMessage.ts"
 import { tryRepositoryRoot } from "@makina/core/gitRepository.ts"
 import { ignoreRejection } from "@makina/core/noop.ts"
@@ -113,4 +115,39 @@ export async function requireRepositoryRoot(
     })
   }
   return root
+}
+
+/** Both dashboard surfaces write a confirmed stop immediately, even during a chat turn. */
+export async function stopDashboardPlan(
+  context: TuiContext,
+  root: string,
+  slug: string,
+): Promise<boolean> {
+  try {
+    await requestStop(root, slug, "dashboard")
+  } catch (cause) {
+    // Like /makina-stop, only a re-probe proving the run is gone turns a failed
+    // request into "already finished"; an indeterminate probe never hides it.
+    if (await runIsStoppable(root, slug)) {
+      context.ui.toast.show({
+        title: "Could not request stop",
+        message: errorMessage(cause),
+        variant: "error",
+        duration: READABLE_TOAST_DURATION_MS,
+      })
+      return false
+    }
+    context.ui.toast.show({
+      title: "Nothing to stop",
+      message: `${slug} already finished; nothing to stop.`,
+      variant: "info",
+    })
+    return false
+  }
+  context.ui.toast.show({
+    title: "Stop requested",
+    message: `${slug} interrupts active work, then stops.`,
+    variant: "info",
+  })
+  return true
 }

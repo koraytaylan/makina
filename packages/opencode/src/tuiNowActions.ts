@@ -1,12 +1,13 @@
 /**
  * What a press on an action line of the run panel does. The action's confirmation comes first (one
- * confirming choice a confirm dialog, two a selection), then its command is sent to the session the
+ * confirming choice a confirm dialog, two a selection), then a stop writes the dashboard marker directly or the command is sent to the session the
  * panel belongs to as if the person had typed it there, and a toast says so. An action is pressed once
  * at a time: a press is held from the moment it is made until the panel's poll no longer shows the
- * action (its effect is observable) or its grace window passes, and a press on a held action sends
+ * action (its effect is observable) or its grace window passes outside a running queue, and a press on a held action sends
  * nothing and says why. `plans` opens the dashboard on the plan the action names.
  */
 
+import { STOP_PLAN_COMMAND_TEXT } from "@makina/core/commandText.ts"
 import { checkoutRoot } from "@makina/core/dashboard.ts"
 import { errorMessage } from "@makina/core/errorMessage.ts"
 import { SESSION_ID_FIELD } from "@makina/core/externalKeys.ts"
@@ -19,7 +20,7 @@ import {
 } from "@makina/core/nowAction.ts"
 import type { NowAction, NowView } from "@makina/core/nowViewTypes.ts"
 import type { Context as TuiContext } from "@opencode/plugin/tui/plugin"
-import { invokingLocation, READABLE_TOAST_DURATION_MS } from "./tuiCommand.ts"
+import { invokingLocation, READABLE_TOAST_DURATION_MS, stopDashboardPlan } from "./tuiCommand.ts"
 import { askDashboardToSelect, DASHBOARD_OPEN_COMMAND_ID } from "./tuiDashboardFocus.ts"
 
 /** Registry name of the actions pressed on the run panel and not yet seen to take effect, shared by every reloaded instance. */
@@ -39,6 +40,7 @@ const CANCELLED = Symbol("cancelled")
 interface ActionHold {
   /** The checkout the action belongs to. */
   readonly scope: string
+  readonly queuedIn?: string
   readonly sent: boolean
   readonly expiresAt: number
 }
@@ -136,7 +138,7 @@ async function sendCommandToSession(
   context: TuiContext,
   sessionId: string,
   command: ActionCommand,
-): Promise<void> {
+): Promise<"queue" | "steer"> {
   let delivery: "queue" | "steer"
   if (context.data.session.status(sessionId) === "running") {
     delivery = "queue"
@@ -149,6 +151,7 @@ async function sendCommandToSession(
     text: command.args,
     delivery,
   })
+  return delivery
 }
 
 /** The choice the person confirms for `action`, or undefined when they cancel or dismiss. */
@@ -158,9 +161,13 @@ async function chosenStep(
 ): Promise<ActionChoice | undefined> {
   const [only, ...others] = steps.choices
   if (only !== undefined && others.length === 0) {
+    let message = `Sends ${typed(only)} to this session.`
+    if (only.name === STOP_PLAN_COMMAND_TEXT.name) {
+      message = "Requests the stop immediately, even while this session is busy."
+    }
     const confirmed = await context.ui.dialog.confirm({
       title: steps.question,
-      message: `Sends ${typed(only)} to this session.`,
+      message,
       label: { confirm: only.label, cancel: steps.cancel },
     })
     if (confirmed === true) {
@@ -195,21 +202,25 @@ async function openDashboard(context: TuiContext, action: NowAction): Promise<vo
   context.keymap.dispatch(DASHBOARD_OPEN_COMMAND_ID)
 }
 
+function stillHeld(context: TuiContext, hold: ActionHold): boolean {
+  return (
+    Date.now() < hold.expiresAt ||
+    (hold.queuedIn !== undefined && context.data.session.status(hold.queuedIn) === "running")
+  )
+}
+
 /** Says a press was not made because its action is held, and why. */
 function showHeld(context: TuiContext, action: NowAction, hold: ActionHold): void {
   if (hold.sent) {
-    tell(
-      context,
-      `${action.label} was already sent; the panel updates when it takes effect.`,
-      "info",
-    )
+    const message = `${action.label} was already sent; the panel updates when it takes effect.`
+    tell(context, message, "info")
     return
   }
   tell(context, `${action.label} is waiting for your answer.`, "info")
 }
 
 /**
- * Press `action` on the run panel: confirm it, send its command to the panel's session and say so. A
+ * Confirm a panel action, then request a stop directly or send the command to its session. A
  * press with no session, on a held action or on one that is cancelled sends nothing; a send that fails
  * is reported and releases the press at once.
  */
@@ -231,11 +242,12 @@ async function pressNowAction(context: TuiContext, action: NowAction): Promise<v
   const key = actionKey(scope, action)
   const holds = actionHolds()
   const held = holds.get(key)
-  if (held !== undefined && Date.now() < held.expiresAt) {
+  if (held && stillHeld(context, held)) {
     showHeld(context, action, held)
     return
   }
   holds.set(key, { scope, sent: false, expiresAt: Number.POSITIVE_INFINITY })
+  let queuedIn: string | undefined
   let choice: ActionChoice | undefined
   try {
     choice = await chosenStep(context, steps)
@@ -244,7 +256,18 @@ async function pressNowAction(context: TuiContext, action: NowAction): Promise<v
       showCancelled(context, action.label)
       return
     }
-    await sendCommandToSession(context, sessionId, choice)
+    if (action.kind === "stop") {
+      const root = await checkoutRoot(scope)
+      if (!(await stopDashboardPlan(context, root, choice.args))) {
+        holds.delete(key)
+        return
+      }
+    } else {
+      const delivery = await sendCommandToSession(context, sessionId, choice)
+      if (delivery === "queue") {
+        queuedIn = sessionId
+      }
+    }
   } catch (cause) {
     holds.delete(key)
     tell(
@@ -255,13 +278,23 @@ async function pressNowAction(context: TuiContext, action: NowAction): Promise<v
     )
     return
   }
-  holds.set(key, { scope, sent: true, expiresAt: Date.now() + RUN_ADMISSION_GRACE_MS })
-  context.ui.toast.show({
-    title: choice.label.replace(CHECK_MARK_SUFFIX, ""),
-    message: `Sent ${typed(choice)}; its reply arrives in the conversation.`,
-    variant: "info",
-    duration: READABLE_TOAST_DURATION_MS,
-  })
+  holds.set(key, { scope, sent: true, queuedIn, expiresAt: Date.now() + RUN_ADMISSION_GRACE_MS })
+  if (action.kind !== "stop") {
+    showSent(context, choice, queuedIn)
+  }
+}
+
+function showSent(context: TuiContext, choice: ActionChoice, queuedIn?: string): void {
+  let verb = "Sent"
+  if (queuedIn !== undefined) {
+    verb = "Queued"
+  }
+  tell(
+    context,
+    `${verb} ${typed(choice)}; its reply arrives in the conversation.`,
+    "info",
+    choice.label.replace(CHECK_MARK_SUFFIX, ""),
+  )
 }
 
 export {

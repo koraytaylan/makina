@@ -36,16 +36,20 @@ import {
   MAIN_CHAT,
   OPENCODE,
   PARITY_TEST_TIMEOUT_MS,
+  PLAN_SLUG,
   PLANNING_INVOCATION,
   refusalOf,
   SECOND_HOST,
 } from "@makina/claude/test/parityFixtures.ts"
 import { startPlanAuthor } from "@makina/core/author.ts"
 import { taskWorktreePath } from "@makina/core/checkpoint.ts"
+import { acquireLock } from "@makina/core/checkpointLock.ts"
+import { stopRequestReason } from "@makina/core/checkpointStop.ts"
 import {
   IMPLEMENT_COMMAND_NAME,
   MODEL_COMMAND_NAME,
   RETRY_TASK_COMMAND_NAME,
+  STOP_PLAN_COMMAND_TEXT,
 } from "@makina/core/commandText.ts"
 import { readFactoryConfigText } from "@makina/core/config.ts"
 import { MODEL_ROLES, RETIRED_MODEL_ROLE } from "@makina/core/configModels.ts"
@@ -76,7 +80,9 @@ import {
   holdingAdapter,
   pluginSessionsFixture,
 } from "@makina/opencode/test/pluginSessionsFixture.ts"
+import { actionHost } from "@makina/opencode/test/tuiSidebarFixture.ts"
 import { workHeaderNote, workMarkdown } from "@makina/opencode/tuiDashboardWork.ts"
+import { pressNowAction } from "@makina/opencode/tuiNowActions.ts"
 import { parityLifecycle } from "./parityHosts.ts"
 import { journaledSessionDifference } from "./parityJournal.ts"
 import { bareImplementNotices } from "./parityStages.ts"
@@ -528,3 +534,37 @@ test("OpenCode's work page and Claude's Queue tab and text summary show a refuse
   expect(queueOf(inputs({ work })).items[0]?.cause).toBe(cause)
   expect(workRows(work).join("\n")).toContain(cause)
 })
+
+test(
+  "OpenCode panel stops directly during a turn, Claude Code records its named stop command",
+  async () => {
+    const open = await hostFor(OPENCODE, true)
+    const panel = actionHost(open.root, { running: true })
+    const release = await acquireLock(open.root, PLAN_SLUG)
+    try {
+      await pressNowAction(panel.context, {
+        kind: "stop",
+        label: "stop",
+        primary: true,
+        plan: PLAN_SLUG,
+      })
+      expect(panel.sent).toEqual([])
+      expect(await stopRequestReason(open.root, PLAN_SLUG)).toBe(
+        "stop requested from the dashboard",
+      )
+    } finally {
+      await release()
+    }
+    const claude = await hostFor(SECOND_HOST, true)
+    const unlock = await acquireLock(claude.root, PLAN_SLUG)
+    try {
+      await runHostCommand({ projectDir: claude.root }, STOP_PLAN_COMMAND_TEXT.name, PLAN_SLUG)
+      expect(await stopRequestReason(claude.root, PLAN_SLUG)).toBe(
+        "stop requested from /makina-stop-plan",
+      )
+    } finally {
+      await unlock()
+    }
+  },
+  PARITY_TEST_TIMEOUT_MS,
+)

@@ -27,6 +27,7 @@ import {
   waitForFrame,
 } from "./tuiSidebarFixture.ts"
 
+const stops = await import("@makina/core/checkpointStop.ts")
 const dashboardModule = await import("@makina/core/dashboard.ts")
 const taskLogModule = await import("@makina/core/taskLogFile.ts")
 
@@ -114,6 +115,7 @@ test("a running session queues the confirmed item's tracker with its key", async
   await renderPanel(host, "an interrupted item")
   await press("▸ continue")
   expect(await pollUntil(() => host.sent.length > 0, SETTLE)).toBe(true)
+  expect(host.toasts[0]?.message).toContain("Queued /makina-implement")
   expect(host.confirms[0]?.title).toContain(DESTINATION.location)
   expect(host.sent[0]).toMatchObject({
     delivery: "queue",
@@ -134,16 +136,19 @@ test("the retry line is the typed command and sends it for the task", async () =
   expect(host.sent[0]).toMatchObject({ name: "makina-retry-task", text: "0001-a t2" })
 })
 
-test("a block's stop is drawn under its head and sent through its confirmation", async () => {
-  const host = actionHost("repo")
+test("a confirmed stop bypasses the running session queue and writes the dashboard marker", async () => {
+  const host = actionHost("repo", { running: true })
+  const stop = spyOn(stops, "requestStop").mockResolvedValue(undefined)
   await renderPanel(host, "an implementing run")
   const frame = await waitForFrame(setup, ["▸ stop  /makina-stop-plan 0001-a", "tasks landed"])
   expect(frame.indexOf("tasks landed")).toBeLessThan(frame.indexOf("▸ stop"))
   expect(frame.indexOf("▸ stop")).toBeLessThan(frame.indexOf("WORKING"))
   await press("▸ stop")
-  expect(await pollUntil(() => host.sent.length > 0, SETTLE)).toBe(true)
+  expect(await pollUntil(() => host.toasts.length > 0, SETTLE)).toBe(true)
   expect(host.confirms[0]?.label).toEqual({ confirm: "Stop it ✓", cancel: "Cancel" })
-  expect(host.sent[0]).toMatchObject({ name: "makina-stop-plan", text: "0001-a" })
+  expect(host.toasts[0]?.title).toBe("Stop requested")
+  expect(stop).toHaveBeenCalledWith("repo", "0001-a", "dashboard")
+  expect(host.sent).toEqual([])
 })
 
 test("a cancelled or dismissed confirmation sends nothing and says so", async () => {
@@ -170,11 +175,8 @@ test("an approval that may start offers two choices, and each sends its own argu
   expect(host.selects[0]?.title).toBe(
     "Approve plans/usage and squash-merge it into the configured base branch?",
   )
-  expect(host.selects[0]?.options.map((option) => option.title)).toEqual([
-    "Approve and start ✓",
-    "Approve only",
-    "Cancel",
-  ])
+  const titles = host.selects[0]?.options.map((option) => option.title)
+  expect(titles).toEqual(["Approve and start ✓", "Approve only", "Cancel"])
   expect(host.sent).toEqual([
     {
       [SESSION_ID_FIELD]: PANEL_SESSION,
@@ -209,11 +211,15 @@ test("approving only sends the target alone, and the cancel choice or a dismissa
   ])
 })
 
-test("a second press while the first is held sends nothing and says it was already sent", async () => {
-  const host = actionHost("repo")
+test.each([true, false])("resume waits for grace and idle (queued %s)", async (running) => {
+  const host = actionHost("repo", { running })
   await renderPanel(host, "a failed run")
   await press("▸ resume")
   expect(await pollUntil(() => host.sent.length > 0, SETTLE)).toBe(true)
+  const afterGrace = new Date(NOW + RUN_ADMISSION_GRACE_MS + 1)
+  if (running) {
+    setSystemTime(afterGrace)
+  }
   await press("▸ resume")
   expect(await pollUntil(() => host.toasts.length > 1, SETTLE)).toBe(true)
   await Bun.sleep(QUIET_MS)
@@ -223,6 +229,10 @@ test("a second press while the first is held sends nothing and says it was alrea
     message: "resume was already sent; the panel updates when it takes effect.",
     variant: "info",
   })
+  host.answers.running = false
+  setSystemTime(afterGrace)
+  await press("▸ resume")
+  expect(await pollUntil(() => host.sent.length > 1, SETTLE)).toBe(true)
 })
 
 test("the hold ends when the next poll no longer shows the action, so a later press sends again", async () => {
@@ -235,16 +245,6 @@ test("the hold ends when the next poll no longer shows the action, so a later pr
   await waitForFrame(setup, "Nothing is running.")
   served.mockResolvedValue(inputsOf("a failed run"))
   poll.run()
-  await press("▸ resume")
-  expect(await pollUntil(() => host.sent.length > 1, SETTLE)).toBe(true)
-})
-
-test("the hold also ends after its grace window, when the panel still shows the action", async () => {
-  const host = actionHost("repo")
-  await renderPanel(host, "a failed run")
-  await press("▸ resume")
-  expect(await pollUntil(() => host.sent.length > 0, SETTLE)).toBe(true)
-  setSystemTime(new Date(NOW + RUN_ADMISSION_GRACE_MS + 1))
   await press("▸ resume")
   expect(await pollUntil(() => host.sent.length > 1, SETTLE)).toBe(true)
 })

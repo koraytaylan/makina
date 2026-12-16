@@ -1,5 +1,3 @@
-import { runIsStoppable } from "@makina/core/checkpointLock.ts"
-import { requestStop } from "@makina/core/checkpointStop.ts"
 import { IMPLEMENT_COMMAND_NAME } from "@makina/core/commandText.ts"
 import { canRequestStop, executionMayBeLive, runRefusal } from "@makina/core/dashboardRun.ts"
 import type { DashboardPlan } from "@makina/core/dashboardTypes.ts"
@@ -7,7 +5,11 @@ import { errorMessage } from "@makina/core/errorMessage.ts"
 import { PARENT_ID_KEY, SESSION_ID_FIELD } from "@makina/core/externalKeys.ts"
 import { reloadSafeRegistry } from "@makina/core/hostRegistry.ts"
 import { RUN_ADMISSION_GRACE_MS } from "@makina/core/nowAction.ts"
-import { READABLE_TOAST_DURATION_MS, RUN_ADMISSIONS_REGISTRY } from "./tuiCommand.ts"
+import {
+  READABLE_TOAST_DURATION_MS,
+  RUN_ADMISSIONS_REGISTRY,
+  stopDashboardPlan,
+} from "./tuiCommand.ts"
 import type { DashboardReload, MakinaDashboardProps } from "./tuiDashboardModel.tsx"
 import { selectedModelRef, showModelRequiredToast } from "./tuiModel.ts"
 
@@ -239,33 +241,7 @@ async function requestDashboardStop(options: DashboardRunRequest): Promise<void>
   if (!confirmed) {
     return
   }
-  try {
-    await requestStop(props.root, plan.slug, "dashboard")
-  } catch (cause) {
-    // Like /makina-stop, only a re-probe proving the run is gone turns a failed
-    // request into "already finished"; an indeterminate probe never hides it.
-    if (await runIsStoppable(props.root, plan.slug)) {
-      props.context.ui.toast.show({
-        title: "Could not request stop",
-        message: errorMessage(cause),
-        variant: "error",
-        duration: READABLE_TOAST_DURATION_MS,
-      })
-      return
-    }
-    props.context.ui.toast.show({
-      title: "Nothing to stop",
-      message: `${plan.slug} already finished; nothing to stop.`,
-      variant: "info",
-    })
-    await reload()
-    return
-  }
-  props.context.ui.toast.show({
-    title: "Stop requested",
-    message: `${plan.slug} interrupts active work, then stops.`,
-    variant: "info",
-  })
+  await stopDashboardPlan(props.context, props.root, plan.slug)
   await reload()
 }
 
