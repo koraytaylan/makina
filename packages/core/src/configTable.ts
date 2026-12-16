@@ -1,3 +1,4 @@
+import { printableStart } from "./excerpt.ts"
 import { secureServiceUrl } from "./httpClient.ts"
 import { isPlainRecord } from "./record.ts"
 
@@ -10,6 +11,69 @@ const ENVIRONMENT_NAME = /^[A-Z_][A-Z0-9_]*$/u
 
 /** Trailing slashes of a service URL, dropped so a path appended to it never doubles one. */
 const TRAILING_SLASHES = /\/+$/u
+
+const BARE_KEY = /^[A-Za-z0-9_-]+$/u
+const MAX_KEY_EXCERPT = 80
+const MISSING_SUFFIX_SCORE = 2
+
+/** Whether one insertion, deletion, substitution or adjacent swap changes `key` into `setting`. */
+function oneKeyEdit(key: string, setting: string): boolean {
+  const lengthDifference = key.length - setting.length
+  if (Math.abs(lengthDifference) > 1) {
+    return false
+  }
+  const sharedLength = Math.min(key.length, setting.length)
+  let index = 0
+  while (index < sharedLength && key[index] === setting[index]) {
+    index += 1
+  }
+  const next = index + 1
+  if (lengthDifference > 0) {
+    return key.slice(next) === setting.slice(index)
+  }
+  if (lengthDifference < 0) {
+    return key.slice(index) === setting.slice(next)
+  }
+  return (
+    key.slice(next) === setting.slice(next) ||
+    (key[index] === setting[next] &&
+      key[next] === setting[index] &&
+      key.slice(next + 1) === setting.slice(next + 1))
+  )
+}
+
+function settingMatchScore(key: string, setting: string): number {
+  if (key === setting) {
+    return 0
+  }
+  if (oneKeyEdit(key, setting)) {
+    return 1
+  }
+  if (setting.startsWith(`${key}_`)) {
+    return MISSING_SUFFIX_SCORE
+  }
+  return Number.POSITIVE_INFINITY
+}
+
+/** Suggest a uniquely close key, including one with a missing suffix such as `_ms`. */
+function closestSetting(unknown: string, keys: readonly string[]): string | undefined {
+  if (unknown.length > MAX_KEY_EXCERPT) {
+    return undefined
+  }
+  const key = unknown.toLowerCase()
+  let suggested: string | undefined
+  let closest = Number.POSITIVE_INFINITY
+  for (const setting of keys) {
+    const score = settingMatchScore(key, setting)
+    if (score < closest) {
+      suggested = setting
+      closest = score
+    } else if (score === closest) {
+      suggested = undefined
+    }
+  }
+  return suggested
+}
 
 /**
  * The table `raw` holds under `name`, or undefined when the file has none.
@@ -26,11 +90,9 @@ function tableValue(raw: unknown, name: string): Record<string, unknown> | undef
 }
 
 /**
- * Refuse the first key of `table` that `keys` does not list, naming the keys the table takes. The
- * older tables ignore unknown keys; the tables of sources and delivery refuse them, because a
- * misspelt key would otherwise leave a setting silently unset.
- * @param scope How the message names the table, `[name]` unless the keys depend on a `kind`.
- * @throws {Error} When the table holds a key outside `keys`.
+ * Refuse the first key outside the declared schema, naming the valid settings and a likely correction.
+ * @param name The path to the table, or empty for the top level.
+ * @param scope The table label a refusal shows, including its `kind` when that constrains the keys.
  */
 function refuseUnknownKeys(
   table: Record<string, unknown>,
@@ -39,11 +101,24 @@ function refuseUnknownKeys(
   scope = `[${name}]`,
 ): void {
   const unknown = Object.keys(table).find((key) => !keys.includes(key))
-  if (unknown !== undefined) {
-    throw new Error(
-      `factory.toml: ${name}.${unknown} is not a setting; ${scope} takes ${keys.join(", ")}`,
-    )
+  if (unknown === undefined) {
+    return
   }
+  let path = printableStart(unknown, MAX_KEY_EXCERPT)
+  if (!BARE_KEY.test(path)) {
+    path = JSON.stringify(path)
+  }
+  if (name !== "") {
+    path = `${name}.${path}`
+  }
+  const suggested = closestSetting(unknown, keys)
+  let correction = ""
+  if (suggested !== undefined) {
+    correction = `. Did you mean '${suggested}'?`
+  }
+  throw new Error(
+    `factory.toml: ${path} is not a setting; ${scope} takes ${keys.join(", ")}${correction}`,
+  )
 }
 
 /**

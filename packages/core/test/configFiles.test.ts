@@ -11,6 +11,7 @@ import {
 } from "../src/config.ts"
 import { NOT_REGULAR_FILE_CODE, OVER_BOUND_CODE } from "../src/fsBoundedRead.ts"
 import { PERMISSION_MODULUS, PRIVATE_DIRECTORY_MODE, PRIVATE_FILE_MODE } from "../src/fsPath.ts"
+import { registeredServiceSecrets } from "../src/serviceSecrets.ts"
 import { scratchDirectories, sh } from "./execution.ts"
 import { within } from "./timing.ts"
 
@@ -74,6 +75,25 @@ test("loading factory settings defaults only a missing file and fails closed oth
     await rm(factoryConfigPath(root))
     await mkdir(factoryConfigPath(root))
     await expect(loadFactoryConfig(root)).rejects.toThrow("EISDIR")
+  })
+})
+
+test("a rejected settings file stays intact and registers no token environment variable", async () => {
+  await inTemporaryRoot(async (root) => {
+    const text = [
+      "[github]",
+      'token_env = "TEST_CONFIG_TOKEN"',
+      "[watch]",
+      "poll_secnds = 60",
+      "",
+    ].join("\n")
+    const secrets = registeredServiceSecrets()
+    await writeFactoryConfigText(root, text)
+    await expect(loadFactoryConfig(root)).rejects.toThrow(
+      "factory.toml: watch.poll_secnds is not a setting; [watch] takes poll_seconds. Did you mean 'poll_seconds'?",
+    )
+    expect(await readFactoryConfigText(root)).toBe(text)
+    expect(registeredServiceSecrets()).toEqual(secrets)
   })
 })
 

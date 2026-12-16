@@ -1,18 +1,22 @@
+import { refuseUnknownKeys } from "./configTable.ts"
 import { isPlainRecord } from "./record.ts"
 import { GATE_TIMEOUT_RULE, isGateTimeout } from "./runShell.ts"
 import type { FactoryConfig } from "./types.ts"
 
-/** Every field {@link parseGate} reads from a gate entry; any other key is ignored by it. */
 const GATE_KEYS = ["name", "command", "scope", "inputs", "timeout_ms", "fix"] as const
+const FACTORY_GATE_LOCATION = "factory.toml: gates"
 
 /** Validate a shell gate before binding it to host-owned execution. */
 function parseGate(
   gate: unknown,
   index: number,
-  where = "factory.toml: gates",
+  where = FACTORY_GATE_LOCATION,
 ): FactoryConfig["gates"][number] {
   if (!isPlainRecord(gate)) {
     throw new Error(`${where}[${index}] must be a table`)
+  }
+  if (where === FACTORY_GATE_LOCATION) {
+    refuseUnknownKeys(gate, `gates[${index}]`, GATE_KEYS, "[[gates]]")
   }
   const { name, command, timeout_ms: timeoutMs, scope, inputs, fix } = gate
   if (typeof name !== "string" || name.trim() === "") {

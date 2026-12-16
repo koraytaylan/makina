@@ -8,6 +8,7 @@ import { editedSource } from "../src/configSourceEdit.ts"
 import { declarationLength, splitTomlLines } from "../src/configTomlLines.ts"
 import { currentAnswers } from "../src/initCurrent.ts"
 import { GATE_TIMEOUT_RULE } from "../src/runShell.ts"
+import { refusal } from "./configRefusal.ts"
 
 const emptyGatesRefusal = /\[\[gates\]\] must be a non-empty array/u
 const gateCommandRefusal = /needs a non-empty command/u
@@ -44,6 +45,23 @@ test("gate deadlines use explicit positive millisecond values", () => {
       `gates[0].timeout_ms ${GATE_TIMEOUT_RULE}`,
     )
   }
+})
+
+test.each([
+  ['scop = "task"', "scop", "scope"],
+  ["timeout = 60000", "timeout", "timeout_ms"],
+])("refuses an unknown key in an indexed gate: %s", (setting, key, suggestion) => {
+  const message = refusal(
+    "[[gates]]",
+    'name = "unit"',
+    'command = "true"',
+    "[[gates]]",
+    'name = "lint"',
+    'command = "true"',
+    setting,
+  )
+  expect(message).toStartWith(`factory.toml: gates[1].${key} is not a setting`)
+  expect(message).toContain(`Did you mean '${suggestion}'?`)
 })
 
 test("gate scopes and complete input closures are validated without guessing heavyweight commands", () => {

@@ -1329,6 +1329,11 @@ removes a service's token in the system keychain (below). Bare `makina`, `makina
 `MAKINA_PLUGIN_ENTRY_DIR` and `MAKINA_CLAUDE_SETTINGS` override the three
 locations.
 
+In a Git checkout, `makina doctor` also checks the factory settings. It shows
+the delivery mode, concurrency, gate slots, role models and configured gate
+names and scopes. A model marked `inherit` uses the chat's selection. Invalid
+settings produce a `fix` line and a nonzero exit. Doctor leaves the file alone.
+
 Before reusing a snapshot, installation checks its marker, both OpenCode
 entry modules, the Claude Code and guard manifests, hooks and entry files
 (including the engine server and the program that connects the mod to it),
@@ -1772,14 +1777,12 @@ afterward). While your checkout holds uncommitted changes the migration waits,
 so nothing of yours is swept into its commit; until it has run, `.makina/` can
 show as untracked in your `git status`. The file may be a symbolic link, which is read and written where it
 leads; what it leads to must be a regular file of at most 1 MiB, else the
-settings are refused as unreadable. Unknown keys — obsolete keys left by an older schema — are ignored
-so existing files survive schema changes; zero caps (`caps.plan_gate_seconds` takes `0`), empty gate arrays, and
-empty gate names/commands fail closed, exactly as in Makina. The exception is
-the newer tables of services, sources, delivery, watching and the journal
-(`[github]`, `[gitlab]`, `[azure]`, `[jira]`, `[source]`, `[delivery]`, `[watch]`,
-`[journal]`): an unknown key in
-one of them is refused, naming the keys the table takes, so a misspelt key never
-leaves a setting silently unset.
+settings are refused as unreadable. Unknown settings at the top level, in
+tables and within each gate are refused. The error names the key, lists the
+allowed settings and suggests a correction when there is a single likely
+match. Remove obsolete keys that are no longer listed below. Empty gate
+arrays, blank gate names or commands and zero caps are refused except that
+`caps.plan_gate_seconds` accepts zero.
 
 Use `/makina-architect-model`, `/makina-developer-model`, or `/makina-reviewer-model`
 in the TUI to set that role's override interactively;

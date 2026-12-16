@@ -37,6 +37,7 @@ function applyDelivery(raw: Record<string, unknown>, config: FactoryConfig): voi
     return
   }
   if (kind !== "pull_request") {
+    refuseUnknownKeys(table, "delivery", PULL_REQUEST_KEYS)
     throw new Error(
       `factory.toml: delivery.kind must be ${DELIVERY_KINDS.map((k) => `'${k}'`).join(" or ")}`,
     )

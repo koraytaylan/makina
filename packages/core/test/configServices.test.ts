@@ -55,10 +55,10 @@ test("[github] refuses an API version whose replies makina does not read", () =>
   }
 })
 
-test("[github] refuses a missing or misspelt key, naming the keys the table takes", () => {
+test("[github] refuses a missing key and suggests a correction for a misspelt key", () => {
   expect(refusal("[github]")).toBe("factory.toml: github.token_env is required")
   expect(refusal(...GITHUB, 'tokn_env = "X"')).toBe(
-    "factory.toml: github.tokn_env is not a setting; [github] takes token_env, token_source, api_url, api_version, repository",
+    "factory.toml: github.tokn_env is not a setting; [github] takes token_env, token_source, api_url, api_version, repository. Did you mean 'token_env'?",
   )
   expect(refusal('github = "x"')).toBe("factory.toml: github must be a table")
 })

@@ -1,6 +1,12 @@
 import { mkdir, realpath } from "node:fs/promises"
 import { dirname, join } from "node:path"
 import { parse, TomlError } from "smol-toml"
+import {
+  BASE_BRANCH_CONFIG_KEY,
+  CONCURRENCY_CONFIG_KEY,
+  GATE_SLOTS_CONFIG_KEY,
+  LAND_STRATEGY_CONFIG_KEY,
+} from "./commandText.ts"
 import { applyBasicSettings, baseBranchProblem } from "./configBasic.ts"
 import { applyCaps } from "./configCaps.ts"
 import { applyDelivery, applyWatch } from "./configDelivery.ts"
@@ -9,6 +15,7 @@ import { applyJournal, DEFAULT_JOURNAL_MEGABYTES } from "./configJournal.ts"
 import { applyModels } from "./configModels.ts"
 import { applyServices } from "./configServices.ts"
 import { applySource } from "./configSource.ts"
+import { refuseUnknownKeys } from "./configTable.ts"
 import { errorCode, errorMessage } from "./errorMessage.ts"
 import { readBoundedStateFile } from "./fsBoundedRead.ts"
 import { canonicalPath } from "./fsCanonicalPath.ts"
@@ -148,14 +155,29 @@ async function writeFactoryConfigText(root: string, text: string): Promise<void>
   }
 }
 
-/**
- * Parse `.makina/factory.toml` text into a validated config without mutating process-wide state.
- * Unknown keys — obsolete keys left over from an older schema — are ignored so existing
- * config files survive schema changes; known keys fail closed. The tables of
- * services, sources and delivery are newer and refuse unknown keys.
- */
+const FACTORY_KEYS = [
+  BASE_BRANCH_CONFIG_KEY,
+  LAND_STRATEGY_CONFIG_KEY,
+  CONCURRENCY_CONFIG_KEY,
+  GATE_SLOTS_CONFIG_KEY,
+  "task_grain",
+  "caps",
+  "gates",
+  "models",
+  "github",
+  "gitlab",
+  "azure",
+  "jira",
+  "source",
+  "delivery",
+  "watch",
+  "journal",
+] as const
+
+/** Parse and validate `.makina/factory.toml` without registering service secrets. */
 function parseFactoryConfig(text: string): FactoryConfig {
   const raw = parseToml(text)
+  refuseUnknownKeys(raw, "", FACTORY_KEYS, "the top level")
   const config = initialConfig()
   applyBasicSettings(raw, config)
   applyCaps(raw.caps, config)

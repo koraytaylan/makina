@@ -7,7 +7,7 @@
 import { expect, test } from "bun:test"
 import { chmod, readFile, writeFile } from "node:fs/promises"
 import { dirname, join } from "node:path"
-import { PATH_KEY } from "@makina/core/externalKeys.ts"
+import { MAKINA_DOCTOR_DIRECTORY_KEY, PATH_KEY } from "@makina/core/externalKeys.ts"
 import { hostEnvironment } from "@makina/core/hostEnvironment.ts"
 import { forEachSequentially } from "@makina/core/sequential.ts"
 import { within } from "@makina/core/test/timing.ts"
@@ -239,6 +239,24 @@ test(
     expect(code).toBe(0)
     expect(stdout).toContain("stub:read-stdin:piped-secret")
     expect(await leftIn(temporary)).toEqual([])
+  },
+  SCRIPT_TEST_MS,
+)
+
+test(
+  "doctor receives the invoking directory while Bun starts in the empty run directory",
+  async () => {
+    const mirror = await fixture()
+    await publish(mirror, join("latest", "download"), "latest", {
+      files: {
+        "packages/cli/src/main.ts": `import process from "node:process"
+console.log(process.env.${MAKINA_DOCTOR_DIRECTORY_KEY} === process.env.HOME && process.cwd() !== process.env.HOME)
+`,
+      },
+    })
+    const run = await install(mirror, { words: ["doctor"] })
+    expect(run.code).toBe(0)
+    expect(run.stdout.trim().split("\n").at(-1)).toBe("true")
   },
   SCRIPT_TEST_MS,
 )

@@ -1,4 +1,5 @@
-import { isNonNegativeSafeInteger, isPlainRecord } from "./record.ts"
+import { refuseUnknownKeys, tableValue } from "./configTable.ts"
+import { isNonNegativeSafeInteger } from "./record.ts"
 import type { FactoryConfig } from "./types.ts"
 
 type CapSetting =
@@ -39,13 +40,14 @@ const CAP_KEYS: ReadonlyArray<readonly [tomlKey: string, setting: CapSetting, mi
  */
 const LEGACY_CAP_KEYS: readonly string[] = ["gate_iterations", "reviewer_iterations"]
 
-function applyCaps(caps: unknown, config: FactoryConfig): void {
+const ALL_CAP_KEYS = [...CAP_KEYS.map(([key]) => key), ...LEGACY_CAP_KEYS]
+
+function applyCaps(value: unknown, config: FactoryConfig): void {
+  const caps = tableValue(value, "caps")
   if (caps === undefined) {
     return
   }
-  if (!isPlainRecord(caps)) {
-    throw new Error("factory.toml: caps must be a table")
-  }
+  refuseUnknownKeys(caps, "caps", ALL_CAP_KEYS)
   for (const tomlKey of LEGACY_CAP_KEYS) {
     capValue(caps, tomlKey)
   }

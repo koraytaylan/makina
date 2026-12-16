@@ -2,6 +2,7 @@
 import { expect, test } from "bun:test"
 import { link, rm, writeFile } from "node:fs/promises"
 import { join } from "node:path"
+import { readFactoryConfigText, writeFactoryConfigText } from "@makina/core/config.ts"
 import { CLAUDE_CODE_PLUGIN_DIRS_KEY } from "@makina/core/externalKeys.ts"
 import { scratchDirectories } from "@makina/core/test/execution.ts"
 import { GUARD_PLUGIN_FOLDER } from "../src/claudeSettings.ts"
@@ -51,6 +52,50 @@ test("a machine where makina is installed for both hosts reports each finding ok
     `ok    OpenCode (opencode at /usr/bin/opencode) loads makina from ${snapshot}, through the entries in ${paths.entryDir}.`,
     "Nothing blocks a run: start a session in a repository and run /makina-init.",
   ])
+})
+
+test("doctor shows effective settings from the invoking checkout without printing gate commands", async () => {
+  const paths = await checkout(fixture)
+  await installSnapshot(paths)
+  const probes = healthy({ invocationDirectory: join(paths.repository, "packages") })
+  await writeFactoryConfigText(
+    paths.repository,
+    `concurrency = 4
+[github]
+token_env = "GITHUB_TOKEN"
+[delivery]
+kind = "pull_request"
+[models]
+developer = "custom"
+[[gates]]
+name = "lint"
+command = "echo private-command"
+scope = "task"
+[[gates]]
+name = "build"
+command = "bun run build"`,
+  )
+  const report = await runDoctor(paths, MINIMUM_BUN, probes)
+  expect(report.ok).toBe(true)
+  const text = report.lines.join("\n")
+  expect(text).toContain("pull_request via origin")
+  expect(text).toContain("concurrency 4")
+  expect(text).toContain("architect inherit, developer custom, reviewer inherit")
+  expect(text).toContain("lint (task), build (integration)")
+  expect(text).not.toContain("private-command")
+  expect(text).not.toContain("GITHUB_TOKEN")
+})
+
+test("doctor refuses invalid factory settings without changing them", async () => {
+  const paths = await checkout(fixture)
+  await installSnapshot(paths)
+  const probes = healthy({ invocationDirectory: paths.repository })
+  const invalid = '[delivry]\nkind = "pull_request"\n'
+  await writeFactoryConfigText(paths.repository, invalid)
+  const report = await runDoctor(paths, MINIMUM_BUN, probes)
+  expect(report.ok).toBe(false)
+  expect(report.lines.join("\n")).toContain("delivry is not a setting")
+  expect(await readFactoryConfigText(paths.repository)).toBe(invalid)
 })
 
 test("native Windows, an old Bun and a Git that does not run each block a run and say what to do", async () => {

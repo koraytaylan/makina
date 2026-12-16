@@ -153,9 +153,8 @@ describe("factory.toml editor control characters and settings", () => {
 
   test("does not mistake owned keys inside a multiline string for top-level declarations", () => {
     const shadowed = 'notes = """\nconcurrency = 2\n"""\n'
-    const edited = editedConfig(shadowed, { concurrency: 3 })
-    expect(edited.text).toBe('notes = """\nconcurrency = 2\n"""\nconcurrency = 3\n')
-    expect(edited.config.concurrency).toBe(EXPECTED_CRLF_CONCURRENCY)
+    const edited = applyConfigValues(shadowed, { concurrency: 3 })
+    expect(edited).toBe('notes = """\nconcurrency = 2\n"""\nconcurrency = 3\n')
   })
 
   test("repairs an owned key whose current TOML is invalid", () => {
@@ -253,10 +252,11 @@ describe("factory.toml editing of multiline declarations", () => {
       'base_branch = "dev"\n',
     )
     expect(
-      editedConfig("a = 1\r\nbase_branch = '''\r\nmain''' # trunk\r\nconcurrency = 2\r\n", {
-        [BASE_BRANCH_KEY]: "dev",
-      }).text,
-    ).toBe('a = 1\r\nbase_branch = "dev" # trunk\r\nconcurrency = 2\r\n')
+      editedConfig(
+        "gate_slots = 1\r\nbase_branch = '''\r\nmain''' # trunk\r\nconcurrency = 2\r\n",
+        { [BASE_BRANCH_KEY]: "dev" },
+      ).text,
+    ).toBe('gate_slots = 1\r\nbase_branch = "dev" # trunk\r\nconcurrency = 2\r\n')
   })
 
   test("ignores table headers inside multiline strings and refuses unclosed multiline declarations", () => {
@@ -264,8 +264,9 @@ describe("factory.toml editing of multiline declarations", () => {
       editedConfig('base_branch = """\n[caps]\n"""\n', { [BASE_BRANCH_KEY]: "dev" }).text,
     ).toBe('base_branch = "dev"\n')
     expect(
-      editedConfig('notes = """\n[caps]\n"""\nbase_branch = "main"\n', { [BASE_BRANCH_KEY]: "dev" })
-        .text,
+      applyConfigValues('notes = """\n[caps]\n"""\nbase_branch = "main"\n', {
+        [BASE_BRANCH_KEY]: "dev",
+      }),
     ).toBe('notes = """\n[caps]\n"""\nbase_branch = "dev"\n')
     expect(() =>
       editedConfig('base_branch = """\nunclosed\n', { [BASE_BRANCH_KEY]: "dev" }),
@@ -322,7 +323,7 @@ test("ignores table headers and key declarations inside multiline strings and mu
     'architect = "openai/gpt-5"',
     "",
   ].join("\n")
-  const updated = editedConfig(before, { [BASE_BRANCH_KEY]: "dev" }).text
+  const updated = applyConfigValues(before, { [BASE_BRANCH_KEY]: "dev" })
   expect(updated).toContain(['notes = """', "[models]", 'architect = "fake"', '"""'].join("\n"))
   expect(updated).toContain(["items = [", '  "[models]",', '  "architect = fake",', "]"].join("\n"))
   expect(updated).toContain('base_branch = "dev"')

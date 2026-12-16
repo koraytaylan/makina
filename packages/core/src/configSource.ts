@@ -13,17 +13,9 @@ const SOURCE_KINDS = ["plans", "github", "gitlab", "azure", "jira"] as const
 /** The keys `[source]` takes for each kind, in the order a refusal lists them. */
 const PLANS_KEYS = ["kind", "title"] as const
 const ISSUE_SOURCE_KEYS = ["kind", "approve", "labels", "assignee", "milestone", "title"] as const
-const AZURE_SOURCE_KEYS = [
-  "kind",
-  "approve",
-  "labels",
-  "assignee",
-  "milestone",
-  "title",
-  "started",
-  "done",
-] as const
+const AZURE_SOURCE_KEYS = [...ISSUE_SOURCE_KEYS, "started", "done"] as const
 const JIRA_SOURCE_KEYS = ["kind", "approve", "jql", "started", "done"] as const
+const ALL_SOURCE_KEYS = [...new Set([...PLANS_KEYS, ...AZURE_SOURCE_KEYS, ...JIRA_SOURCE_KEYS])]
 
 /** The issue trackers `[source]` reads with an issue filter, and the service table each needs. */
 const ISSUE_KINDS = ["github", "gitlab", "azure"] as const
@@ -64,6 +56,7 @@ function applySource(raw: Record<string, unknown>, config: FactoryConfig): void 
     }
     return
   }
+  refuseUnknownKeys(table, "source", ALL_SOURCE_KEYS)
   throw new Error(
     `factory.toml: source.kind must be ${SOURCE_KINDS.map((k) => `'${k}'`).join(", ")}`,
   )

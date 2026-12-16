@@ -6,6 +6,7 @@ import {
   setHostConcurrencyCeiling,
 } from "../src/configBasic.ts"
 import { DEFAULT_BASE_BRANCH, LAND_STRATEGIES } from "../src/types.ts"
+import { refusal } from "./configRefusal.ts"
 
 const backoffCapRefusal = /caps\.agent_retry_backoff_ms must be an integer >= 1/u
 const emptyBaseBranchRefusal = /base_branch must not be empty/u
@@ -27,7 +28,6 @@ const EXPECTED_DEFAULT_GATE_CONFIRM_SECONDS = 60
 const EXPECTED_DEFAULT_PLAN_GATE_SECONDS = 120
 const CONFIGURED_GATE_CONFIRM_SECONDS = 5
 const EXPECTED_PARSED_CONCURRENCY = 4
-const EXPECTED_ALTERNATE_CONCURRENCY = 3
 
 test("absent file is the documented defaults", () => {
   const config = parseFactoryConfig("")
@@ -107,11 +107,32 @@ test("developer steps default to one hundred and accept only positive integers",
   )
 })
 
-test("ignores unknown keys — obsolete keys survive schema changes", () => {
-  const config = parseFactoryConfig("obsolete_key = 1\nconcurrency = 3")
-  expect(config.concurrency).toBe(EXPECTED_ALTERNATE_CONCURRENCY)
-  const caps = parseFactoryConfig("[caps]\nnope = 1\ngate_iterations = 2")
-  expect(caps.developerRetries).toBe(EXPECTED_DEFAULT_DEVELOPER_RETRIES)
+test.each([
+  ['[delivry]\nkind = "pull_request"', "delivry", "delivery"],
+  ['[deilvery]\nkind = "pull_request"', "deilvery", "delivery"],
+  ['[[gate]]\nname = "unit"\ncommand = "true"', "gate", "gates"],
+  ["concurency = 3", "concurency", "concurrency"],
+  ["[caps]\ngate_correctons = 2", "caps.gate_correctons", "gate_corrections"],
+  ['[delivery]\nknid = "pull_request"', "delivery.knid", "kind"],
+  [["[source]", 'knid = "plans"'].join("\n"), "source.knid", "kind"],
+  ['[watch]\npoll_secnds = "secret-value"', "watch.poll_secnds", "poll_seconds"],
+])("refuses a misspelled setting and suggests its replacement: %s", (settings, key, suggestion) => {
+  const message = refusal(settings)
+  expect(message).toStartWith(`factory.toml: ${key} is not a setting`)
+  expect(message).toContain(`Did you mean '${suggestion}'?`)
+  expect(message).not.toContain("secret-value")
+})
+
+test("refuses unrelated top-level and cap keys without suggesting corrections", () => {
+  for (const [settings, key] of [
+    ["obsolete_key = 1", "obsolete_key"],
+    ["[caps]\nnope = 1", "caps.nope"],
+    ['caps."" = 1', 'caps.""'],
+  ]) {
+    const message = refusal(settings)
+    expect(message).toStartWith(`factory.toml: ${key} is not a setting`)
+    expect(message).not.toContain("Did you mean")
+  }
 })
 
 test("legacy task_grain and iteration caps parse without being retained", () => {

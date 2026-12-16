@@ -4,8 +4,13 @@
  * when no line is marked `fix`.
  */
 import { homedir } from "node:os"
+import process from "node:process"
 import { errorMessage } from "@makina/core/errorMessage.ts"
+import { printableStart } from "@makina/core/excerpt.ts"
+import { MAKINA_DOCTOR_DIRECTORY_KEY } from "@makina/core/externalKeys.ts"
 import { gitOk } from "@makina/core/git.ts"
+import { tryRepositoryRoot } from "@makina/core/gitRepository.ts"
+import { hostEnvironment } from "@makina/core/hostEnvironment.ts"
 import { type HostPlatform, hostPlatform, PLATFORM_NAMES } from "@makina/core/hostPlatform.ts"
 import { checkoutOnlySandboxAvailable } from "@makina/core/roleCheckoutOnly.ts"
 import { sandboxAvailable } from "@makina/core/roleConfinement.ts"
@@ -16,6 +21,8 @@ import type { SnapshotPaths } from "./snapshotStore.ts"
 
 /** What the doctor looks at; each is this machine's unless a test passes its own. */
 interface DoctorProbes {
+  /** install.sh starts Bun in a clean directory and passes the original location separately. */
+  readonly invocationDirectory?: string
   readonly platform: HostPlatform
   readonly bunVersion: string
   /** Git's own `--version` line; rejects when Git cannot run. */
@@ -64,10 +71,36 @@ function machineProbes(directory: string = homedir()): DoctorProbes {
   const platform = hostPlatform()
   return {
     platform,
+    invocationDirectory: hostEnvironment()[MAKINA_DOCTOR_DIRECTORY_KEY] ?? process.cwd(),
     bunVersion: Bun.version,
     gitVersion: async () => (await gitOk(directory, ["--version"])).trim(),
     sandbox: () => probeHostSandbox(platform, directory),
     find: findProgram,
+  }
+}
+
+const MAX_SETTINGS_LINE = 500
+
+/** Inspect only this checkout's effective settings. Never print commands or register credentials. */
+async function settingsLines(directory?: string): Promise<DoctorLine[]> {
+  if (!directory) {
+    return []
+  }
+  try {
+    const root = await tryRepositoryRoot(directory)
+    if (!root) {
+      return []
+    }
+    // Keep the CLI startup graph dependency-free. Only a checkout inspection needs the host's parsers.
+    const { describeSettings }: typeof import("./doctorSettings.ts") = await import(
+      import.meta.resolve("./doctorSettings.ts")
+    )
+    return (await describeSettings(root)).map((text) => ({
+      mark: "ok",
+      text: printableStart(text, MAX_SETTINGS_LINE),
+    }))
+  } catch (error) {
+    return [{ mark: "fix", text: printableStart(errorMessage(error), MAX_SETTINGS_LINE) }]
   }
 }
 
@@ -142,10 +175,11 @@ async function runDoctor(
   probes: DoctorProbes = machineProbes(),
 ): Promise<DoctorReport> {
   const sandboxPromise = sandboxAnswer(probes)
-  const [sandbox, gitResult, hosts] = await Promise.all([
+  const [sandbox, gitResult, hosts, settings] = await Promise.all([
     sandboxPromise,
     gitLine(probes),
     hostLines(paths, probes.find, sandboxPromise),
+    settingsLines(probes.invocationDirectory),
   ])
   const found: DoctorLine[] = [
     platformLine(probes.platform),
@@ -153,11 +187,14 @@ async function runDoctor(
     gitResult,
     sandboxLine(sandbox, probes.platform),
     ...hosts,
+    ...settings,
   ]
   const ok = found.every((line) => line.mark !== "fix")
   let verdict = "Nothing blocks a run: start a session in a repository and run /makina-init."
   if (!ok) {
     verdict = "makina cannot run here yet: fix each line marked fix, then run makina doctor again."
+  } else if (settings.length > 0) {
+    verdict = "Nothing blocks a run in this checkout."
   }
   return {
     lines: [...found.map((line) => `${line.mark.padEnd(MARK_WIDTH)}${line.text}`), verdict],

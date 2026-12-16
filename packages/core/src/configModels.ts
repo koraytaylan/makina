@@ -1,4 +1,4 @@
-import { isPlainRecord } from "./record.ts"
+import { refuseUnknownKeys, tableValue } from "./configTable.ts"
 import type { FactoryConfig } from "./types.ts"
 
 /**
@@ -14,6 +14,8 @@ const MODEL_ROLES = ["architect", "developer", "reviewer"] as const
  */
 const RETIRED_MODEL_ROLE = "orchestrator"
 
+const MODEL_KEYS = [...MODEL_ROLES, "spawn", RETIRED_MODEL_ROLE] as const
+
 /** One factory role whose model override can be configured independently. */
 type ModelRole = (typeof MODEL_ROLES)[number]
 
@@ -26,13 +28,12 @@ const MAX_CONFIGURED_MODEL_LENGTH = 96
  */
 const configuredModelPattern = new RegExp(`^[!-~]{1,${MAX_CONFIGURED_MODEL_LENGTH}}$`, "u")
 
-function applyModels(models: unknown, config: FactoryConfig): void {
+function applyModels(value: unknown, config: FactoryConfig): void {
+  const models = tableValue(value, "models")
   if (models === undefined) {
     return
   }
-  if (!isPlainRecord(models)) {
-    throw new Error("factory.toml: models must be a table")
-  }
+  refuseUnknownKeys(models, "models", MODEL_KEYS)
   // Legacy key: validated so a malformed value still fails closed, but implementation
   // roles always delegate, so its value is not retained.
   const { spawn } = models

@@ -146,6 +146,9 @@ main() {
   trap 'exit 130' INT
   trap 'exit 143' TERM
   mkdir "$work/release" "$work/run"
+  if [ "$1" = doctor ]; then
+    export MAKINA_DOCTOR_DIRECTORY="$PWD"
+  fi
   # Bun reads settings and `.env` files from the directory it starts in, so it starts in an empty one.
   cd "$work/run"
 

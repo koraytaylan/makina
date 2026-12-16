@@ -1,6 +1,7 @@
 import { expect, test } from "bun:test"
 import { parseFactoryConfig } from "../src/config.ts"
 import { MODEL_ROLES, RETIRED_MODEL_ROLE } from "../src/configModels.ts"
+import { refusal } from "./configRefusal.ts"
 
 const modelsTableRefusal = /models must be a table/u
 /** One character past the longest model reference a [models] entry may hold. */
@@ -63,7 +64,7 @@ test("[models] role overrides do not require a separate spawn opt-in", () => {
   ).toBe("test/dev")
 })
 
-test("[models] fails closed on bad values, ignores unknown roles", () => {
+test("[models] fails closed on bad values and unknown roles", () => {
   expect(() => parseFactoryConfig("models = 5")).toThrow(modelsTableRefusal)
   expect(() => parseFactoryConfig('[models]\ndeveloper = "has space"')).toThrow(
     developerModelRefusal,
@@ -73,7 +74,10 @@ test("[models] fails closed on bad values, ignores unknown roles", () => {
     developerModelRefusal,
   )
   expect(() => parseFactoryConfig("[models]\ndeveloper = 5")).toThrow(developerModelRefusal)
-  expect(parseFactoryConfig('[models]\nplanner = "test/p"').models).toEqual({})
+  expect(() => parseFactoryConfig('[models]\nplanner = "test/p"')).toThrow(
+    "factory.toml: models.planner is not a setting",
+  )
+  expect(refusal("[models]", "reviwer = 0")).toContain("Did you mean 'reviewer'?")
 })
 
 test("[models] accepts both hosts' reference shapes, which the host grammar checks at use", () => {
