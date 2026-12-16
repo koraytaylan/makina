@@ -13,9 +13,10 @@ import {
   scratchDirectories,
   UNDELETABLE_ENTRIES,
 } from "@makina/core/test/execution.ts"
-import { ENTRY_MODULES, pointerPath } from "../src/pluginEntries.ts"
+import { pointerPath } from "../src/pluginEntries.ts"
 import { NODE_MODULES } from "../src/snapshotDependencies.ts"
 import { installSnapshot, pointEntriesLive } from "../src/snapshotInstall.ts"
+import { ENTRY_MODULES } from "../src/snapshotRuntime.ts"
 import {
   checkout,
   commitRevision,

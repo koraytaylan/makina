@@ -1,18 +1,28 @@
 import { expect, test } from "bun:test"
-import { lstat, readdir, readFile, readlink, realpath, stat, writeFile } from "node:fs/promises"
+import {
+  lstat,
+  mkdir,
+  readdir,
+  readFile,
+  readlink,
+  realpath,
+  stat,
+  writeFile,
+} from "node:fs/promises"
 import { join } from "node:path"
 import { pathToFileURL } from "node:url"
 import { compareCodeUnits } from "@makina/core/compare.ts"
 import { SNAPSHOT_POINTERS } from "@makina/core/deployedSnapshot.ts"
 import { revParse } from "@makina/core/gitRepository.ts"
 import { scratchDirectories } from "@makina/core/test/execution.ts"
-import { OPENCODE_PACKAGE } from "../src/pluginEntries.ts"
 import { NODE_MODULES } from "../src/snapshotDependencies.ts"
 import { installSnapshot, pointEntriesLive } from "../src/snapshotInstall.ts"
+import { OPENCODE_PACKAGE } from "../src/snapshotRuntime.ts"
 import {
   ageSnapshot,
   checkout,
   commitRevision,
+  deployLeftovers,
   SECOND_REVISION,
   THIRD_REVISION,
   WORKSPACE_PACKAGE,
@@ -107,4 +117,17 @@ test("a snapshot entry loads the OpenCode package's entry module of the snapshot
   await installSnapshot(paths)
   const entry = (await import(join(paths.entryDir, "index.ts"))) as { default: unknown }
   expect(entry.default).toBe(1)
+})
+
+test("an unrelated directory at the exact snapshot destination is left intact", async () => {
+  const paths = await checkout(fixture)
+  const name = await revParse(paths.repository, "HEAD")
+  const target = join(paths.snapshotHome, name)
+  await mkdir(target, { recursive: true })
+  await writeFile(join(target, "important"), "keep")
+  await expect(installSnapshot(paths)).rejects.toThrow(
+    `Cannot identify ${target} as a Makina snapshot`,
+  )
+  expect(await readFile(join(target, "important"), "utf8")).toBe("keep")
+  expect(await deployLeftovers(paths)).toEqual([`snapshots/${name}`])
 })

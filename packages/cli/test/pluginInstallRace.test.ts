@@ -8,8 +8,9 @@ import { pathPresent, unlessMissing } from "@makina/core/fsPath.ts"
 import { scratchDirectories, sh } from "@makina/core/test/execution.ts"
 import { rejectionOf } from "@makina/core/test/httpServer.ts"
 import { STEP_WAIT_MS, within } from "@makina/core/test/timing.ts"
-import { ENTRY_MODULES, pointerPath } from "../src/pluginEntries.ts"
+import { pointerPath } from "../src/pluginEntries.ts"
 import { installSnapshot, pointEntriesLive } from "../src/snapshotInstall.ts"
+import { ENTRY_MODULES } from "../src/snapshotRuntime.ts"
 import type { SnapshotPaths } from "../src/snapshotStore.ts"
 import {
   checkout,

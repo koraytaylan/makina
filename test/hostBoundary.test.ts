@@ -2,7 +2,7 @@ import { expect, test } from "bun:test"
 import { copyFile, mkdir, realpath, stat, symlink, writeFile } from "node:fs/promises"
 import { isBuiltin } from "node:module"
 import { dirname, isAbsolute, join, relative, sep } from "node:path"
-import { ENTRY_MODULES } from "@makina/cli/pluginEntries.ts"
+import { ENTRY_MODULES } from "@makina/cli/snapshotRuntime.ts"
 import { compareCodeUnits } from "@makina/core/compare.ts"
 import { scratchDirectories } from "@makina/core/test/execution.ts"
 import {

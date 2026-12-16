@@ -9,9 +9,10 @@ import { pathPresent } from "@makina/core/fsPath.ts"
 import { revParse } from "@makina/core/gitRepository.ts"
 import { forEachSequentially } from "@makina/core/sequential.ts"
 import { scratchDirectories } from "@makina/core/test/execution.ts"
-import { ENTRY_MODULES, OPENCODE_PACKAGE } from "../src/pluginEntries.ts"
+import { PLUGIN_MANIFEST } from "../src/claudeSettings.ts"
 import { NODE_MODULES } from "../src/snapshotDependencies.ts"
 import { installSnapshot, placeSnapshot, pointEntriesLive } from "../src/snapshotInstall.ts"
+import { ENTRY_MODULES, OPENCODE_PACKAGE } from "../src/snapshotRuntime.ts"
 import { COMPLETE_MARKER, STAGING_PREFIX } from "../src/snapshotStore.ts"
 import {
   agePath,
@@ -123,7 +124,8 @@ test("an incomplete snapshot directory without the completion marker is built ag
   // What a prune that stopped partway could leave behind.
   const partial = join(paths.snapshotHome, commit)
   await mkdir(join(partial, OPENCODE_PACKAGE), { recursive: true })
-  await writeFile(join(partial, OPENCODE_PACKAGE, "index.ts"), "export default 'partial'\n")
+  await mkdir(join(partial, PLUGIN_MANIFEST, ".."), { recursive: true })
+  await writeFile(join(partial, PLUGIN_MANIFEST), JSON.stringify({ name: "makina" }))
   const snapshot = await installSnapshot(paths)
   expect(await readFile(join(snapshot, OPENCODE_PACKAGE, "index.ts"), "utf8")).toBe(
     "export default 1\n",
@@ -262,10 +264,10 @@ test("a snapshot placed by another deploy of the same commit is used, never repl
   await writeFile(join(staging, "built"), "")
   expect(await placeSnapshot(paths, staging, target, commit)).toBe(false)
   expect(await pathPresent(join(target, IN_USE_SENTINEL))).toBe(true)
-  // An incomplete target, without its marker or tracked files, is replaced by the built one.
+  // An incomplete target, without its runtime files, is replaced by the built one.
   await rm(target, { recursive: true })
   await mkdir(target)
-  await writeFile(join(target, "partial"), "")
+  await writeFile(join(target, COMPLETE_MARKER), `${commit}\n`)
   expect(await placeSnapshot(paths, staging, target, commit)).toBe(true)
   expect(await readdir(target)).toEqual(["built"])
 })

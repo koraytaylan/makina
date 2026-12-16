@@ -1278,6 +1278,13 @@ removes a service's token in the system keychain (below). Bare `makina`, `makina
 `MAKINA_PLUGIN_ENTRY_DIR` and `MAKINA_CLAUDE_SETTINGS` override the three
 locations.
 
+Before reusing a snapshot, installation checks its marker, both OpenCode
+entry modules, the Claude Code and guard manifests, hooks and entry files,
+and the core workspace dependency. Doctor checks the files for each
+installed host and names a missing file. Reinstalling the same version
+rebuilds a damaged snapshot. If the destination holds an unrecognized
+directory, move it aside before retrying.
+
 Each host has its own pointer file in the snapshot directory (`current` for
 OpenCode, `current-claude` for Claude Code) that names what is installed for it.
 A run started in a session that still runs an older makina says so once, naming

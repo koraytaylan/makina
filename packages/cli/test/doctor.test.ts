@@ -295,6 +295,7 @@ test("incomplete plugin pairs, gone live guard entries, and partial OpenCode ent
   expect(incomplete.lines[CLAUDE_LINE]).toContain("plugin pair")
 
   const liveBroken = await checkout(fixture)
+  await rm(join(liveBroken.repository, GUARD_PLUGIN_FOLDER), { recursive: true })
   await writeSettings(
     liveBroken,
     Object.fromEntries([
@@ -308,3 +309,23 @@ test("incomplete plugin pairs, gone live guard entries, and partial OpenCode ent
   expect(missingLiveGuard.ok).toBe(false)
   expect(missingLiveGuard.lines[CLAUDE_LINE]).toContain("no longer exist")
 })
+
+test.each([
+  ["packages/opencode/index.ts", OPENCODE_LINE],
+  ["packages/opencode/tui.ts", OPENCODE_LINE],
+  ["packages/claude-guard/.claude-plugin/plugin.json", CLAUDE_LINE],
+  ["packages/claude/src/register.ts", CLAUDE_LINE],
+  ["node_modules/@makina/core", OPENCODE_LINE],
+] as const)(
+  "doctor detects a missing %s despite the marker and reinstall repairs it",
+  async (file, line) => {
+    const paths = await checkout(fixture)
+    const snapshot = await installSnapshot(paths)
+    await rm(join(snapshot, file))
+    const broken = await runDoctor(paths, MINIMUM_BUN, healthy())
+    expect(broken.ok).toBe(false)
+    expect(broken.lines[line]).toContain(file)
+    expect(await installSnapshot(paths)).toBe(snapshot)
+    expect((await runDoctor(paths, MINIMUM_BUN, healthy())).ok).toBe(true)
+  },
+)

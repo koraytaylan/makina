@@ -22,6 +22,7 @@ import { CURRENT_CLAUDE_SNAPSHOT } from "@makina/core/deployedSnapshot.ts"
 import { failAfterCleanup } from "@makina/core/dispose.ts"
 import { removeBuildDirectory } from "@makina/core/execution.ts"
 import {
+  lstatIfPresent,
   pathPresent,
   unlessMissing,
   writeFileAtomic,
@@ -30,6 +31,7 @@ import {
 
 import {
   GUARD_PLUGIN_FOLDER,
+  pluginName,
   readWritablePluginDirs,
   requireCurrentSettings,
   requireListable,
@@ -38,19 +40,20 @@ import {
 import { type HostChoice, servesHost } from "./hosts.ts"
 import { underInstallGuard } from "./installGuard.ts"
 import {
-  OPENCODE_PACKAGE,
   pointEntriesAtSnapshot,
   pointedSnapshots,
   restoreOpenCodeFiles,
   type WrittenOpenCodeFile,
   pointEntriesLive as writeLiveEntries,
 } from "./pluginEntries.ts"
+import { missingRuntimeFile, OPENCODE_PACKAGE } from "./snapshotRuntime.ts"
 import { checkoutSource, type SnapshotSource } from "./snapshotSource.ts"
 import {
   COMPLETE_MARKER,
   claudeNamedSnapshots,
   cleanupSnapshots,
   judgedPluginDirs,
+  markedSnapshot,
   renewSnapshots,
   type SnapshotPaths,
   STAGING_PREFIX,
@@ -88,6 +91,10 @@ async function buildSnapshot(
   try {
     await writeFileAtomic(join(staging, COMPLETE_MARKER), `${basename(staging)}\n`)
     await source.fill(staging, name)
+    const missing = await missingRuntimeFile(staging)
+    if (missing !== undefined) {
+      throw new Error(`Snapshot ${name} lacks a usable ${missing}. Nothing was installed.`)
+    }
     await writeFileAtomic(join(staging, COMPLETE_MARKER), `${name}\n`)
     return { target, built: await placeSnapshot(paths, staging, target, name) }
   } finally {
@@ -117,6 +124,14 @@ async function placeSnapshot(
     if (!(await pathPresent(target))) {
       throw error
     }
+  }
+  if (
+    !(await lstatIfPresent(target))?.isDirectory() ||
+    (!(await markedSnapshot(target)) && (await pluginName(target)) !== "makina")
+  ) {
+    throw new Error(
+      `Cannot identify ${target} as a Makina snapshot. Move it aside and retry the install.`,
+    )
   }
   await rm(target, { recursive: true, force: true })
   await rename(staging, target)

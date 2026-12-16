@@ -16,12 +16,9 @@ import { disposeInOrder } from "@makina/core/dispose.ts"
 import { errorCode } from "@makina/core/errorMessage.ts"
 import { unlessAbsent, unlessMissing, writeFileAtomic } from "@makina/core/fsPath.ts"
 import { forEachSequentially } from "@makina/core/sequential.ts"
+import { ENTRY_MODULES, OPENCODE_PACKAGE } from "./snapshotRuntime.ts"
 import { realPathOf, type SnapshotPaths, snapshotOf } from "./snapshotStore.ts"
 
-/** Entry files the host loads: each serves one entry module of the OpenCode package. */
-const ENTRY_MODULES = ["index.ts", "tui.ts"] as const
-/** The OpenCode package's folder in the checkout and in each snapshot, which holds the entry modules. */
-const OPENCODE_PACKAGE = join("packages", "opencode")
 /** The scheme of the module URL an entry names. */
 const FILE_URL_PREFIX = "file:"
 
@@ -269,11 +266,9 @@ async function removeEntries(paths: SnapshotPaths): Promise<string[]> {
 
 export type { WrittenOpenCodeFile }
 export {
-  ENTRY_MODULES,
   entryKindDetails,
   entrySource,
   installedEntryKind,
-  OPENCODE_PACKAGE,
   pointEntriesAtSnapshot,
   pointEntriesLive,
   pointedSnapshots,

@@ -6,8 +6,9 @@ import { CURRENT_CLAUDE_SNAPSHOT } from "@makina/core/deployedSnapshot.ts"
 import { CLAUDE_CODE_PLUGIN_DIRS_KEY } from "@makina/core/externalKeys.ts"
 import { pathPresent } from "@makina/core/fsPath.ts"
 import { scratchDirectories } from "@makina/core/test/execution.ts"
-import { ENTRY_MODULES, pointerPath } from "../src/pluginEntries.ts"
+import { pointerPath } from "../src/pluginEntries.ts"
 import { installSnapshot } from "../src/snapshotInstall.ts"
+import { ENTRY_MODULES } from "../src/snapshotRuntime.ts"
 import { uninstallHosts } from "../src/uninstall.ts"
 import {
   ageSnapshot,

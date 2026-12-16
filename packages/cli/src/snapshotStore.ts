@@ -21,6 +21,7 @@ import { relativeInside } from "@makina/core/planPaths.ts"
 import { forEachSequentially } from "@makina/core/sequential.ts"
 import { entryPath, GUARD_PLUGIN_FOLDER, pluginName, readPluginDirs } from "./claudeSettings.ts"
 import { NODE_MODULES } from "./snapshotDependencies.ts"
+import { missingRuntimeFile } from "./snapshotRuntime.ts"
 import type { PluginValidator } from "./snapshotValidate.ts"
 
 /** The name prefix of a snapshot being assembled; never named by an entry. */
@@ -52,22 +53,36 @@ interface SnapshotPaths {
   cleanupWarnings?: string[]
 }
 
-/**
- * Whether `target` is a complete snapshot named `commit`: it carries the marker written last when it was built, or,
- * named by a commit and made before that marker existed, it holds every file of the commit's tree and its
- * `node_modules` (a directory, or in a snapshot made before the workspace layout one link to the checkout's), and is
- * then marked. A release snapshot, named by its version, was always marked. One a prune stopped partway (the marker
- * goes first) is incomplete, so no snapshot that may be loading is ever removed and rebuilt in place.
+/** An exact marker is evidence of ownership, even if some runtime files were lost. */
+async function markedSnapshot(target: string): Promise<boolean> {
+  const marker = join(target, COMPLETE_MARKER)
+  const info = await lstatIfPresent(marker)
+  const expected = `${basename(target)}\n`
+  return (
+    info?.isFile() === true &&
+    info.size === expected.length &&
+    (await readBoundedStateFile(marker, expected.length)) === expected
+  )
+}
+
+/** A marker records publication. The entry files and dependencies must still be present.
+ * A legacy checkout export without a marker must also hold its entire committed tree.
  */
 async function snapshotComplete(
   paths: SnapshotPaths,
   target: string,
   commit: string,
 ): Promise<boolean> {
-  if (await pathPresent(join(target, COMPLETE_MARKER))) {
-    return true
+  if (
+    !(await lstatIfPresent(target))?.isDirectory() ||
+    (await missingRuntimeFile(target)) !== undefined
+  ) {
+    return false
   }
-  if (!(SNAPSHOT_COMMIT.test(commit) && (await pathPresent(target)))) {
+  if (await lstatIfPresent(join(target, COMPLETE_MARKER))) {
+    return markedSnapshot(target)
+  }
+  if (!SNAPSHOT_COMMIT.test(commit)) {
     return false
   }
   const listing = await gitOk(paths.repository, ["ls-tree", "-r", "-z", "--name-only", commit])
@@ -118,11 +133,10 @@ async function pruneSnapshots(paths: SnapshotPaths, keep: readonly string[]): Pr
     }
     const marker = join(path, COMPLETE_MARKER)
     const info = await lstatIfPresent(marker)
-    const expected = `${entry.name}\n`
-    if (!info?.isFile() || info.mtimeMs > cutoff || info.size !== expected.length) {
+    if (!info?.isFile() || info.mtimeMs > cutoff) {
       return
     }
-    if ((await readBoundedStateFile(marker, expected.length)) !== expected) {
+    if (!(await markedSnapshot(path))) {
       return
     }
     const current = await lstatIfPresent(marker)
@@ -252,6 +266,7 @@ export {
   cleanupSnapshots,
   judgedPluginDirs,
   makinaEntryJudge,
+  markedSnapshot,
   pruneSnapshots,
   RETAINED_SNAPSHOT_MS,
   realPathOf,

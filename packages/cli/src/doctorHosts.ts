@@ -10,13 +10,9 @@ import type { HostPlatform } from "@makina/core/hostPlatform.ts"
 import { entryPath, GUARD_PLUGIN_FOLDER } from "./claudeSettings.ts"
 import type { ProgramFinder } from "./hosts.ts"
 import { type OwnPluginDir, ownPluginDirs } from "./installedHosts.ts"
-import {
-  ENTRY_MODULES,
-  entryKindDetails,
-  installedEntryKind,
-  pointedSnapshots,
-} from "./pluginEntries.ts"
-import { COMPLETE_MARKER, type SnapshotPaths } from "./snapshotStore.ts"
+import { entryKindDetails, installedEntryKind, pointedSnapshots } from "./pluginEntries.ts"
+import { ENTRY_MODULES, missingRuntimeFile } from "./snapshotRuntime.ts"
+import { markedSnapshot, type SnapshotPaths } from "./snapshotStore.ts"
 
 /** One finding: `ok`, `note` (worth knowing, blocks nothing) or `fix` (blocks a run), and what it says. */
 interface DoctorLine {
@@ -91,9 +87,20 @@ async function claudeInstall(paths: SnapshotPaths): Promise<OwnPluginDir[] | str
 /** Whether makina's own plugin folder entry is there to load: a snapshot's carries its marker, any other exists. */
 function loadable({ entry, snapshot }: OwnPluginDir): Promise<boolean> {
   if (snapshot !== undefined) {
-    return pathPresent(join(snapshot, COMPLETE_MARKER))
+    return markedSnapshot(snapshot)
   }
   return pathPresent(entryPath(entry) ?? entry)
+}
+
+async function runtimeProblem(
+  snapshot: string,
+  host: "claude" | "opencode",
+): Promise<string | undefined> {
+  const missing = await missingRuntimeFile(snapshot, host)
+  if (missing !== undefined) {
+    return `${snapshot} lacks a usable ${missing}. Run makina install ${host}.`
+  }
+  return undefined
 }
 
 /** Claude Code's finding: it runs makina when its program is on `PATH`, makina is listed and roles can be sandboxed. */
@@ -137,6 +144,14 @@ async function claudeFinding(
         text: `Claude Code (${where}): ${CLAUDE_CODE_PLUGIN_DIRS_KEY} of ${paths.claudeSettings} is missing part of makina's plugin pair (both makina and ${GUARD_PLUGIN_FOLDER} are required); run makina install claude.`,
       },
     }
+  }
+  const snapshots = new Set(installed.flatMap(({ snapshot }) => snapshot ?? []))
+  const problems = await Promise.all(
+    [...snapshots].map((snapshot) => runtimeProblem(snapshot, "claude")),
+  )
+  const problem = problems.find((issue) => issue !== undefined)
+  if (problem) {
+    return { runs: false, line: { mark: "fix", text: `Claude Code (${where}): ${problem}` } }
   }
   const from = `loads makina from ${installed.map(({ entry }) => entry).join(", ")}, named in ${CLAUDE_CODE_PLUGIN_DIRS_KEY} of ${paths.claudeSettings}`
   if (program === undefined) {
@@ -194,7 +209,7 @@ async function openCodeFinding(paths: SnapshotPaths, find: ProgramFinder): Promi
   let from = `the checkout the live entries in ${paths.entryDir} name`
   if (kind === "snapshot") {
     const [snapshot] = await pointedSnapshots(paths)
-    if (snapshot === undefined || !(await pathPresent(join(snapshot, COMPLETE_MARKER)))) {
+    if (snapshot === undefined || !(await markedSnapshot(snapshot))) {
       return {
         runs: false,
         line: {
@@ -202,6 +217,10 @@ async function openCodeFinding(paths: SnapshotPaths, find: ProgramFinder): Promi
           text: `OpenCode (${where}): the entries in ${paths.entryDir} name no makina snapshot that exists; run makina install opencode.`,
         },
       }
+    }
+    const problem = await runtimeProblem(snapshot, "opencode")
+    if (problem) {
+      return { runs: false, line: { mark: "fix", text: `OpenCode (${where}): ${problem}` } }
     }
     from = `${snapshot}, through the entries in ${paths.entryDir}`
   }

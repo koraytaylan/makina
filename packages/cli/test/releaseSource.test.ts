@@ -110,6 +110,7 @@ test("releaseSource with default installer copies pre-installed node_modules wit
   const paths = await unpackedRelease(fixture)
   await mkdir(join(paths.repository, NODE_MODULES, "dependency"), { recursive: true })
   await mkdir(join(paths.repository, NODE_MODULES, "@makina", "core"), { recursive: true })
+  await writeFile(join(paths.repository, NODE_MODULES, "@makina/core/package.json"), "{}")
   await writeFile(join(paths.repository, NODE_MODULES, INSTALLED_MODULES_MARKER), "ok\n")
   await writeFile(
     join(paths.repository, NODE_MODULES, "dependency", "index.js"),
@@ -144,4 +145,14 @@ test("releaseSource with default installer falls back to bunInstall when pre-ins
       source: releaseSource(missingLink.repository),
     }),
   ).rejects.toThrow("refused: Bun could not install makina's dependencies")
+})
+
+test("a missing runtime entry refuses a new release before either host changes", async () => {
+  const paths = await unpackedRelease(fixture)
+  const missing = "packages/opencode/tui.ts"
+  await rm(join(paths.repository, missing))
+  const source = releaseSource(paths.repository, recordingInstaller().install)
+  await expect(installSnapshot(paths, { source })).rejects.toThrow(`lacks a usable ${missing}`)
+  expect(await deployLeftovers(paths)).toEqual([])
+  expect(await pathPresent(paths.claudeSettings)).toBe(false)
 })

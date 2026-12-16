@@ -61,6 +61,11 @@ const WORKSPACE_FILES: Readonly<Record<string, string>> = {
   "packages/opencode/index.ts": "export default 1\n",
   "packages/opencode/tui.ts": "export default 2\n",
   "packages/claude-guard/.claude-plugin/plugin.json": `${JSON.stringify({ name: "makina-guard" })}\n`,
+  "packages/claude/package.json": JSON.stringify({ name: "@makina/claude" }),
+  "packages/claude/src/register.ts": "{}",
+  "packages/claude/src/relay.ts": "{}",
+  "packages/claude-guard/hooks/hooks.json": "{}",
+  "packages/claude-guard/hooks/guardRegister.ts": "{}",
   "packages/claude-guard/package.json": `${JSON.stringify({ name: "@makina/claude-guard" })}\n`,
 }
 
@@ -87,33 +92,38 @@ async function filesUnder(directory: string): Promise<string[]> {
     .sort(compareCodeUnits)
 }
 
+const PACKED_FILES = [
+  ".claude-plugin/plugin.json",
+  "bun.lock",
+  "bunfig.toml",
+  "hooks/hooks.json",
+  "makina-workspace.json",
+  "package.json",
+  "packages/claude-guard/.claude-plugin/plugin.json",
+  "packages/claude/package.json",
+  "packages/claude/src/register.ts",
+  "packages/claude/src/relay.ts",
+  "packages/claude-guard/hooks/hooks.json",
+  "packages/claude-guard/hooks/guardRegister.ts",
+  "packages/claude-guard/package.json",
+  "packages/cli/bin/makina.mjs",
+  "packages/cli/package.json",
+  "packages/cli/src/main.ts",
+  "packages/core/package.json",
+  "packages/core/src/x.ts",
+  "packages/opencode/index.ts",
+  "packages/opencode/package.json",
+  "packages/opencode/tui.ts",
+  "tsconfig.json",
+].sort(compareCodeUnits)
+
 test("a release holds the served sources of the commit, the lockfile and its generated manifest, and no test or tool", async () => {
   const { checkout, target } = await workspace()
   const commit = await revParse(checkout, "HEAD")
   expect(await packRelease(checkout, target)).toEqual([
     `Packed makina from commit ${commit} into ${target}.`,
   ])
-  expect(await filesUnder(target)).toEqual(
-    [
-      ".claude-plugin/plugin.json",
-      "bun.lock",
-      "bunfig.toml",
-      "hooks/hooks.json",
-      "makina-workspace.json",
-      "package.json",
-      "packages/claude-guard/.claude-plugin/plugin.json",
-      "packages/claude-guard/package.json",
-      "packages/cli/bin/makina.mjs",
-      "packages/cli/package.json",
-      "packages/cli/src/main.ts",
-      "packages/core/package.json",
-      "packages/core/src/x.ts",
-      "packages/opencode/index.ts",
-      "packages/opencode/package.json",
-      "packages/opencode/tui.ts",
-      "tsconfig.json",
-    ].sort(compareCodeUnits),
-  )
+  expect(await filesUnder(target)).toEqual(PACKED_FILES)
   expect(await readFile(join(target, "makina-workspace.json"), "utf8")).toBe(WORKSPACE_MANIFEST)
   expect(JSON.parse(await readFile(join(target, "package.json"), "utf8"))).toEqual({
     name: "makina",

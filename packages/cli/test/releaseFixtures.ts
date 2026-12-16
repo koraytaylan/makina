@@ -15,18 +15,26 @@ const RELEASE_VERSION = "1.2.3"
 const WORKSPACE_MANIFEST_TEXT = `${JSON.stringify({ name: "makina-workspace", private: true, workspaces: ["packages/*"] })}\n`
 
 /** The files of the fixture release, by path. */
+const CLAUDE_FILES: Readonly<Record<string, string>> = {
+  [PLUGIN_MANIFEST]: `${JSON.stringify({ name: "makina" })}\n`,
+  "hooks/hooks.json": `${JSON.stringify({ modules: [] })}\n`,
+  "packages/claude/src/register.ts": "export {}",
+  "packages/claude/src/relay.ts": "export {}",
+  "packages/claude-guard/hooks/hooks.json": "{}",
+  "packages/claude-guard/hooks/guardRegister.ts": "export {}",
+  [join("packages/claude-guard", PLUGIN_MANIFEST)]: `${JSON.stringify({ name: "makina-guard" })}\n`,
+}
+
 const RELEASE_FILES: Readonly<Record<string, string>> = {
+  ...CLAUDE_FILES,
   "package.json": `${JSON.stringify({ name: "makina", version: RELEASE_VERSION })}\n`,
   "makina-workspace.json": WORKSPACE_MANIFEST_TEXT,
   "bunfig.toml": '[install]\nlinker = "hoisted"\n',
   "bun.lock": "{}\n",
   "tsconfig.json": "{}\n",
-  [PLUGIN_MANIFEST]: `${JSON.stringify({ name: "makina" })}\n`,
-  "hooks/hooks.json": `${JSON.stringify({ modules: [] })}\n`,
   "packages/opencode/package.json": `${JSON.stringify({ name: "@makina/opencode" })}\n`,
   "packages/opencode/index.ts": "export default 1\n",
   "packages/opencode/tui.ts": "export default 2\n",
-  [join("packages/claude-guard", PLUGIN_MANIFEST)]: `${JSON.stringify({ name: "makina-guard" })}\n`,
 }
 
 /** Writes `files` under `root`, each by its relative path. */
@@ -67,9 +75,12 @@ function recordingInstaller(): {
     installs,
     install: async (snapshot) => {
       installs.push(snapshot)
-      await writeFiles(snapshot, { [join(NODE_MODULES, "dependency", "index.js")]: "export {}\n" })
+      await writeFiles(snapshot, {
+        [join(NODE_MODULES, "@makina/core/package.json")]: "{}",
+        [join(NODE_MODULES, "dependency", "index.js")]: "export {}\n",
+      })
     },
   }
 }
 
-export { recordingInstaller, unpackedRelease, WORKSPACE_MANIFEST_TEXT, writeFiles }
+export { CLAUDE_FILES, recordingInstaller, unpackedRelease, WORKSPACE_MANIFEST_TEXT, writeFiles }

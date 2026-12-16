@@ -12,9 +12,10 @@ import { revParse } from "@makina/core/gitRepository.ts"
 import { commitAll } from "@makina/core/gitTree.ts"
 import { initTestRepository } from "@makina/core/test/execution.ts"
 import { GUARD_PLUGIN_FOLDER } from "../src/claudeSettings.ts"
-import { OPENCODE_PACKAGE } from "../src/pluginEntries.ts"
 import { NODE_MODULES } from "../src/snapshotDependencies.ts"
+import { OPENCODE_PACKAGE } from "../src/snapshotRuntime.ts"
 import { COMPLETE_MARKER, RETAINED_SNAPSHOT_MS, type SnapshotPaths } from "../src/snapshotStore.ts"
+import { CLAUDE_FILES, writeFiles } from "./releaseFixtures.ts"
 
 /** Successive values the server entry module exports in each committed revision. */
 const SECOND_REVISION = 2
@@ -43,6 +44,11 @@ async function checkout(fixture: () => Promise<string>): Promise<SnapshotPaths> 
   await writeFile(join(opencode, "package.json"), JSON.stringify({ name: WORKSPACE_PACKAGE }))
   await writeFile(join(opencode, "index.ts"), "export default 1\n")
   await writeFile(join(opencode, "tui.ts"), "export default 2\n")
+  await writeFiles(repository, {
+    ...CLAUDE_FILES,
+    "packages/core/package.json": JSON.stringify({ name: "@makina/core" }),
+  })
+  await symlink("../../packages/core", join(repository, NODE_MODULES, "@makina/core"))
   await initTestRepository(repository)
   await commitAll(repository, "chore: first")
   return {
@@ -50,7 +56,7 @@ async function checkout(fixture: () => Promise<string>): Promise<SnapshotPaths> 
     snapshotHome: join(scratch, "snapshot"),
     entryDir: join(scratch, "entries"),
     claudeSettings: join(scratch, "claude", "settings.json"),
-    // A fixture checkout holds no plugin for Claude Code to validate; the load check has its own tests.
+    // The load check has its own tests.
     validatePlugin: () => Promise.resolve([]),
   }
 }
