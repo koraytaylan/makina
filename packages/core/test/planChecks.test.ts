@@ -134,12 +134,12 @@ test("an approved plan check identical to an unscoped configured gate merges int
   const config = parseFactoryConfig(UNSCOPED_LINT_CONFIG)
   const [configured] = config.gates
   expect(configured.scope).toBeUndefined()
-  const checks = parsePlanChecks([configured], "integration")
+  const checks = parsePlanChecks([configured], "integration") ?? []
   expect(integrationChecks({ ...plan, tasks: [], checks }, config)).toEqual(checks)
   const continuous = parseFactoryConfig(`${UNSCOPED_LINT_CONFIG}after_landing = true`)
-  const combined = { ...plan, checks: [...(checks ?? []), group] }
+  const combined = { ...plan, checks: [...checks, group] }
   expect(landingChecks(combined, continuous).gates).toEqual(continuous.gates)
-  expect(finalSweepChecks(combined, continuous).gates).toEqual([...(checks ?? []), group])
+  expect(finalSweepChecks(combined, continuous).gates).toEqual([...checks, group])
   const conflicting = parsePlanChecks([{ ...configured, command: "bun test" }], "integration")
   expect(() => integrationChecks({ ...plan, tasks: [], checks: conflicting }, config)).toThrow(
     `check '${configured.name}' conflicts with factory configuration`,
