@@ -88,4 +88,12 @@ function commandPrograms(command: string): string[] {
   return programs
 }
 
-export { commandPrograms, PATH_FORM, programName, TOOLCHAIN_NAME }
+export {
+  ASSIGNMENT,
+  COMMAND_PREFIXES,
+  commandPrograms,
+  PATH_FORM,
+  PREFIX_ARGUMENT,
+  programName,
+  TOOLCHAIN_NAME,
+}

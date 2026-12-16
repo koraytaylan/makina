@@ -2152,9 +2152,17 @@ otherwise implementation refuses before creating workers or changing the reposit
 The host reads each pending task's Done when for commands: a code span of two or
 more words that starts with one of the plan's declared `toolchains`. Each must
 be run whole by a check the host runs for that task (its own `checks` and
-`setup_checks`, the plan's, or a configured gate): the same words in the same
-order, wherever they sit in the check's command, with options (`-q`,
-`--locked`) ignored. A check that runs the command with a further argument
+`setup_checks`, the plan's, or a configured gate). The program must run with
+the same arguments and options in the same order. Printing a command does
+not run it. For example, neither `echo cargo test --workspace` nor
+`cargo test --workspace --no-run` proves `cargo test --workspace`.
+For `cargo test` and `cargo clippy`, the comparison ignores only `-q`,
+`--quiet` and `--message-format=short` before `--`. The validator recognizes
+individual steps in a check, including common shell wrappers and command
+substitutions. It compares the written commands and cannot predict which
+conditional branches will run. For a compound command in Done when, use
+the whole check verbatim or name the check.
+A check that runs the command with a further argument
 proves less than the Done when names, so `cargo xtask integration` is not
 proved by a check that runs `cargo xtask integration webhook_receiver`. Naming
 a check instead of spelling its command always passes. Not judged: a task that

@@ -7,7 +7,7 @@ import {
   SUMMARY_COMMAND_NAME,
 } from "./commandText.ts"
 import { implementInvocation, MAKINA_PERMISSIONS, permissionCallName } from "./permissions.ts"
-import { CHECK_REACH_RULE } from "./promptsRules.ts"
+import { CHECK_REACH_RULE, DONE_WHEN_RULE } from "./promptsRules.ts"
 import { DEFAULT_BASE_BRANCH, type ToolCalling } from "./types.ts"
 
 /** The approval guarantees both hosts state, identical wherever the review step names approval. */
@@ -102,10 +102,7 @@ Each numbered plan directory contains:
 Start plan status at todo and task status at todo, with no fabricated landing OIDs.
 Every task has ordered \`**Steps:**\` (at most six) and exactly one falsifiable
 \`- **Done when:**\` criterion citing the INV identifiers it proves.
-A command the Done when spells in backticks must be run whole by one of the task's
-checks or a PLAN.md check, options aside; otherwise name the check. A check that runs
-it with a further argument proves less. No role has a shell, so a command no approved
-check runs can never be proved.
+${DONE_WHEN_RULE}
 Every declared invariant must be proved by a task, and no task may cite undeclared
 invariants; use executable proofs rather than assertions of completion.
 

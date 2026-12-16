@@ -5,7 +5,7 @@ import { planGuide } from "../src/planGuide.ts"
 import { planContract } from "../src/planningPrompts.ts"
 import { taskPlanAmendmentPacket } from "../src/promptsAmendment.ts"
 import { repairPacket } from "../src/promptsRepair.ts"
-import { CHECK_REACH_RULE } from "../src/promptsRules.ts"
+import { CHECK_REACH_RULE, DONE_WHEN_RULE } from "../src/promptsRules.ts"
 
 test("task plan amendment packets carry the blocker evidence and the preserved implementation", () => {
   const packet = taskPlanAmendmentPacket({
@@ -40,7 +40,7 @@ test("repair agents are told the host carries a saved run's untouched in-run ame
   expect(packet).toContain("your version replaces the amended one whole")
 })
 
-test("whoever writes a task's checks is told a check must be passable within the task's touches", () => {
+test("a task's checks must cover whole commands and be passable within its touches in every authoring prompt", () => {
   const packet = taskPlanAmendmentPacket({
     planRelPath: "docs/plans/0001-plan",
     taskId: "widget",
@@ -49,7 +49,9 @@ test("whoever writes a task's checks is told a check must be passable within the
     authorizationPath: "/plan/AUTHORIZATION.md",
   })
   expect(CHECK_REACH_RULE).toContain("by editing only its touches")
-  expect(packet).toContain(CHECK_REACH_RULE)
-  expect(planGuide("direct")).toContain(CHECK_REACH_RULE)
-  expect(planContract("direct")).toContain(CHECK_REACH_RULE)
+  expect(DONE_WHEN_RULE).toContain("run the whole command with the same arguments and options")
+  for (const text of [packet, planGuide("direct"), planContract("direct")]) {
+    expect(text).toContain(CHECK_REACH_RULE)
+    expect(text).toContain(DONE_WHEN_RULE)
+  }
 })

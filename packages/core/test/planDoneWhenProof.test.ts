@@ -54,7 +54,7 @@ test("a whole check command, one step of it, a wrapped one and a check's name ar
   expect(doneWhenProofIssues([whole, step, named, wrapped, substituted], PLAN)).toEqual([])
 })
 
-test("options do not decide a proof, a further argument does", () => {
+test("Cargo quiet output preserves a proof, a further argument narrows it", () => {
   const quiet: Gate = { name: "unit", command: "cargo test --quiet -p a session_tests" }
   expect(
     doneWhenProofIssues([taskOf("`cargo test -p a session_tests` passes.", [quiet])], PLAN),
@@ -63,6 +63,73 @@ test("options do not decide a proof, a further argument does", () => {
   expect(doneWhenProofIssues([taskOf("`cargo test -p a` passes.", [quiet])], PLAN)).toEqual([
     expect.stringContaining("names `cargo test -p a`, which no approved check runs"),
   ])
+})
+
+test.each([
+  "cargo test",
+  "cargo test --no-run",
+  "cargo test --lib",
+  "cargo test --package=api",
+  "cargo test --workspace --no-run",
+  "cargo test --workspace --lib",
+  "cargo test --workspace --package=api",
+  "cargo test --workspace > log --lib",
+  "cargo test --workspace -- --list",
+  "echo cargo test --workspace",
+  "echo $(pwd) cargo test --workspace",
+  "echo '$(cargo test --workspace)'",
+  "command -v cargo test --workspace",
+  "printf '%s' 'ok; cargo test --workspace'",
+  'echo "ok && cargo test --workspace"',
+  "true # ok; cargo test --workspace",
+  "sh -c 'echo cargo test --workspace'",
+  "env CI=true echo cargo test --workspace",
+  "cargo test --lib && echo cargo test --workspace",
+  "cargo 'test --workspace'",
+  "cargo test --workspace ''",
+  "cargo test --workspace '",
+])("a workspace test is unproved by %s", (command) => {
+  const task = taskOf("`cargo test --workspace` passes.", [{ name: "tests", command }])
+  const before = structuredClone(task)
+  expect(doneWhenProofIssues([task], PLAN)).toEqual([
+    expect.stringContaining("names `cargo test --workspace`, which no approved check runs"),
+  ])
+  expect(task).toEqual(before)
+})
+
+test.each([
+  ["cargo test --locked", "cargo test"],
+  ["cargo test --package=api", "cargo test --package=cli"],
+  ["cargo test", "cargo test --lib"],
+  ["cargo test", "echo cargo test"],
+  ["cargo test --workspace", "echo cargo test"],
+  ["cargo test && cargo fmt", "cargo test || cargo fmt"],
+  ["cargo test", "cargo test -- --ignored"],
+  ["cargo test --", "cargo test -- -q"],
+  ["cargo xtask integration", "cargo xtask integration -q"],
+  ["cargo test 'a  b'", "cargo test 'a b'"],
+  ["git log -1", "git log -2"],
+  ["git diff", "git diff --quiet"],
+])("%s keeps every semantic argument when compared with %s", (named, command) => {
+  const task = taskOf(`\`${named}\` passes.`, [{ name: "proof", command }])
+  const before = structuredClone(task)
+  expect(doneWhenProofIssues([task], PLAN)).toEqual([
+    expect.stringContaining(`names \`${named}\`, which no approved check runs`),
+  ])
+  expect(task).toEqual(before)
+})
+
+test.each([
+  "CI=true cargo test -q --workspace",
+  "cd src && env -i CI=true timeout 60s cargo test --workspace 2>&1",
+  "sh -c 'cargo test --workspace | tee log'",
+  'bash -lc "cargo test --workspace"',
+  'out="$(cargo test --workspace 2>&1)" || rc=1',
+  "out=$(cargo test --workspace 2>&1) || rc=1",
+  'cargo "test" --workspace # run the whole workspace',
+])("a workspace test is proved by %s", (command) => {
+  const task = taskOf("`cargo test --workspace` passes.", [{ name: "tests", command }])
+  expect(doneWhenProofIssues([task], PLAN)).toEqual([])
 })
 
 test("a plan check, a setup check and a configured gate prove a command at their own tier", () => {

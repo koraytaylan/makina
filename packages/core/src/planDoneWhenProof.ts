@@ -1,16 +1,18 @@
 /** The commands a task's Done when names that no approved check runs, so no role could ever prove them. */
+import { ASSIGNMENT, COMMAND_PREFIXES, PREFIX_ARGUMENT } from "./toolchainCommands.ts"
 import type { Gate, Plan, Task } from "./types.ts"
 
 /** An inline code span of a Done when, capturing its text. */
 const CODE_SPAN_PATTERN = /`(?<span>[^`\n]+)`/gu
-/** Shell quoting, which changes no word a command is compared by. */
-const QUOTE_PATTERN = /["']/gu
-/** Where one simple command ends inside a shell text: an operator, a grouping, a redirection or a line end. */
-const COMMAND_END_PATTERN = /\d*[<>]+&?\d*|[|&;()\n]+|\$\(/gu
+/** Plain shell words (including quoted parts), control operators and redirects with one target. */
+const SHELL_TOKEN =
+  /[ \t]+|#[^\n]*|(?<end>[|;&()\n])|(?<redirect>\d*(?:>>|[<>]&?)[ \t]*)?(?<word>(?:[^ \t\n|;&()<>"'\\`]|\\.|'[^']*'|"(?:[^"\\]|\\.)*")+)|(?<unsupported>.)/gu
+const QUOTED_WORD = /^(?:'(?<single>[^']*)'|"(?<double>[^"\\]*)")$/u
+const QUOTED_SUBSTITUTION = /^"\$\((?<body>[^()]*)\)"$/u
+const SHELL_PROGRAM = /^(?:\/bin\/)?(?:ba|da|z)?sh$/u
+const CARGO_OUTPUT = new Set(["-q", "--quiet", "--message-format=short"])
 /** A run of whitespace between the words of a command. */
 const WHITESPACE_RUN_PATTERN = /\s+/u
-/** The word that stands for the end of a simple command in a compared word list. */
-const COMMAND_END = "\u0000"
 /** A word of quoted output (`error: ...`, `test result: ok`), which no command spells. */
 const OUTPUT_LABEL_PATTERN = /:$/u
 /** Fewest words a code span has when it is a command and not a mention of a program. */
@@ -19,31 +21,94 @@ const MINIMUM_COMMAND_WORDS = 2
 /** The plan-level proofs and programs a task's Done when is read against. */
 type PlanProofContext = Pick<Plan, "checks" | "setupChecks" | "toolchains">
 
-/**
- * The words a command is compared by: quoting removed, each command end marked, and options
- * dropped, so `cargo test -q -p a` and `cargo test -p a` compare equal while an extra argument,
- * which narrows what runs, does not.
- */
-function comparedWords(command: string): string[] {
-  return command
-    .replace(QUOTE_PATTERN, "")
-    .replace(COMMAND_END_PATTERN, ` ${COMMAND_END} `)
-    .split(WHITESPACE_RUN_PATTERN)
-    .filter((word) => word !== "" && !word.startsWith("-"))
-}
-
-/** Whether `ran` runs `named` whole: its words in order, ending where a command of `ran` ends. */
-function runsWhole(ran: readonly string[], named: readonly string[]): boolean {
-  for (let start = 0; start + named.length <= ran.length; start += 1) {
-    const end = start + named.length
-    if (
-      named.every((word, offset) => ran[start + offset] === word) &&
-      (end === ran.length || ran[end] === COMMAND_END)
-    ) {
-      return true
+/** Keep quoted text in its own argument. A redirect consumes its target, never the following flags. */
+function simpleCommands(command: string): string[][] {
+  const commands: string[][] = []
+  let words: string[] = []
+  for (const token of command.matchAll(SHELL_TOKEN)) {
+    const { word, end, unsupported, redirect } = token.groups ?? {}
+    if (unsupported) {
+      return []
+    }
+    if (end) {
+      commands.push(words)
+      words = []
+      // Words following a substitution still belong to the outer command.
+      if (end === ")") {
+        words.push(end)
+      }
+    } else if (word && !redirect) {
+      words.push(word)
     }
   }
-  return false
+  return [...commands, words]
+}
+
+/** Strip only prefixes that invoke the next program. In particular, `command -v` merely looks it up. */
+function executable(words: string[]): string[] {
+  let index = 0
+  while (index < words.length) {
+    const word = words[index]
+    if (word === "!" || ASSIGNMENT.test(word)) {
+      index += 1
+    } else if (COMMAND_PREFIXES.has(word)) {
+      index += 1
+      if (word === "env" && words[index] === "-i") {
+        index += 1
+      } else if (word === "timeout" && PREFIX_ARGUMENT.test(words[index])) {
+        index += 1
+      }
+    } else {
+      break
+    }
+  }
+  return words.slice(index).map(unquote)
+}
+
+function unquote(word: string): string {
+  const quoted = QUOTED_WORD.exec(word)?.groups
+  return quoted?.single ?? quoted?.double ?? word
+}
+
+/** Output controls belong to Cargo, never to a program it calls after `--`. */
+function comparedWords(words: string[]): string[] {
+  const [program, subcommand] = words
+  if (program !== "cargo" || (subcommand !== "test" && subcommand !== "clippy")) {
+    return words
+  }
+  const delimiter = words.indexOf("--")
+  return words.filter((word, i) => (delimiter >= 0 && i >= delimiter) || !CARGO_OUTPUT.has(word))
+}
+
+/** Only read quoted text as a command inside a substitution or a shell's script argument. */
+function checkCommands(command: string): string[][] {
+  return simpleCommands(command).flatMap((words) => {
+    const argv = executable(words)
+    const [program, option, script] = argv
+    const scripts: string[] = []
+    if (SHELL_PROGRAM.test(program) && (option === "-c" || option === "-lc") && script) {
+      scripts.push(script)
+    }
+    for (const word of words) {
+      const body = QUOTED_SUBSTITUTION.exec(word.replace(ASSIGNMENT, ""))?.groups?.body
+      if (body) {
+        scripts.push(body)
+      }
+    }
+    return [argv, ...scripts.flatMap(simpleCommands).map(executable)].map(comparedWords)
+  })
+}
+
+/** A compound criterion must match the entire check. A single command can be a step of it. */
+function runsWhole(commands: readonly string[][], command: string): boolean {
+  const parts = simpleCommands(command)
+  if (parts.length !== 1) {
+    return false
+  }
+  const named = comparedWords(parts[0].map(unquote))
+  return commands.some(
+    (words) => words.length === named.length && named.every((word, i) => words[i] === word),
+  )
 }
 
 /**
@@ -51,7 +116,7 @@ function runsWhole(ran: readonly string[], named: readonly string[]): boolean {
  * it has at least two words, starts with one of the plan's declared toolchains and carries no
  * word ending in a colon, which marks quoted output. It is proved
  * when a command the host runs for this task (its own checks and setup, or the plan tier) runs
- * it whole, options aside: a check that runs it with a further argument proves less than it names.
+ * it whole, including options that change what runs.
  */
 function unprovedDoneWhenCommands(
   task: Task,
@@ -59,19 +124,20 @@ function unprovedDoneWhenCommands(
   programs: ReadonlySet<string>,
 ): string[] {
   const ran = [...(task.checks ?? []), ...(task.setupChecks ?? []), ...planTier].map((gate) =>
-    comparedWords(gate.command),
+    gate.command.trim(),
   )
+  const commands = ran.flatMap(checkCommands)
   const unproved: string[] = []
   for (const [, span] of task.doneWhen.matchAll(CODE_SPAN_PATTERN)) {
-    const command = (span ?? "").trim().split(WHITESPACE_RUN_PATTERN).join(" ")
-    const [program, ...rest] = command.split(" ")
-    const named = comparedWords(command)
+    const command = (span ?? "").trim()
+    const [program, ...rest] = command.split(WHITESPACE_RUN_PATTERN)
     if (
       rest.length + 1 >= MINIMUM_COMMAND_WORDS &&
       program !== undefined &&
       programs.has(program) &&
       !rest.some((word) => OUTPUT_LABEL_PATTERN.test(word)) &&
-      !ran.some((words) => runsWhole(words, named)) &&
+      !ran.includes(command) &&
+      !runsWhole(commands, command) &&
       !unproved.includes(command)
     ) {
       unproved.push(command)
