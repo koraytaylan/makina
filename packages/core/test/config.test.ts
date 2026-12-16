@@ -41,7 +41,7 @@ test("absent file is the documented defaults", () => {
   expect(config.agentRetryBackoffMs).toBe(EXPECTED_DEFAULT_BACKOFF_MS)
   expect(config.planCriticIterations).toBe(EXPECTED_DEFAULT_PLAN_CRITIC_ITERATIONS)
   expect(config.integrationReviewIterations).toBe(EXPECTED_DEFAULT_INTEGRATION_ITERATIONS)
-  expect(config.gates).toEqual([{ name: "true", command: "true" }])
+  expect(config.gates).toEqual([])
   expect(config.models).toEqual({})
 })
 

@@ -235,5 +235,5 @@ test("config tool refuses untyped values that would inject TOML tables", async (
   ) as { ok: boolean; unchanged?: boolean; config: { concurrency: number; gates: unknown[] } }
   expect(accepted.ok).toBe(true)
   expect(accepted.unchanged).toBeUndefined()
-  expect(accepted.config.gates).toEqual([{ name: "true", command: "true" }])
+  expect(accepted.config.gates).toEqual([])
 })

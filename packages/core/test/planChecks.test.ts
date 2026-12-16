@@ -96,7 +96,6 @@ test("identical plan-tier declarations merge, and a different input closure stay
 test("integration runs combined-tree task proofs as well as required group commands", () => {
   const approved = { ...plan, checks: [group], tasks: [{ ...task, checks: [focused] }] }
   expect(integrationChecks(approved, parseFactoryConfig(""))).toEqual([
-    { name: "true", command: "true" },
     group,
     { ...focused, name: "proof/focused" },
   ])

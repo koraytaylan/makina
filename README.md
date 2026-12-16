@@ -1821,7 +1821,7 @@ APIs; no private picker imports, patched SDK, or OpenCode source changes are nee
 | `caps.plan_critic_iterations` | `3` | bounded author/independent-review passes per plan |
 | `caps.integration_review_iterations` | `3` | the passes a repair may spend: its architect passes and its independent review passes are each capped at this many; main-chat planning's high-level integration review treats it as a hard total of review rounds, with no convergence extension and no four-times ceiling |
 | `caps.review_rounds` | `5` | feedback rounds one delivered request may spend, answering what its reviewers asked for, before the run stops and waits for a person; at least `1` |
-| `[[gates]]` | one `true`/`true` | a `scope = "task"` gate judges every task in its own worktree (a shared one that also fails on the task's base is reported but not charged); every other gate judges the combined plan tree once on the completed plan checkout, before landing |
+| `[[gates]]` | none | a `scope = "task"` gate judges every task in its own worktree (a shared one that also fails on the task's base is reported but not charged); every other gate judges the combined plan tree once on the completed plan checkout, before landing |
 | `gates.scope` | `"integration"` | explicit `"task"` gates run first and also serve fresh-checkout task witnesses; prefer them for fast, focused proofs |
 | `gates.inputs` | absent | optional complete repo-relative input globs for content-addressed reuse of successful proofs; omitted means the checkout's complete content is the input |
 | `gates.timeout_ms` | `3600000` | positive execution deadline in milliseconds per gate; increase explicitly for longer required proofs |
@@ -2209,6 +2209,10 @@ amendment that writes one.
 Workers finish related edits before checking, and task reviewers consume the actual
 host evidence instead of running another copy of a full suite. Review begins
 only after the task checks pass.
+
+Without configured gates, the host runs only the approved checks. It no
+longer adds a placeholder `true` command or counts it in delivery reports.
+Explicitly configured gates keep their names and commands.
 
 New plans carry executable authority with their approval rather than relying on
 an unconfigured local gate catalog: each task frontmatter declares nonempty

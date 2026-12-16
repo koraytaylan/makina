@@ -172,7 +172,6 @@ test("a gate command that holds backticks or line breaks cannot close its code s
     ],
   })
   expect(gateSection(body)).toEqual([
-    "- `true`: `true`",
     "- `ticks`: ```` echo ``` @octocat ``` ` ````",
     "- `` `edge` ``: `` `@all` ``",
     "- `lines`: `bun test \\   packages/core  - @all /merge`",
@@ -189,8 +188,7 @@ test("a body too long for a forge loses the middle of its tasks, never a part of
       command: `echo ${index} ${"@octocat ".repeat(MENTIONS_PER_COMMAND)}`,
     }))
   const { body } = await drafted({ checks: gates(FEW_GATES) })
-  // The settings' own gate, then the plan's: all of them fit.
-  expect(gateSection(body)).toHaveLength(FEW_GATES + 1)
+  expect(gateSection(body)).toHaveLength(FEW_GATES)
   const long = await drafted({
     taskTitle: "long title ".repeat(LONG_TITLE_WORDS),
     tasks: MANY_TASKS,
@@ -204,8 +202,8 @@ test("a body too long for a forge loses the middle of its tasks, never a part of
   // More gate lines than a body lists: whole lines are kept, and the rest are counted.
   const lines = gateSection(long.body)
   expect(lines.length).toBeLessThan(MANY_GATES)
-  expect(lines.at(-1)).toBe(`- and ${MANY_GATES + 1 - (lines.length - 1)} more gates`)
-  for (const line of lines.slice(1, -1)) {
+  expect(lines.at(-1)).toBe(`- and ${MANY_GATES - (lines.length - 1)} more gates`)
+  for (const line of lines.slice(0, -1)) {
     expect(line).toMatch(WHOLE_GATE_LINE)
   }
   expect(long.body.replace(CODE_SPAN, "")).not.toMatch(LIVE_MENTION)

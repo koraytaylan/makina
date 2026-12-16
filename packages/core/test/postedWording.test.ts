@@ -125,8 +125,8 @@ test("no request's title or body names the tool or hides a mark, with a tracker 
   const drafts = [await requestDraft(inputs), await requestDraft({ ...inputs, item })]
   expect(signed(drafts.flatMap((draft) => [draft.title, draft.body]))).toEqual([])
   expect(drafts.map((draft) => draft.body)).toEqual([
-    `Plan ${SLUG}: ${SLUG}\n\nTasks landed:\n- add-flag: Add the flag\n\nGated tasks skipped:\n- later-flag\n\nFinal plan gates passed:\n- \`true\`: \`true\`\n\nThis request was opened by an automated run of the plan; it lands on the base branch when it is merged.`,
-    `Plan ${SLUG}: ${SLUG}\n\nTracker item: ABC-12 https://example.atlassian.net/browse/ABC-12\n\nTasks landed:\n- add-flag: Add the flag\n\nGated tasks skipped:\n- later-flag\n\nFinal plan gates passed:\n- \`true\`: \`true\`\n\nThis request was opened by an automated run of the plan; it lands on the base branch when it is merged.`,
+    `Plan ${SLUG}: ${SLUG}\n\nTasks landed:\n- add-flag: Add the flag\n\nGated tasks skipped:\n- later-flag\n\nFinal plan gates passed:\n- none declared\n\nThis request was opened by an automated run of the plan; it lands on the base branch when it is merged.`,
+    `Plan ${SLUG}: ${SLUG}\n\nTracker item: ABC-12 https://example.atlassian.net/browse/ABC-12\n\nTasks landed:\n- add-flag: Add the flag\n\nGated tasks skipped:\n- later-flag\n\nFinal plan gates passed:\n- none declared\n\nThis request was opened by an automated run of the plan; it lands on the base branch when it is merged.`,
   ])
 })
 

@@ -210,7 +210,7 @@ function initialConfig(): FactoryConfig {
     reviewRounds: 5,
     watchPollSeconds: 60,
     journalMaxMegabytes: DEFAULT_JOURNAL_MEGABYTES,
-    gates: [{ name: "true", command: "true" }],
+    gates: [],
     models: {},
   }
 }
