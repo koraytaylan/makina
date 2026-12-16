@@ -3,9 +3,10 @@ import { rm } from "node:fs/promises"
 import { join, resolve } from "node:path"
 import { compareCodeUnits } from "./compare.ts"
 import { gitOk, gitStatusWithIndex, stageAll } from "./git.ts"
-import { gitlinkPaths, type IndexEntry } from "./gitHostArguments.ts"
+import { gitlinkPaths } from "./gitHostArguments.ts"
 import { exitFailure } from "./gitProcess.ts"
 import { MAKINA_DIR, statusClean, trackedWorktreePaths } from "./gitStatus.ts"
+import { journalTiming } from "./journal.ts"
 import { inPathTree } from "./planPaths.ts"
 import { mapBounded } from "./sequential.ts"
 import {
@@ -105,10 +106,8 @@ async function frameRepositorySnapshot(hash: Hash, directory: string): Promise<s
 }
 
 /** A checkout's status summary and its whole-index entries, read once concurrently. */
-async function summaryRecords(
-  directory: string,
-  signal?: AbortSignal,
-): Promise<{ readonly records: string[]; readonly entries: readonly IndexEntry[] }> {
+async function summaryRecords(directory: string, signal?: AbortSignal) {
+  const started = performance.now()
   const { result, entries } = await gitStatusWithIndex(directory, [...SNAPSHOT_SUMMARY], {
     signal,
     requireUtf8: true,
@@ -127,7 +126,7 @@ async function summaryRecords(
           record.startsWith(SUMMARY_HEAD_PREFIX) ||
           record.startsWith(SUMMARY_BRANCH_PREFIX)),
     )
-  return { records, entries }
+  return { records, entries, started }
 }
 
 /**
@@ -139,7 +138,7 @@ async function summaryRecords(
 async function frameSummarized(
   hash: HashSink,
   directory: string,
-  { records, entries }: Awaited<ReturnType<typeof summaryRecords>>,
+  { records, entries, started }: Awaited<ReturnType<typeof summaryRecords>>,
   signal?: AbortSignal,
 ): Promise<void> {
   if (records.includes(UNBORN_SUMMARY)) {
@@ -164,6 +163,7 @@ async function frameSummarized(
       }
     },
   })
+  journalTiming("checkout.snapshot", directory, started, { files: paths.size })
 }
 
 /**

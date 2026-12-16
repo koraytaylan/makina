@@ -1,6 +1,7 @@
 import { failureFingerprint, type GateExecution } from "./gateFingerprint.ts"
 import { byteBounded, headAndTailLines } from "./gateResult.ts"
 import { gateSlot } from "./gateSlots.ts"
+import { journalEvent } from "./journal.ts"
 import { runShellWith } from "./runShell.ts"
 import type { Gate } from "./types.ts"
 
@@ -28,7 +29,9 @@ async function runGate(
   log: (message: string) => void,
   { signal, onOutput, onWait, onRun }: GateCommandOptions = {},
 ): Promise<GateExecution> {
+  const queued = performance.now()
   const release = await gateSlot(signal, onWait)
+  const waitMs = Math.round(performance.now() - queued)
   try {
     onRun?.()
     log(`gate '${gate.name}': started in ${worktree}`)
@@ -52,6 +55,13 @@ async function runGate(
       terminated: result.terminated,
       durationMs: Date.now() - started,
     }
+    journalEvent("gate.command", {
+      directory: worktree,
+      gate: gate.name,
+      waitMs,
+      ms: evidence.durationMs,
+      passed,
+    })
     log(`gate '${gate.name}': exit ${result.code} after ${evidence.durationMs} ms`)
     return { result: evidence, basis }
   } finally {

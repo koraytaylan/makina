@@ -6,10 +6,29 @@ import { runGates } from "../src/gates.ts"
 import { prove } from "../src/lifecycleProof.ts"
 import { noop } from "../src/noop.ts"
 import type { Gate } from "../src/types.ts"
+import { verifiedGate } from "../src/verifiedGate.ts"
 import { scratchDirectories } from "./execution.ts"
-import { checkoutFixture } from "./verificationFixtures.ts"
+import { checkoutFixture, fixture } from "./verificationFixtures.ts"
 
 const scratch = scratchDirectories("makina-lookup-")
+
+test("an unreadable declared input cancels sibling hashes and keeps the gate from running", async () => {
+  const { root, gate } = await fixture(scratch)
+  await writeFile(join(root, "config"), "settings")
+  const hashes = spyOn(
+    await import("../src/snapshotEntries.ts"),
+    "hashRegularFile",
+  ).mockRejectedValueOnce(new Error("config unreadable"))
+  try {
+    const result = await verifiedGate(gate, root, () => Promise.reject(new Error("gate ran")))
+    expect(result.passed).toBe(false)
+    expect(result.output).toContain("config unreadable")
+    expect(await readFile(join(root, "input"), "utf8")).toBe("original")
+    expect(hashes.mock.calls[1]?.[1]?.signal?.aborted).toBe(true)
+  } finally {
+    hashes.mockRestore()
+  }
+})
 
 test.each([false, true])(
   "a warm task sweep needs just the initial and final checkout reads (declared inputs: %j)",

@@ -9,6 +9,7 @@ import {
 import { commandOptions, type SweepReporter, sweepReporter } from "./gateProgress.ts"
 import { type GateResult, type GateRunOptions, gateCommandFailed } from "./gateResult.ts"
 import { type GateCommandOptions, runGate } from "./gateRun.ts"
+import { journalTiming } from "./journal.ts"
 import { noop } from "./noop.ts"
 import { sweepInputReader } from "./proofDigest.ts"
 import { findSequentially } from "./sequential.ts"
@@ -39,6 +40,7 @@ async function runGates(
 ): Promise<GateResult[]> {
   const { signal, onProgress, onResult, onRunning, continueAfterFailure } = options
   const { rejectCheckoutChanges = false, bypassCache = false } = options
+  const started = performance.now()
   const results: GateResult[] = []
   const inputDigests = options.inputDigests ?? new Map<number, string>()
   inputDigests.clear()
@@ -78,14 +80,9 @@ async function runGates(
     }
     results.push(result)
     onResult?.(gate, result)
-    if (
-      result.passed ||
-      (continueAfterFailure === true && !result.violation) ||
-      (continueAfterFailure === "command" && gateCommandFailed(result))
-    ) {
-      return
+    if (!canContinue(result, continueAfterFailure)) {
+      return result
     }
-    return result
   })
   lookupInputs?.clear()
   await verifySweepInputs(gates, results, worktree, { signal, inputDigests, onResult })
@@ -94,7 +91,17 @@ async function runGates(
     snapshot = await verifiedSweepSnapshot(worktree, snapshot, { gates, results }, options)
   }
   options.onFinalSnapshot?.(snapshot)
+  const reused = results.filter((result) => result.reused).length
+  journalTiming("gate.sweep", worktree, started, { checked: results.length, reused })
   return results
+}
+
+function canContinue(result: GateResult, policy: GateRunOptions["continueAfterFailure"]): boolean {
+  return (
+    result.passed ||
+    (policy === true && !result.violation) ||
+    (policy === "command" && gateCommandFailed(result))
+  )
 }
 
 async function runSetupCommands(

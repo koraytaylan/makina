@@ -59,7 +59,14 @@ async function readSizedBytes(
   maxBytes: number,
 ): Promise<Buffer> {
   let buffer = Buffer.alloc(Math.min(size, maxBytes) + 1)
-  let bytesRead = await readToLimit(handle, buffer)
+  // Most files need just their reported size and an EOF probe. Reserve
+  // sequential retries for short reads and files that grew after stat.
+  let { bytesRead } = await handle.read(buffer, 0, buffer.length, 0)
+  if (bytesRead === buffer.length - 1 && bytesRead > 0) {
+    bytesRead += (await handle.read(buffer, bytesRead, 1, bytesRead)).bytesRead
+  } else if (bytesRead > 0 && bytesRead < buffer.length) {
+    bytesRead = await readToLimit(handle, buffer, bytesRead)
+  }
   // A file can grow after stat, and virtual files can report a size of zero.
   if (bytesRead === buffer.length && bytesRead <= maxBytes) {
     const grown = Buffer.alloc(maxBytes + 1)

@@ -50,3 +50,13 @@ test("a file growing after stat keeps its prefix and the byte proving overflow",
     content.subarray(0, SMALL_BOUND_BYTES + 1),
   )
 })
+
+test("a first read of exactly the reported size still probes for growth up to one byte past the bound", async () => {
+  const content = Buffer.from("abcdefgh")
+  const read = shortReads(content, SHORT_CHUNK_BYTES)
+  expect(await readSizedBytes(read, SHORT_CHUNK_BYTES, LARGE_BOUND_BYTES)).toEqual(content)
+  expect(await readSizedBytes(read, SHORT_CHUNK_BYTES, SHORT_CHUNK_BYTES)).toEqual(
+    content.subarray(0, SHORT_CHUNK_BYTES + 1),
+  )
+  expect(await readSizedBytes(read, LARGE_BOUND_BYTES, LARGE_BOUND_BYTES)).toEqual(content)
+})

@@ -95,6 +95,16 @@ function journalEvent(type: string, fields: Readonly<Record<string, unknown>> = 
   }
 }
 
+/** Elapsed milliseconds since a monotonic start, separate from the event’s wall clock. */
+function journalTiming(
+  type: string,
+  directory: string,
+  started: number,
+  counts: Readonly<Record<string, number>>,
+): void {
+  journalEvent(type, { directory, ...counts, ms: Math.round(performance.now() - started) })
+}
+
 /** Records a failure in full, which the message a person reads leaves out; `where` names the work that failed. */
 function journalFailure(
   where: string,
@@ -205,6 +215,7 @@ export {
   journalPointer,
   journalSessionLine,
   journalSessionRecord,
+  journalTiming,
   journalTranscript,
   registerJournal,
   reportedFailure,

@@ -2301,6 +2301,8 @@ how many commands run. For tracker work, the item reader is asked to choose
 the cheapest meaningful baseline because every task must pass it.
 
 Whole-checkout proofs still read every relevant file, even on cache hits.
+A scan hashes up to 32 files at a time. If a declared input cannot be read,
+the host cancels the other hashes in that scan.
 Makina collects untracked paths in the same Git status call, so an existing
 proof for a checkout with untracked directories may need one fresh run.
 Declare `inputs` only when they cover every input that can affect the check.
@@ -3494,6 +3496,10 @@ also appended to `~/.local/state/makina/diagnostics.log`.
 - task stages, each report about an agent at work in a task (a role session or
   a gate: queued, running, then how it ended), notices, saved checkpoints and
   role starts and ends;
+- elapsed milliseconds for checkout scans (`checkout.snapshot`), declared input
+  reads (`proof.inputs`) and gate sweeps (`gate.sweep`), including how many
+  checks reused a proof. Each `gate.command` separates time waiting for a slot
+  (`waitMs`) from command time (`ms`);
 - each prompt sent to a role and the messages read back;
 - each Git command with its directory, input, exit status and output (about
   64 thousand characters of each at most), and each shell command the host runs,

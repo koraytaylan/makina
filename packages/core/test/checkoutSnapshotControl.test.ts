@@ -1,6 +1,6 @@
-import { expect, test } from "bun:test"
+import { expect, spyOn, test } from "bun:test"
 import { createHash } from "node:crypto"
-import { mkdir, readdir, rm, symlink, writeFile } from "node:fs/promises"
+import { mkdir, readdir, readFile, rename, rm, symlink, writeFile } from "node:fs/promises"
 import { dirname, join } from "node:path"
 import { checkoutSnapshot, checkoutState } from "../src/checkoutSnapshot.ts"
 import { gitOk } from "../src/git.ts"
@@ -11,11 +11,38 @@ import {
   sharedGitState,
   sharedGitStateChanges,
 } from "../src/sharedGitState.ts"
-import { frameMeasuredEntries, frameRecord, snapshotEntry } from "../src/snapshotEntries.ts"
+import {
+  frameMeasuredEntries,
+  frameRecord,
+  hashRegularFile,
+  snapshotEntry,
+} from "../src/snapshotEntries.ts"
 import { registerCheckoutFixtures } from "./checkoutSnapshotFixtures.ts"
 import { required } from "./required.ts"
 
 const { repository, scratchDirectory } = registerCheckoutFixtures()
+
+test("a file growing past one chunk after stat is hashed in full from the open handle", async () => {
+  const path = join(await repository(), "input")
+  const files = await import("../src/fsBoundedRead.ts")
+  const read = files.readSizedBytes
+  const moved = `${path}.moved`
+  const grow = spyOn(files, "readSizedBytes").mockImplementationOnce(async (handle, size, max) => {
+    await writeFile(path, Buffer.alloc(max + 1, "a\0b"))
+    await rename(path, moved)
+    await writeFile(path, "replacement")
+    return read(handle, size, max)
+  })
+  try {
+    const result = await hashRegularFile(path)
+    const content = await readFile(moved)
+    expect(result.bytes).toBe(content.length)
+    expect(result.digest).toEqual(createHash("sha256").update(content).digest())
+    expect(await readFile(path, "utf8")).toBe("replacement")
+  } finally {
+    grow.mockRestore()
+  }
+})
 
 test("snapshot framing preserves UTF-8 byte lengths and waits for each nested tree", async () => {
   const hash = createHash("sha256")

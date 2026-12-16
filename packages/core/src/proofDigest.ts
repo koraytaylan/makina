@@ -8,14 +8,19 @@ import { compareCodeUnits } from "./compare.ts"
 import { buildDirectory, executionVariables } from "./execution.ts"
 import { withoutGitOverrides } from "./gitProcess.ts"
 import { type HostEnvironment, hostEnvironment } from "./hostEnvironment.ts"
+import { journalTiming } from "./journal.ts"
 import { executionPathVariables } from "./runShell.ts"
 import { forEachSequentially, mapBounded } from "./sequential.ts"
 import { withoutServiceSecrets } from "./serviceSecrets.ts"
-import { hashRegularFile, RegularFileMismatchError } from "./snapshotEntries.ts"
+import {
+  hashRegularFile,
+  RegularFileMismatchError,
+  SNAPSHOT_HASH_CONCURRENCY,
+} from "./snapshotEntries.ts"
 import type { Gate } from "./types.ts"
 
-/** Concurrent regular-file hashes while digesting declared gate inputs. */
-const INPUT_HASH_CONCURRENCY = 16
+/** Concurrent path validations while expanding declared gate inputs. */
+const INPUT_PATH_CONCURRENCY = 16
 
 /**
  * The proof key's input digest: the declared input closure when the gate names
@@ -144,18 +149,24 @@ async function digestEntries(
 }
 
 async function hashedInputs(patterns: string[], directory: string, signal?: AbortSignal) {
+  const started = performance.now()
   const matches = await inputPaths(patterns, directory, signal)
   const closure = await inputClosure(matches, directory, signal)
   const ordered = [...closure].sort(([left], [right]) => compareCodeUnits(left, right))
-  const hashed = await mapBounded(ordered, INPUT_HASH_CONCURRENCY, async ([path, info]) => {
-    signal?.throwIfAborted()
-    let digest: Buffer | undefined
-    if (info.isFile()) {
-      digest = await fileHash(resolve(directory, path), path, info, signal)
-    }
-    return { path, mode: info.mode, digest }
-  })
+  const hashed = await mapBounded(
+    ordered,
+    SNAPSHOT_HASH_CONCURRENCY,
+    async ([path, info], _, childSignal) => {
+      let digest: Buffer | undefined
+      if (info.isFile()) {
+        digest = await fileHash(resolve(directory, path), path, info, childSignal)
+      }
+      return { path, mode: info.mode, digest }
+    },
+    { parent: signal },
+  )
   signal?.throwIfAborted()
+  journalTiming("proof.inputs", directory, started, { entries: hashed.length })
   return hashed
 }
 
@@ -177,7 +188,7 @@ async function inputClosure(
     signal?.throwIfAborted()
     const entries = (await readdir(resolve(root, dirPath))).sort()
     const unseen = entries.filter((entry) => !closure.has(join(dirPath, entry)))
-    const checked = await mapBounded(unseen, INPUT_HASH_CONCURRENCY, async (entry) => {
+    const checked = await mapBounded(unseen, INPUT_PATH_CONCURRENCY, async (entry) => {
       signal?.throwIfAborted()
       const childPath = join(dirPath, entry)
       const info = await checkedDirectChild(childPath, root)
@@ -205,7 +216,7 @@ async function inputClosure(
   })
   const entries = await mapBounded(
     roots,
-    INPUT_HASH_CONCURRENCY,
+    INPUT_PATH_CONCURRENCY,
     async (path) => ({ path, info: await checkedInput(path, { root, canonical }) }),
     { parent: signal },
   )

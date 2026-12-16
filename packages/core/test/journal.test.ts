@@ -2,6 +2,7 @@
 import { afterEach, expect, test } from "bun:test"
 import { mkdir, readFile, rm, writeFile } from "node:fs/promises"
 import { join } from "node:path"
+import { runGates } from "../src/gates.ts"
 import { git } from "../src/git.ts"
 import { registryKey } from "../src/hostRegistry.ts"
 import { serviceRequest } from "../src/httpClient.ts"
@@ -21,12 +22,14 @@ import {
 import { journalRoot, openJournal } from "../src/journalOpen.ts"
 import { REDACTED } from "../src/journalRedaction.ts"
 import { MAX_JOURNAL_SEGMENT_BYTES, MAX_JOURNAL_SEGMENTS } from "../src/journalWriter.ts"
+import { noop } from "../src/noop.ts"
 import { runShell } from "../src/runShell.ts"
 import { repoKey } from "../src/stateHome.ts"
 import { withEnv, withStateHome } from "./env.ts"
 import { initTestRepository, scratchDirectories } from "./execution.ts"
 import { FAST_LIMITS, withService } from "./httpServer.ts"
 import { journalEntries, journalOfType, testJournal } from "./journalFixture.ts"
+import { gitFixture } from "./verificationFixtures.ts"
 
 const scratch = scratchDirectories("makina-journal-work-")
 const SECRET = "ordinary-looking-secret-value"
@@ -40,6 +43,30 @@ const JOURNALS = registryKey("journal")
 const loaded = globals[JOURNALS]
 afterEach(() => {
   globals[JOURNALS] = loaded
+})
+
+test("the journal separates checkout and input scans, gate waiting, execution and proof reuse", async () => {
+  const { root, gate } = await gitFixture(scratch)
+  const journal = await testJournal()
+  const check = { ...gate, command: "test -s in.txt" }
+  const sweep = () => runGates([check], root, noop, { rejectCheckoutChanges: true })
+  await withJournal(journal, async () => {
+    expect((await sweep())[0]?.passed).toBe(true)
+    expect((await sweep())[0]?.reused).toBe(true)
+  })
+  const entries = (type: string) => journalOfType(journal.directory, type)
+  expect(await entries("gate.command")).toMatchObject([
+    { gate: check.name, waitMs: expect.any(Number), ms: expect.any(Number) },
+  ])
+  expect(await entries("gate.sweep")).toMatchObject([
+    { checked: 1, reused: 0 },
+    { checked: 1, reused: 1 },
+  ])
+  expect((await entries("checkout.snapshot"))[0]).toMatchObject({
+    files: 2,
+    ms: expect.any(Number),
+  })
+  expect((await entries("proof.inputs"))[0]).toMatchObject({ entries: 1, ms: expect.any(Number) })
 })
 
 test("an event is written behind the journal's opening facts", async () => {

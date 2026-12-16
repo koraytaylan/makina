@@ -9,15 +9,13 @@ import { mapBounded, REPEAT, repeatSequentially } from "./sequential.ts"
 import { sha256Hex } from "./sha256.ts"
 
 const READ_CHUNK_BYTES = 65_536
-const SNAPSHOT_HASH_CONCURRENCY = 16
+const SNAPSHOT_HASH_CONCURRENCY = 32
+const TREE_SCAN_CONCURRENCY = 16
 
 /** A tracked path below a replaced directory is missing, even if a replacement link leads to a file. */
 function checkoutEntryReader(directory: string) {
-  const parents = new Map<string, Promise<boolean>>()
-  const present = async (path: string): Promise<boolean> => {
-    if (path === ".") {
-      return true
-    }
+  const parents = new Map([[".", Promise.resolve(true)]])
+  const present = (path: string): Promise<boolean> => {
     let check = parents.get(path)
     if (!check) {
       check = present(dirname(path)).then(
@@ -26,7 +24,7 @@ function checkoutEntryReader(directory: string) {
       )
       parents.set(path, check)
     }
-    return await check
+    return check
   }
   return async (path: string, _index: number, signal: AbortSignal): Promise<SnapshotEntry> => {
     if (!(await present(dirname(path)))) {
@@ -89,7 +87,7 @@ async function treePaths(directory: string, signal?: AbortSignal, prefix = ""): 
   const entries = await unlessAbsent(readdir(join(directory, prefix), { withFileTypes: true }), [])
   const below = await mapBounded(
     entries,
-    SNAPSHOT_HASH_CONCURRENCY,
+    TREE_SCAN_CONCURRENCY,
     async (entry, _, childSignal) => {
       const path = join(prefix, entry.name)
       if (entry.isDirectory()) {
