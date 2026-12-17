@@ -26,6 +26,7 @@ import { createLandingSweeps } from "./landingSweeps.ts"
 import { createLoadScaler } from "./loadScaling.ts"
 import { loadPlan } from "./plan.ts"
 import { heldCheckout } from "./planCorrectionRecord.ts"
+import { runTracker } from "./planFollowers.ts"
 import { preserveIntegrationEdits } from "./recoverPreserve.ts"
 import { committedTaskLanding } from "./repair.ts"
 import { createSerializer, forEachSequentially, mapSequentially } from "./sequential.ts"
@@ -33,6 +34,7 @@ import { roleMilestone } from "./sessionActivity.ts"
 import { cleanUpLandedTask } from "./taskLanding.ts"
 import { createTaskPool, landedCount, runnableTasks, runTaskWorkers } from "./taskPool.ts"
 import { reportTaskStage } from "./taskStages.ts"
+import { createTaskUpdates } from "./taskUpdate.ts"
 import { tokenRecorder } from "./tokenUsage.ts"
 import type { Plan } from "./types.ts"
 import { UnrestoredCheckoutError } from "./unrestoredCheckoutError.ts"
@@ -217,6 +219,12 @@ async function runActiveFactory(
       `Holding ${queued} queued task(s) while ${active} run. ${note}.`,
       { stage: "queue" },
     )
+  const { root, config, log } = deps
+  const tracker = runTracker({ root, config, slug: activePlan.slug, log })
+  const updates = createTaskUpdates(activeDeps, checkpoint, tracker, {
+    done: landedCount(activePlan.tasks, (task) => task.status === "done"),
+    total: activePlan.tasks.length,
+  })
   const serialized = landingChain(checkpoint)
   const contract = { plan: activePlan }
   const sweeps = createLandingSweeps(activeDeps, {
@@ -227,24 +235,28 @@ async function runActiveFactory(
     unlanded: () => pool.runnable.filter((task) => pool.statuses.get(task.id) !== "done").length,
   })
   try {
-    await runTaskWorkers(activeDeps, {
-      pool,
-      checkpoint,
-      serialized,
-      contract,
-      scaler: createLoadScaler(activeDeps.config, activeDeps.log, activeDeps.loadSample),
-      onLanded: sweeps.afterLanding,
-    })
+    await runTaskWorkers(
+      { ...activeDeps, onTaskLanded: updates.landed },
+      {
+        pool,
+        checkpoint,
+        serialized,
+        contract,
+        scaler: createLoadScaler(activeDeps.config, activeDeps.log, activeDeps.loadSample),
+        onLanded: sweeps.afterLanding,
+      },
+    )
   } finally {
     // No landing sweep outlives the workers: the final plan gates, and the settlement of a
     // worker's failure, find a plan checkout and a checkpoint no sweep is still working on.
-    await sweeps.settled()
+    await Promise.all([sweeps.settled(), updates.drain()])
   }
   // A task's plan amendment moved the approved contract the integration judges.
   return finalizeFactoryRun(
     { ...activeDeps, plan: contract.plan },
     {
       ...pool,
+      tracker,
       checkpoint,
       serialized,
       planBranch,

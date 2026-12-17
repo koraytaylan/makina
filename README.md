@@ -3498,8 +3498,12 @@ a review then refused. A report without an update is posted without a note.
   no `#12`, `!12` or `GH-12` in it links an issue or a request. The task's
   title is posted in the same form, so a route such as `/api/v1/widgets` in a
   title reads `<local path>` there.
-- A comment that cannot be posted is logged and holds nothing back: the task
-  stays landed and the run goes on.
+- Task comments are sent in landing order while workers continue. When 32
+  comments are pending, including the one being posted, makina logs and
+  skips new task comments until there is room. Once workers finish, makina
+  gives the queue two seconds before cancelling unfinished posts. A stop
+  cancels pending posts immediately. A failed post is logged and the task
+  stays landed.
 - An item is told at most once of a task. An interruption between the landing
   and the comment loses that comment and never repeats it.
 - A plan that came from no tracker item (`kind = "plans"`, or a plan you

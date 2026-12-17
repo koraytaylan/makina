@@ -1,21 +1,29 @@
 /** A task's update: kept from a report that claims completion, and told at most once when the task lands. */
 
 import { expect, test } from "bun:test"
-import { loadCheckpoint, taskState } from "../src/checkpoint.ts"
-import type { FactoryDeps, TaskRunContext } from "../src/factoryTypes.ts"
+import { mkdir, readdir } from "node:fs/promises"
+import { join } from "node:path"
+import { CHECKPOINT_FILE, loadCheckpoint, slugDir, taskState } from "../src/checkpoint.ts"
 import { saveIntakeRecord } from "../src/intakeRecord.ts"
-import { MAX_UPDATE_CHARACTERS } from "../src/planFollowers.ts"
+import { MAX_UPDATE_CHARACTERS, runTracker } from "../src/planFollowers.ts"
 import { developerFailurePacket } from "../src/prompts.ts"
-import { keepTaskUpdate, tellTaskLanded } from "../src/taskUpdate.ts"
-import type { FactoryConfig, Task, TaskStatus } from "../src/types.ts"
+import {
+  createTaskUpdates,
+  keepTaskUpdate,
+  MAX_PENDING_UPDATES,
+  UPDATE_DRAIN_MS,
+} from "../src/taskUpdate.ts"
+import type { FactoryConfig } from "../src/types.ts"
 import { trackerTarget } from "../src/workSource.ts"
 import { baseCheckpoint, SHA256_OID_LENGTH } from "./checkpointFixtures.ts"
 import { parsedLines } from "./configRefusal.ts"
 import { completeReport, failedReport } from "./developerReport.ts"
 import { withEnv } from "./env.ts"
 import { scratchDirectories } from "./execution.ts"
-import { type FakeJira, withFakeJira } from "./fakeJira.ts"
+import { withFakeJira } from "./fakeJira.ts"
+import { jsonReply, withService } from "./httpServer.ts"
 import { jiraOptions, TOKEN } from "./sourceJiraFixture.ts"
+import { within } from "./timing.ts"
 
 const scratch = scratchDirectories("makina-task-update-")
 const KEY = "ABC-12"
@@ -46,7 +54,7 @@ test("the report instructions ask for an update for the people who follow the wo
   expect(asked).not.toMatch(NAMES_A_TRACKER)
 })
 
-function sourceSettings(jira: FakeJira): FactoryConfig {
+function sourceSettings(jira: { url: string }): FactoryConfig {
   return parsedLines(
     "[jira]",
     `site = "${jira.url}"`,
@@ -60,30 +68,20 @@ function sourceSettings(jira: FakeJira): FactoryConfig {
 }
 
 /** The context of a task that just landed in a run of `config`, with what it logged. */
-async function landedTask(
-  config: FactoryConfig,
-): Promise<{ context: TaskRunContext; logs: string[] }> {
+async function landedTask(config: FactoryConfig, signal = new AbortController().signal) {
   const root = await scratch()
   const checkpoint = baseCheckpoint(root, { phase: "running" })
   const tstate = taskState(checkpoint, "a")
   tstate.update = "The command now has a flag."
   const logs: string[] = []
-  const deps = {
-    root,
-    config,
-    plan: { slug: checkpoint.slug },
-    log: (line: string) => logs.push(line),
-  }
-  const statuses = new Map<string, TaskStatus>([
-    ["a", "done"],
-    ["b", "todo"],
-  ])
-  const task = { id: "a", title: "Add the flag" } as Task
-  const context = { deps: deps as unknown as FactoryDeps, task, tstate, statuses, checkpoint }
-  return { context: context as TaskRunContext, logs }
+  const deps = { root, config, signal, log: (line: string) => logs.push(line) }
+  const tracker = runTracker({ ...deps, slug: checkpoint.slug })
+  const task = { id: "a", title: "Add the flag" }
+  const updates = createTaskUpdates(deps, checkpoint, tracker, { done: 0, total: 2 })
+  return { root, checkpoint, tstate, task, updates, tracker, logs }
 }
 
-async function takeItem(root: string, jira: FakeJira, slug: string): Promise<void> {
+async function takeItem(root: string, jira: { url: string }, slug: string): Promise<void> {
   await saveIntakeRecord(root, {
     ...trackerTarget("jira", jira.url, "datacenter"),
     key: KEY,
@@ -100,17 +98,17 @@ async function takeItem(root: string, jira: FakeJira, slug: string): Promise<voi
 test("a landed task's followers are told once, and the task is recorded as told before anything is posted", async () => {
   await withFakeJira(jiraOptions("datacenter"), async (jira) => {
     jira.addIssue({ key: KEY, summary: "Add a flag" })
-    const { context, logs } = await landedTask(sourceSettings(jira))
-    const { root } = context.deps
-    await takeItem(root, jira, context.checkpoint.slug)
+    const { root, checkpoint, task, updates, logs } = await landedTask(sourceSettings(jira))
+    await takeItem(root, jira, checkpoint.slug)
     await withEnv({ [TOKEN_VARIABLE]: TOKEN }, async () => {
-      await tellTaskLanded(context)
-      await tellTaskLanded(context)
+      updates.landed(task)
+      updates.landed(task)
+      await updates.drain()
     })
     expect(jira.issue(KEY).comments).toEqual([
-      `A task of plan ${context.checkpoint.slug} is done (1 of 2): Add the flag\n\nIt passed its checks and an independent review. Its implementer's note: The command now has a flag.`,
+      `A task of plan ${checkpoint.slug} is done (1 of 2): Add the flag\n\nIt passed its checks and an independent review. Its implementer's note: The command now has a flag.`,
     ])
-    expect((await loadCheckpoint(root, context.checkpoint.slug))?.tasks.a?.followersTold).toBe(true)
+    expect((await loadCheckpoint(root, checkpoint.slug))?.tasks.a?.followersTold).toBe(true)
     expect(logs).toEqual([])
   })
 })
@@ -118,20 +116,119 @@ test("a landed task's followers are told once, and the task is recorded as told 
 test("a comment the tracker refuses is logged, the task stays told and nothing is thrown", async () => {
   await withFakeJira(jiraOptions("datacenter"), async (jira) => {
     jira.addIssue({ key: KEY, summary: "Add a flag" })
-    const { context, logs } = await landedTask(sourceSettings(jira))
-    await takeItem(context.deps.root, jira, context.checkpoint.slug)
-    await withEnv({ [TOKEN_VARIABLE]: "wrong" }, () => tellTaskLanded(context))
+    const { root, checkpoint, tstate, task, updates, logs } = await landedTask(sourceSettings(jira))
+    await takeItem(root, jira, checkpoint.slug)
+    updates.landed(task)
+    await withEnv({ [TOKEN_VARIABLE]: "wrong" }, updates.drain)
     expect(jira.issue(KEY).comments).toEqual([])
-    expect(context.tstate.followersTold).toBe(true)
+    expect(tstate.followersTold).toBe(true)
     expect(logs).toHaveLength(1)
     expect(logs[0]).toContain(`Jira item ${KEY} was not told of its progress: Jira refused POST`)
   })
 })
 
 test("a plan without followers leaves its checkpoint alone", async () => {
-  const { context, logs } = await landedTask(parsedLines())
-  await tellTaskLanded(context)
-  expect(context.tstate.followersTold).toBeUndefined()
-  expect(await loadCheckpoint(context.deps.root, context.checkpoint.slug)).toBeUndefined()
+  const { root, checkpoint, tstate, task, updates, logs } = await landedTask(parsedLines())
+  updates.landed(task)
+  await updates.drain()
+  expect(tstate.followersTold).toBeUndefined()
+  expect(await loadCheckpoint(root, checkpoint.slug)).toBeUndefined()
   expect(logs).toEqual([])
+})
+
+test("a later approval invalidates a missed association, and a missing token is retried without losing the request reference", async () => {
+  await withFakeJira(jiraOptions("datacenter"), async (jira) => {
+    jira.addIssue({ key: KEY, summary: "Add a flag" })
+    const { root, checkpoint, tracker, logs } = await landedTask(sourceSettings(jira))
+    await takeItem(root, jira, "0002-another")
+    expect(await tracker.item()).toBeUndefined()
+    expect(await tracker.followers()).toBeUndefined()
+    await takeItem(root, jira, checkpoint.slug)
+    expect((await tracker.item())?.key).toBe(KEY)
+    expect(logs).toEqual([])
+    await withEnv({ [TOKEN_VARIABLE]: undefined }, async () => {
+      expect(await tracker.followers()).toBeUndefined()
+    })
+    expect(logs[0]).toContain(TOKEN_VARIABLE)
+    expect(jira.calls()).toEqual([])
+    const followers = await withEnv({ [TOKEN_VARIABLE]: TOKEN }, tracker.followers)
+    await followers?.tell("A task is done.")
+    expect(jira.issue(KEY).comments).toEqual(["A task is done."])
+  })
+})
+
+test("a failed checkpoint write logs the failure and sends no comment", async () => {
+  await withFakeJira(jiraOptions("datacenter"), async (jira) => {
+    const { root, checkpoint, task, updates, logs } = await landedTask(sourceSettings(jira))
+    await takeItem(root, jira, checkpoint.slug)
+    const file = join(slugDir(root, checkpoint.slug), CHECKPOINT_FILE)
+    await mkdir(file, { recursive: true })
+    await withEnv({ [TOKEN_VARIABLE]: TOKEN }, async () => {
+      updates.landed(task)
+      await updates.drain()
+    })
+    expect(logs[0]).toContain("task a: its plan's followers were not told that it landed")
+    expect(jira.calls()).toEqual([])
+    expect(await readdir(file)).toEqual([])
+  })
+})
+
+for (const [stop, message] of [
+  ["run stop", "the run was stopped"],
+  ["drain deadline", "progress comment(s) ended"],
+] as const) {
+  test(`a ${stop} cancels a blocked post and leaves queued tasks untold`, async () => {
+    const arrived = Promise.withResolvers<void>()
+    await withService(
+      async (_request, service) => {
+        arrived.resolve()
+        await service.held()
+        return jsonReply({})
+      },
+      async (service) => {
+        const jira = { url: service.url("") }
+        const controller = new AbortController()
+        const { root, checkpoint, task, updates, logs } = await landedTask(
+          sourceSettings(jira),
+          controller.signal,
+        )
+        await takeItem(root, jira, checkpoint.slug)
+        const next = taskState(checkpoint, "b")
+        await withEnv({ [TOKEN_VARIABLE]: TOKEN }, async () => {
+          updates.landed(task)
+          updates.landed({ id: "b", title: "Second" })
+          await within(arrived.promise, "the blocked POST")
+          if (stop === "run stop") {
+            controller.abort(new Error("the run was stopped"))
+          }
+          await within(updates.drain(), "the queue to drain", UPDATE_DRAIN_MS * 2)
+        })
+        expect(service.requests).toHaveLength(1)
+        expect(next.followersTold).toBeUndefined()
+        expect(
+          (await loadCheckpoint(root, checkpoint.slug))?.tasks.b?.followersTold,
+        ).toBeUndefined()
+        expect(logs[0]).toContain(message)
+      },
+    )
+  })
+}
+
+test("the notification queue logs a skipped comment at capacity and never marks it told", async () => {
+  await withFakeJira(jiraOptions("datacenter"), async (jira) => {
+    const controller = new AbortController()
+    const { checkpoint, updates, logs } = await landedTask(sourceSettings(jira), controller.signal)
+    for (let i = 0; i <= MAX_PENDING_UPDATES; i += 1) {
+      const id = String(i)
+      taskState(checkpoint, id)
+      updates.landed({ id, title: id })
+    }
+    controller.abort()
+    await updates.drain()
+    expect(logs).toEqual([
+      `task ${MAX_PENDING_UPDATES}: its progress comment was skipped because ${MAX_PENDING_UPDATES} earlier comments are still pending`,
+    ])
+    expect(checkpoint.tasks[String(MAX_PENDING_UPDATES)]?.followersTold).toBeUndefined()
+    expect(jira.calls()).toEqual([])
+  })
 })

@@ -4,12 +4,14 @@
  * decides whether there is anyone to tell and tells them there, so one packet serves every tracker
  * and no role holds a token.
  */
+import { stat } from "node:fs/promises"
 import { errorMessage } from "./errorMessage.ts"
 import { printableStart } from "./excerpt.ts"
-import { rememberPostedComment } from "./intakeRecord.ts"
+import { statSignature, unlessMissing } from "./fsPath.ts"
+import { intakeDirectory, rememberPostedComment } from "./intakeRecord.ts"
 import { type PlanItem, planItem } from "./intakeStatus.ts"
 import { postedRoleText } from "./intakeText.ts"
-import { resolveTracker, type ServiceInputs } from "./services.ts"
+import { type ResolvedTracker, resolveTracker, type ServiceInputs } from "./services.ts"
 import type { TrackerTarget } from "./workSource.ts"
 
 /** The longest update of a role the host keeps and tells. */
@@ -53,23 +55,59 @@ async function keepPostedId(
 }
 
 /**
+ * One run's tracker and item. Request drafts use the same item without ever asking for
+ * credentials. A manual approval may be recorded during the run, so reuse a miss only
+ * while the directory of atomically replaced records is unchanged.
+ */
+function planItemLookup(inputs: FollowerInputs) {
+  const { root, config, slug } = inputs
+  let tracker: ResolvedTracker | undefined
+  let item: PlanItem | undefined
+  let missingAt: string | undefined
+  return async () => {
+    if (config.source === undefined) {
+      return
+    }
+    tracker ??= await resolveTracker(inputs, config.source)
+    if (item === undefined) {
+      const directory = await intakeDirectory(root, tracker.target)
+      const info = await unlessMissing(stat(directory, { bigint: true }))
+      if (info === undefined) {
+        return
+      }
+      const signature = statSignature(info)
+      if (signature === missingAt) {
+        return
+      }
+      item = await planItem(root, tracker.target, slug)
+      if (item === undefined) {
+        missingAt = signature
+        return
+      }
+    }
+    return { item, tracker }
+  }
+}
+
+/**
  * The followers of the plan `slug`: the item the configured source's intake read it from, or
  * undefined when the plan came from no tracker item. Only the intake records and the source's own
  * settings are read. It never throws: a record or a setting that cannot be read is logged, and the
  * plan then has no followers.
  */
-async function planFollowers(inputs: FollowerInputs): Promise<PlanFollowers | undefined> {
-  const { root, config, slug, log } = inputs
+async function planFollowers(
+  inputs: FollowerInputs,
+  lookup = planItemLookup(inputs),
+): Promise<PlanFollowers | undefined> {
+  const { slug, log } = inputs
   try {
-    if (config.source === undefined) {
+    const found = await lookup()
+    if (found === undefined) {
       return undefined
     }
-    const { target, connect } = await resolveTracker(inputs, config.source)
-    const item = await planItem(root, target, slug)
-    if (item === undefined) {
-      return undefined
-    }
-    const source = await connect()
+    const { item, tracker } = found
+    const { target } = tracker
+    const source = await tracker.connect()
     const told = { key: item.key, title: item.title, body: "", url: item.url }
     return {
       tell: async (text, signal) => {
@@ -92,6 +130,21 @@ async function planFollowers(inputs: FollowerInputs): Promise<PlanFollowers | un
     return undefined
   }
 }
+
+/** Use one lookup and one successful connection for the run, including its delivery. */
+function runTracker(inputs: FollowerInputs) {
+  const lookup = planItemLookup(inputs)
+  let followers: PlanFollowers | undefined
+  return {
+    item: async () => (await lookup())?.item,
+    followers: async () => {
+      followers ??= await planFollowers(inputs, lookup)
+      return followers
+    },
+  }
+}
+
+type RunTracker = ReturnType<typeof runTracker>
 
 /** A task that landed, as its plan's followers are told of it. */
 interface LandedTask {
@@ -132,5 +185,5 @@ function planDeliveredText(delivered: {
   return `Plan ${delivered.slug} is delivered as the ${delivered.noun} ${delivered.url}. It lands on ${delivered.baseBranch} when that request is merged.`
 }
 
-export type { FollowerInputs, LandedTask, PlanFollowers }
-export { MAX_UPDATE_CHARACTERS, planDeliveredText, planFollowers, taskLandedText }
+export type { FollowerInputs, LandedTask, PlanFollowers, RunTracker }
+export { MAX_UPDATE_CHARACTERS, planDeliveredText, planFollowers, runTracker, taskLandedText }

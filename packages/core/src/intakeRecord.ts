@@ -274,8 +274,8 @@ function recordWrites(): KeyedSerializer {
 
 /**
  * Keep the id of a comment makina posted on the item `key` or one of its sub-items in the item's
- * record, so no later reading of the item takes it for a person's. A run may post from several
- * tasks at once, so the read and the save of one record never overlap in this process. An item
+ * record, so no later reading of the item takes it for a person's. Concurrent posts share
+ * one queue per record so their reads and saves never overlap in this process. An item
  * without a record changes nothing.
  * @throws {Error} The record's own failure: unreadable, invalid or not saved.
  */

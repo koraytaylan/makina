@@ -15,15 +15,15 @@ import { errorMessage } from "./errorMessage.ts"
 import { excerpt } from "./excerpt.ts"
 import { landedTaskLines } from "./factoryLanding.ts"
 import { landingSubject } from "./factoryMerge.ts"
-import type { FactoryDeps, FactoryExecutionState } from "./factoryTypes.ts"
+import type { FactoryExecutionState } from "./factoryTypes.ts"
 import type { ChangeRequest, Forge, RequestDraft } from "./forge.ts"
 import { unlessMissing } from "./fsPath.ts"
-import { type PlanItem, planItem } from "./intakeStatus.ts"
+import type { PlanItem } from "./intakeStatus.ts"
 import { postableText, postedCode, postedTitle } from "./intakeText.ts"
 import { isIssueKey } from "./jiraApi.ts"
 import { planTitlePattern } from "./patterns.ts"
+import type { RunTracker } from "./planFollowers.ts"
 import { planStatusPath } from "./planPaths.ts"
-import { resolveTracker } from "./services.ts"
 import type { FactoryConfig, Gate, Plan } from "./types.ts"
 import { verificationScope } from "./verificationScope.ts"
 
@@ -58,22 +58,18 @@ async function planTitle(integrationWorktree: string, plan: Plan): Promise<strin
 type RequestItem = Pick<PlanItem, "source" | "key" | "url">
 
 /**
- * The tracker item the plan of `deps` was read from, for its request to name. A record that
+ * The tracker item the plan was read from, for its request to name. A record that
  * cannot be read is logged and the request is opened without the item: the reference is a courtesy
  * to its readers and never a reason to hold a finished plan back.
  */
 async function requestItem(
-  deps: Pick<FactoryDeps, "root" | "config" | "plan" | "log">,
+  tracker: RunTracker,
+  log: (message: string) => void,
 ): Promise<RequestItem | undefined> {
   try {
-    const { source } = deps.config
-    if (source === undefined) {
-      return undefined
-    }
-    const { target } = await resolveTracker(deps, source)
-    return await planItem(deps.root, target, deps.plan.slug)
+    return await tracker.item()
   } catch (error) {
-    deps.log(`the request names no tracker item: ${errorMessage(error)}`)
+    log(`the request names no tracker item: ${errorMessage(error)}`)
     return undefined
   }
 }

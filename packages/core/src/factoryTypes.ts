@@ -4,6 +4,7 @@ import { INVOKING_SESSION_ID_KEY } from "./externalKeys.ts"
 import type { ReadinessModelLookup } from "./feasibilityModels.ts"
 import type { HostLoad } from "./hostLoad.ts"
 import type { ConcurrencyScaler } from "./loadScaling.ts"
+import type { RunTracker } from "./planFollowers.ts"
 import type { InstructionFiles } from "./promptsInstructions.ts"
 import type { SessionApi } from "./sessions.ts"
 import type { TaskLogKind } from "./taskLog.ts"
@@ -19,6 +20,8 @@ interface FactoryDeps {
   [INVOKING_SESSION_ID_KEY]: string
   /** How the host's model calls the core tools, which shapes the resume advice a stopped run reports. */
   toolCalling: ToolCalling
+  /** Queue a progress update in the order landings became durable. */
+  onTaskLanded?: (task: Task) => void
   /** The task id, in the task-scoped copy of a run. */
   drivenTask?: string
   /** A mode or reload started this run without a person naming the plan. */
@@ -159,6 +162,7 @@ interface TaskRunOptions extends TaskLandingOptions {
 
 /** Completed worker-pool state and serialization hooks carried into integration and landing. */
 interface FactoryExecutionState extends TaskPoolState {
+  tracker: RunTracker
   checkpoint: Checkpoint
   serialized: LandingSerializer
   planBranch: string

@@ -311,6 +311,7 @@ async function finishTaskLanding(
   tstate.finishedAt = Date.now()
   tstate.landingOid = taskOid
   await saveCheckpoint(root, checkpoint)
+  deps.onTaskLanded?.(task)
   log(`task ${task.id}: landed on ${checkpoint.planBranch} as ${shortOid(taskOid)}`)
   return taskOid
 }

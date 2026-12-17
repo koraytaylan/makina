@@ -17,6 +17,7 @@ import { gitOk } from "../src/git.ts"
 import { revParse } from "../src/gitRepository.ts"
 import { commitAll } from "../src/gitTree.ts"
 import { finalSweepChecks } from "../src/planChecks.ts"
+import { runTracker } from "../src/planFollowers.ts"
 import type { SessionApi } from "../src/sessions.ts"
 import type { FactoryConfig, Plan, Task } from "../src/types.ts"
 import { baseCheckpoint } from "./checkpointFixtures.ts"
@@ -161,12 +162,17 @@ async function deliveryFixture(): Promise<DeliveryFixture> {
       onTaskStage: (event: TaskStageEvent) => stages.push(event),
       signal,
     } as FactoryDeps
-    return deliverCompletedPlan(deps, state, {
-      ok: true,
-      plan,
-      head,
-      gates: finalSweepChecks(plan, config).gates,
-    })
+    const tracker = runTracker({ root, config, slug: plan.slug, log: deps.log })
+    return deliverCompletedPlan(
+      deps,
+      { ...state, tracker },
+      {
+        ok: true,
+        plan,
+        head,
+        gates: finalSweepChecks(plan, config).gates,
+      },
+    )
   }
   return {
     ...repository,

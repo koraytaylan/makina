@@ -27,7 +27,6 @@ import {
   taskProgress,
   terminalTaskProgress,
 } from "./taskRunState.ts"
-import { tellTaskLanded } from "./taskUpdate.ts"
 import { implementationRole, removeDeveloper } from "./taskWorker.ts"
 
 /** Only the host's own stage drive invokes these transitions; the main scheduler waits. */
@@ -182,7 +181,6 @@ async function acceptTaskReview(state: TaskDriveState): Promise<TaskOutcome> {
     return failTask(context, "landing exhausted its merge budget")
   }
   statuses.set(task.id, "done")
-  await tellTaskLanded(context)
   return { task, ok: true, detail: landed }
 }
 

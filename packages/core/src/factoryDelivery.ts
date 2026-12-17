@@ -28,7 +28,7 @@ import type { FactoryDeps, FactoryExecutionState, IntegrationAcceptance } from "
 import { gitOk, shortOid } from "./git.ts"
 import { fetchRemoteCommit, pushCommit } from "./gitRemote.ts"
 import { BRANCH_REF_PREFIX } from "./gitRepository.ts"
-import { planDeliveredText, planFollowers } from "./planFollowers.ts"
+import { planDeliveredText, type RunTracker } from "./planFollowers.ts"
 import { runTimingNote } from "./runTiming.ts"
 import { type DeliveryService, deliveryService } from "./services.ts"
 import { roleMilestone } from "./sessionActivity.ts"
@@ -138,7 +138,7 @@ async function publishPlan(
     config,
     gates,
     state,
-    item: await requestItem(deps),
+    item: await requestItem(state.tracker, deps.log),
   })
   const delivered = await findOrOpenRequest(forge, existing, draft, { scene: known, signal })
   return { service, delivered, carried, remote: scene.remote }
@@ -249,13 +249,17 @@ async function deliveryStopped(
  * Tell the plan's followers where its request is. A delivery that found its request already open
  * tells nothing, so they are told once; it never throws.
  */
-async function tellDelivered(deps: FactoryDeps, published: PublishedDelivery): Promise<void> {
+async function tellDelivered(
+  deps: FactoryDeps,
+  published: PublishedDelivery,
+  tracker: RunTracker,
+): Promise<void> {
   const { request, existed } = published.delivered
   if (existed) {
     return
   }
-  const { root, config, plan, log, signal } = deps
-  const followers = await planFollowers({ root, config, slug: plan.slug, log })
+  const { config, plan, signal } = deps
+  const followers = await tracker.followers()
   const { requestNoun: noun } = published.service.forge
   const { baseBranch } = config
   await followers?.tell(
@@ -315,7 +319,7 @@ async function deliverCompletedPlan(
   const report = deliveredReport(deps, state, published, integration)
   await saveCheckpoint(root, checkpoint)
   await releaseDeliveredCheckout(deps, { ...checkpoint, delivery: checkpoint.delivery })
-  await tellDelivered(deps, published)
+  await tellDelivered(deps, published, state.tracker)
   reportTaskStage(deps, INTEGRATION_CARD, "done", { note: "in review" })
   await publishProgress(deps, deliveryActivity(startedAt, 1), "delivered activity")
   await announceDelivery(deps, `Plan ${plan.slug} delivered: ${published.delivered.request.url}.`)
