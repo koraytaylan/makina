@@ -7,7 +7,7 @@ import { completeReport } from "@makina/core/test/developerReport.ts"
 import { scratchDirectories } from "@makina/core/test/execution.ts"
 import { seededRepairRepository } from "./repairHarness.ts"
 import { repairSessionHarness } from "./repairSessionHarness.ts"
-import { CREATING_NOTICE, STOP_MOMENTS, type StopMoment } from "./spawnSignalFixture.ts"
+import { STOP_MOMENTS, type StopMoment } from "./spawnSignalFixture.ts"
 
 const scratch = scratchDirectories("makina-repair-spawn-stop-")
 
@@ -26,27 +26,20 @@ function stoppedRepair(
   at: { spawn: number; moment: StopMoment },
 ): { repair: RepairDriver; reason: Error; arrived: () => boolean } {
   const reason = new Error("the repair was stopped during a worker spawn")
-  let armed = false
   let stopped = false
   const stop = (): void => {
     stopped = true
     controller.abort(reason)
   }
-  const { synthetic, get, create } = sessions.api
+  const { get, create } = sessions.api
   const api = {
     ...sessions.api,
     environment: () => Promise.resolve(),
     clearEnvironment: () => Promise.resolve(),
-    synthetic: (input, options) => {
-      if (input.description === CREATING_NOTICE && sessions.sessions.size === at.spawn) {
-        armed = true
-      }
-      return synthetic?.(input, options) ?? Promise.resolve()
-    },
     get: (input, options) => {
       if (
         at.moment === "before the session exists" &&
-        armed &&
+        sessions.sessions.size === at.spawn &&
         !stopped &&
         input.sessionID === PARENT
       ) {
@@ -56,7 +49,11 @@ function stoppedRepair(
     },
     create: async (input, options) => {
       const made = await create(input, options)
-      if (at.moment === "after the session exists" && armed && !stopped) {
+      if (
+        at.moment === "after the session exists" &&
+        sessions.sessions.size === at.spawn + 1 &&
+        !stopped
+      ) {
         stop()
       }
       return made

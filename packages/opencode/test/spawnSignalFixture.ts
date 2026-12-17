@@ -1,12 +1,6 @@
 /** A stop that reaches a role's spawn at a chosen moment: while it looks up its parent, or just after its session exists. */
 import type { FakeApi } from "./factoryE2eFakeApi.ts"
 
-/** The notice every role spawn makes first, before it reads its parent and asks the host to create a session. */
-const CREATING_NOTICE = "Creating a role session in its checkout."
-
-/** The parent every role of the e2e harness is spawned under. */
-const SPAWN_PARENT = "fake-parent"
-
 /** When the stop arrives: while the spawn reads its parent, or right after the host created the session. */
 type StopMoment = "before the session exists" | "after the session exists"
 
@@ -35,23 +29,16 @@ function stopAtSpawn(
   at: { spawn: number; moment: StopMoment },
 ): SpawnStop {
   const reason = new Error("the run was stopped during a role spawn")
-  let armed = false
   let stopped = false
   const stop = (): void => {
     stopped = true
     controller.abort(reason)
   }
-  const synthetic = api.synthetic.bind(api)
-  api.synthetic = (input) => {
-    if (input.description === CREATING_NOTICE && api.created.length === at.spawn) {
-      armed = true
-    }
-    return synthetic(input)
-  }
   if (at.moment === "before the session exists") {
+    const parent = api.holdRoleParent()
     const get = api.get.bind(api)
     api.get = (input) => {
-      if (armed && !stopped && input.sessionID === SPAWN_PARENT) {
+      if (!stopped && api.created.length === at.spawn && input.sessionID === parent) {
         stop()
       }
       return get(input)
@@ -60,7 +47,7 @@ function stopAtSpawn(
     const create = api.create.bind(api)
     api.create = async (input) => {
       const made = await create(input)
-      if (armed && !stopped) {
+      if (!stopped && api.created.length === at.spawn + 1) {
         stop()
       }
       return made
@@ -75,4 +62,4 @@ function createdTitles(api: FakeApi): string[] {
 }
 
 export type { SpawnStop, StopMoment }
-export { CREATING_NOTICE, createdTitles, STOP_MOMENTS, stopAtSpawn }
+export { createdTitles, STOP_MOMENTS, stopAtSpawn }

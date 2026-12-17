@@ -19,6 +19,7 @@ export class FakeApiCore {
   readonly activity: Record<string, unknown>[] = []
   readonly titles: Array<{ [SESSION_ID_FIELD]: string; title: string }> = []
   readonly moves: SessionMoveInput[] = []
+  roleParent?: () => string
   parentModel: unknown = { [PROVIDER_ID_KEY]: "test", id: "parent-model", variant: "high" }
   protected readonly counts = new Map<string, number>()
   /** Overlap detector: no conversation may answer two prompts at once. */
@@ -33,6 +34,13 @@ export class FakeApiCore {
   constructor(script: Script) {
     this.script = script
     this.session("fake-parent", "invoking session", "")
+  }
+
+  /** Give spawns a held parent whose lookup is distinct from reading the invoking chat's model. */
+  holdRoleParent(): string {
+    const parent = this.session("fake-role-parent", "run session", "")
+    this.roleParent = () => parent.id
+    return parent.id
   }
 
   protected session(id: string, title: string, directory: string): FakeSession {
