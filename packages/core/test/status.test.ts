@@ -154,7 +154,7 @@ const RECORD = [
 ].join("\n")
 
 describe("a completed plan's STATUS.md summary", () => {
-  const facts = { landed: 23, skipped: 0, planGateCount: 1 }
+  const facts = { landed: 23, skipped: 0, gates: [{ name: "check", command: "git diff --check" }] }
 
   test("states completion and keeps the title, the goal and the run history", () => {
     const text = completedSummary(RECORD, facts)
@@ -168,7 +168,7 @@ describe("a completed plan's STATUS.md summary", () => {
   })
 
   test("records task-only verification when the combined tree had no gate", () => {
-    expect(completedSummary(RECORD, { ...facts, planGateCount: 0 })).toContain(
+    expect(completedSummary(RECORD, { ...facts, gates: [] })).toContain(
       "- **Integration:** task-only verification (no combined-tree gate ran).",
     )
   })

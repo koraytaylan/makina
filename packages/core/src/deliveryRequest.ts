@@ -25,6 +25,7 @@ import { planTitlePattern } from "./patterns.ts"
 import { planStatusPath } from "./planPaths.ts"
 import { resolveTracker } from "./services.ts"
 import type { FactoryConfig, Gate, Plan } from "./types.ts"
+import { verificationScope } from "./verificationScope.ts"
 
 /**
  * Longest request body sent, in characters: below GitHub's limit of 65,536 for a pull request's
@@ -122,8 +123,9 @@ function landedTasksSection(state: RequestInputs["state"]): string {
  * cut ever opens a code span that nothing closes.
  */
 function passedGateLines(root: string, gates: readonly Gate[]): string {
+  const { request } = verificationScope(gates)
   if (gates.length === 0) {
-    return "Verification was task-only. No combined-tree gate ran."
+    return request
   }
   const lines = gates.map(
     (gate) => `- ${postedCode(root, gate.name)}: ${postedCode(root, gate.command)}`,
@@ -138,7 +140,7 @@ function passedGateLines(root: string, gates: readonly Gate[]): string {
     }
     kept.push(line)
   }
-  return `Final plan gates passed:\n${kept.join("\n")}`
+  return `${request}\n${kept.join("\n")}`
 }
 
 /**

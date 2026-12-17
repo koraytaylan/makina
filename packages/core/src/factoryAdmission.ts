@@ -27,6 +27,7 @@ import { parentAbortCause } from "./runControl.ts"
 import { isFatalRunFault } from "./selfRepair.ts"
 import { roleMilestone } from "./sessionActivity.ts"
 import type { Plan } from "./types.ts"
+import { verificationScope } from "./verificationScope.ts"
 
 /** Refusal for a run whose caller was interrupted before the run was admitted. */
 const INTERRUPTED_BEFORE_START = "stopped safely before starting: implementation was interrupted"
@@ -82,10 +83,7 @@ function planTotals({ plan, config }: FactoryDeps): string {
   if (repeated > 1) {
     note = ` One check appears in ${repeated} tasks.`
   }
-  let scope = "task-only"
-  if (gates.length > 0) {
-    scope = "task and combined-tree"
-  }
+  const { label: scope } = verificationScope(gates)
   return `Verification scope: ${scope}. Plan totals (tasks ${tasks.length}, dependency waves ${waves}, task checks ${checks.length}, integration checks ${gates.length}, whole-checkout inputs ${whole}, duplicate checks grouped ${shared}, automatic fixes ${fixes}).${note} Limits (task concurrency ${config.concurrency}, gate slots ${config.gateSlots}, intermediate sweeps up to ${extra} with ${countOf(early, "check")} each, in-place corrections ${config.gateCorrections} per implementation session and ${config.gateCorrections} across plan gates).`
 }
 

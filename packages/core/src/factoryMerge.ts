@@ -3,7 +3,7 @@ import { gitOk, shortOid } from "./git.ts"
 import { revParse } from "./gitRepository.ts"
 import { diffNameOnly } from "./gitStatus.ts"
 import type { FactoryConfig, Plan, Task } from "./types.ts"
-import { verificationResult } from "./verificationScope.ts"
+import { verificationScope } from "./verificationScope.ts"
 
 /**
  * Build the landing commit of the verified completion commit `integration.head` in `directory`, a
@@ -34,7 +34,7 @@ async function mergePlan(options: {
   await commitSquashedPlan(
     directory,
     { planBranch, head },
-    `${subject}\n\nPlan ${plan.relPath} is complete: ${runnable.length} task(s) landed, ${verificationResult(gates.length)}${(skipped.length > 0 && `, ${skipped.length} gated task(s) skipped`) || ""}.\n\nTasks:\n${options.taskLines}\n\nGates:\n${gateLines(gates)}`,
+    `${subject}\n\nPlan ${plan.relPath} is complete: ${runnable.length} task(s) landed, ${verificationScope(gates).result}${(skipped.length > 0 && `, ${skipped.length} gated task(s) skipped`) || ""}.\n\nTasks:\n${options.taskLines}\n\nGates:\n${gateLines(gates)}`,
   )
   return await revParse(directory, "HEAD")
 }

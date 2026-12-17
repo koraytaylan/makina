@@ -280,3 +280,10 @@ test.each([
     expect(await fixture.saved()).not.toHaveProperty("delivery")
   })
 })
+
+test("a request lists no-op integration commands without claiming verification", async () => {
+  const { body } = await drafted({ checks: [{ name: "placeholder", command: "true" }] })
+  expect(body).toContain("only no-op integration commands ran (no combined-tree proof)")
+  expect(body).toContain("- `placeholder`: `true`")
+  expect(body).not.toContain("Final plan gates passed")
+})

@@ -2358,7 +2358,10 @@ a waiting request can run the check itself. The Now view distinguishes
 waiting for another verification from waiting for a free gate slot.
 
 At admission, makina announces whether verification covers individual tasks
-alone or also the combined tree. To require both for unattended work, set
+alone or also the combined tree. When every integration command is a
+recognized no-op (`true`, `:` or `exit 0`), the commands still run. Admission,
+completion records, landing reports and requests describe that as task-only
+verification without a combined-tree proof. To require both for unattended work, set
 `require_unattended_integration_gate = true` at the top of `factory.toml`.
 Auto, watch and automatic resume after reload then require an approved check
 in `PLAN.md` or a repository gate with integration scope or no scope.

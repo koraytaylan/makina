@@ -9,13 +9,14 @@ import {
 } from "./patterns.ts"
 import { factoryRunsSections, readRecordOr } from "./status.ts"
 import { ROLLUP_COMPLETE } from "./statusRollup.ts"
-import { verificationResult } from "./verificationScope.ts"
+import type { Gate } from "./types.ts"
+import { verificationScope } from "./verificationScope.ts"
 
 /** What a plan's completion record states. */
 interface CompletionFacts {
   /** The tasks that ran and landed. */
   readonly landed: number
-  readonly planGateCount: number
+  readonly gates: readonly Gate[]
   /** The gated tasks left out of the run. */
   readonly skipped: number
 }
@@ -25,10 +26,7 @@ interface CompletionFacts {
  * completion; a line the record does not have stays absent, and the Factory runs section keeps the
  * history. Replacer functions keep every value literal.
  */
-function completedSummary(
-  text: string,
-  { landed, skipped, planGateCount }: CompletionFacts,
-): string {
+function completedSummary(text: string, { landed, skipped, gates }: CompletionFacts): string {
   const { before, heading = "", runs, after } = factoryRunsSections(text)
   let progress = `${landed}/${landed} tasks done`
   if (skipped > 0) {
@@ -40,7 +38,7 @@ function completedSummary(
     .replace(statusProgressBulletPattern, () => `- **Progress:** ${progress}.`)
     .replace(
       statusIntegrationBulletPattern,
-      () => `- **Integration:** ${verificationResult(planGateCount)}.`,
+      () => `- **Integration:** ${verificationScope(gates).result}.`,
     )
   return `${summary}${heading}${runs}${after}`
 }

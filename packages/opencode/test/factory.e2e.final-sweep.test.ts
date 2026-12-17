@@ -175,30 +175,55 @@ test(
   FACTORY_TEST_TIMEOUT_MS,
 )
 
+async function withoutPlanChecks() {
+  const h = await harness("final-gate-empty-tier", "true", { develop: DEVELOP, review: ACCEPT })
+  h.config.planGateSeconds = 0
+  // With no plan check to execute, the integration witness cites a pinned source instead.
+  const planFile = join(h.root, h.plan.relPath, "PLAN.md")
+  const text = await readFile(planFile, "utf8")
+  await writeFile(
+    planFile,
+    text
+      .replace(PLAN_CHECKS_LINE, "")
+      .replace(
+        'role: architect, command: "git diff --check"}',
+        'role: architect, command: "git diff --check", constraints: [{task: "$integration", name: readme, sources: [README.md], checks: [{name: readme-proof, command: "git diff --check"}]}]}',
+      ),
+  )
+  await sh(h.root, "git commit -qam 'chore: drop the plan check'")
+  // The run reads this plan object, so it takes the committed record in place.
+  Object.assign(h.plan, {
+    checks: undefined,
+    ...(await loadPlan(dirname(planFile))),
+    relPath: h.plan.relPath,
+  })
+  return h
+}
+
+test(
+  "no-op integration commands never claim a combined-tree proof",
+  async () => {
+    const h = await withoutPlanChecks()
+    h.config.landStrategy = "squash"
+    h.config.gates.push({ name: "placeholder", command: "exit 0" })
+    const report = await h.run()
+    const evidence = "only no-op integration commands ran (no combined-tree proof)"
+    expect(report).toStartWith("completed:")
+    expect(report).toContain(evidence)
+    expect(JSON.stringify(h.api.activity)).toContain(
+      "Verification scope: task-only (integration commands are no-ops)",
+    )
+    expect(await readFile(join(h.root, h.plan.relPath, "STATUS.md"), "utf8")).toContain(evidence)
+    expect((await sh(h.root, "git log -1 --format=%B")).output).toContain(evidence)
+    expect(runs(h.logs, "placeholder")).toBe(1)
+  },
+  FACTORY_TEST_TIMEOUT_MS,
+)
+
 test(
   "a plan with no plan-tier gate lands after its tasks without a final sweep, and says so",
   async () => {
-    const h = await harness("final-gate-empty-tier", "true", { develop: DEVELOP, review: ACCEPT })
-    h.config.planGateSeconds = 0
-    // With no plan check to execute, the integration witness cites a pinned source instead.
-    const planFile = join(h.root, h.plan.relPath, "PLAN.md")
-    const text = await readFile(planFile, "utf8")
-    await writeFile(
-      planFile,
-      text
-        .replace(PLAN_CHECKS_LINE, "")
-        .replace(
-          'role: architect, command: "git diff --check"}',
-          'role: architect, command: "git diff --check", constraints: [{task: "$integration", name: readme, sources: [README.md], checks: [{name: readme-proof, command: "git diff --check"}]}]}',
-        ),
-    )
-    await sh(h.root, "git commit -qam 'chore: drop the plan check'")
-    // The run reads this plan object, so it takes the committed record in place.
-    Object.assign(h.plan, {
-      checks: undefined,
-      ...(await loadPlan(dirname(planFile))),
-      relPath: h.plan.relPath,
-    })
+    const h = await withoutPlanChecks()
     expect(finalSweepChecks(h.plan, h.config).gates).toEqual([])
     h.config.requireUnattendedIntegrationGate = true
     expect(await h.run(true)).toContain("unattended implementation requires a combined-tree gate")

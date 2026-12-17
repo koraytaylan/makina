@@ -22,7 +22,7 @@ import { runTimingNote } from "./runTiming.ts"
 import { roleMilestone } from "./sessionActivity.ts"
 import { INTEGRATION_CARD, reportTaskStage } from "./taskStages.ts"
 import type { Task } from "./types.ts"
-import { verificationResult } from "./verificationScope.ts"
+import { verificationScope } from "./verificationScope.ts"
 
 /**
  * Require the plan branch tip and the integration checkout's HEAD to be
@@ -188,7 +188,7 @@ async function landCompletedPlan(
   } else {
     choice = ""
   }
-  return `completed: plan ${plan.slug} — ${runnable.length}/${runnable.length} task(s) landed${choice}, ${verificationResult(integration.gates.length)}, landed on ${config.baseBranch} as ${shortOid(landed)} (${config.landStrategy})${runTimingNote()}`
+  return `completed: plan ${plan.slug} — ${runnable.length}/${runnable.length} task(s) landed${choice}, ${verificationScope(integration.gates).result}, landed on ${config.baseBranch} as ${shortOid(landed)} (${config.landStrategy})${runTimingNote()}`
 }
 
 /**

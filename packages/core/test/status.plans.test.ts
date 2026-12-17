@@ -14,7 +14,7 @@ import { within } from "./timing.ts"
 const scratch = scratchDirectories("makina-status-test-")
 
 /** A completion record's facts: one task landed, none skipped. */
-const FACTS = { landed: 1, skipped: 0, planGateCount: 0 }
+const FACTS = { landed: 1, skipped: 0, gates: [] }
 
 test("reads the plan's own STATUS.md marker from frontmatter and from a bullet", async () => {
   const root = await scratch()

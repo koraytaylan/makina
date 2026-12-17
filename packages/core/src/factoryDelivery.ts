@@ -34,7 +34,7 @@ import { type DeliveryService, deliveryService } from "./services.ts"
 import { roleMilestone } from "./sessionActivity.ts"
 import { INTEGRATION_CARD, reportTaskStage } from "./taskStages.ts"
 import type { DeliverySettings } from "./types.ts"
-import { verificationResult } from "./verificationScope.ts"
+import { verificationScope } from "./verificationScope.ts"
 
 /** The first word of a delivered run's report: a success that is not a landing. */
 const DELIVERED_REPORT_PREFIX = "delivered: "
@@ -206,7 +206,7 @@ function deliveredReport(
   if (published.carried > 0) {
     carriedText = `, carrying ${published.carried} commit(s) of ${config.baseBranch} that ${published.remote} does not have yet`
   }
-  return `${DELIVERED_REPORT_PREFIX}plan ${plan.slug} — ${tasks}/${tasks} task(s) landed${skippedText}, ${verificationResult(gates.length)}, ${published.service.forge.requestNoun} ${request.url} ${action} from ${planBranch} at ${shortOid(head)}${carriedText}; it lands on ${config.baseBranch} when the request is merged`
+  return `${DELIVERED_REPORT_PREFIX}plan ${plan.slug} — ${tasks}/${tasks} task(s) landed${skippedText}, ${verificationScope(gates).result}, ${published.service.forge.requestNoun} ${request.url} ${action} from ${planBranch} at ${shortOid(head)}${carriedText}; it lands on ${config.baseBranch} when the request is merged`
 }
 
 /**

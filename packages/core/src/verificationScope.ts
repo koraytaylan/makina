@@ -28,12 +28,28 @@ function unattendedGateIssue(
   }
 }
 
-/** The verification a successful final sweep actually supplied. */
-function verificationResult(planGateCount: number): string {
-  if (planGateCount === 0) {
-    return "task-only verification (no combined-tree gate ran)"
+/** One classification for admission, the completion record, landing and delivery. */
+function verificationScope(gates: readonly Gate[]) {
+  if (hasCombinedTreeProof(gates)) {
+    return {
+      label: "task and combined-tree",
+      result: "final plan gates passed on the combined tree",
+      request: "Final plan gates passed:",
+    }
   }
-  return "final plan gates passed on the combined tree"
+  if (gates.length === 0) {
+    return {
+      label: "task-only",
+      result: "task-only verification (no combined-tree gate ran)",
+      request: "Verification was task-only. No combined-tree gate ran.",
+    }
+  }
+  const result = "only no-op integration commands ran (no combined-tree proof)"
+  return {
+    label: "task-only (integration commands are no-ops)",
+    result,
+    request: `Verification was task-only because ${result}.`,
+  }
 }
 
-export { hasCombinedTreeProof, unattendedGateIssue, verificationResult }
+export { hasCombinedTreeProof, unattendedGateIssue, verificationScope }
