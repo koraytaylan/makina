@@ -168,18 +168,15 @@ async function announceHostStage(
  */
 async function finishHostStages(context: TaskRunContext, outcome: TaskOutcome): Promise<void> {
   const { deps, task, tstate } = context
-  if (deps.drivenTask === undefined) {
+  if (deps.drivenTask === undefined || tstate.stage === "failed") {
     return
   }
   const stage = outcomeStage(outcome)
   // A landed task's report has no cause; a failed or stopped task's names it on its row.
   reportTaskStage(deps, task.id, stage, { note: (!outcome.ok && outcome.detail) || undefined })
-  if (tstate.stage === "failed") {
-    return
-  }
   await roleMilestone(
     deps.api,
-    deps.invokingSessionID,
+    { id: deps.invokingSessionID, outcome: true },
     `Task ${task.id} ${stage}: ${outcome.detail}`,
     {
       task: task.id,
@@ -189,8 +186,7 @@ async function finishHostStages(context: TaskRunContext, outcome: TaskOutcome): 
 }
 
 /**
- * Post one step of a task to the main chat and wait for it, so the step is shown before the work it
- * names begins. Use it for every task-level step that no stage report already announces.
+ * Announce one task-level step that no stage report already names.
  */
 async function announceTaskStep(
   deps: FactoryDeps,

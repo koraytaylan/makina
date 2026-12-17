@@ -5,11 +5,15 @@ import type { FactoryDeps, TaskOutcome, TaskPoolContext, TaskPoolState } from ".
 import { type LiveTaskRetryOutcome, registerLiveTaskRetry } from "./liveTaskRetry.ts"
 import type { ConcurrencyScaler } from "./loadScaling.ts"
 import { REPEAT, repeatSequentially } from "./sequential.ts"
+import { recordActivityWarning } from "./sessionActivity.ts"
 import { leftCheckoutRetryRefusal } from "./taskCheckoutLeft.ts"
 import { resolveTaskRetryBudget, retryRepairStep } from "./taskRetryHistory.ts"
 import { runTask } from "./taskRun.ts"
 import { reportTaskStage } from "./taskStages.ts"
 import type { Plan, Task, TaskStatus } from "./types.ts"
+import { workerMilestones } from "./workerMilestones.ts"
+
+type ClaimedTask = TaskPoolContext & { task: Task }
 
 /** Retry failed tasks but refuse a checkpoint claiming completion absent from the committed packets. */
 function createTaskPool(plan: Plan, checkpoint: Checkpoint): TaskPoolState {
@@ -71,7 +75,12 @@ async function runTaskWorkers(deps: FactoryDeps, context: TaskPoolContext): Prom
     retryFailedTask(deps, context, taskId),
   )
   try {
-    const workers = Array.from({ length: pool.workers }, () => runTaskWorker(deps, context))
+    await using notices = workerMilestones(deps.signal, (warning) =>
+      recordActivityWarning(deps.api, deps.invokingSessionID, warning),
+    )
+    const workers = Array.from({ length: pool.workers }, () =>
+      runTaskWorker(deps, context, notices.during),
+    )
     await settleAll(workers, "factory workers failed")
   } finally {
     unregister()
@@ -137,8 +146,12 @@ async function retryFailedTask(
  * worker counted is always claimed by one. A worker waits while the machine's load keeps the pool
  * below the bound it may run at.
  */
-async function runTaskWorker(deps: FactoryDeps, context: TaskPoolContext): Promise<void> {
-  const { pool, checkpoint, serialized, contract, scaler, onLanded } = context
+async function runTaskWorker(
+  deps: FactoryDeps,
+  context: TaskPoolContext,
+  during: ReturnType<typeof workerMilestones>["during"],
+): Promise<void> {
+  const { pool, contract, scaler } = context
   let counted = true
   const leave = (): void => {
     if (counted) {
@@ -168,7 +181,7 @@ async function runTaskWorker(deps: FactoryDeps, context: TaskPoolContext): Promi
         if (pool.holding !== note) {
           pool.holding = note
           reportTaskStage(deps, outcome.task.id, "queued", { note })
-          await pool.onHold?.(pool.queue.length, pool.active, note)
+          await during(outcome.task.id, () => pool.onHold?.(pool.queue.length, pool.active, note))
         }
         await waitForLoadWindow(pool)
         return REPEAT
@@ -177,15 +190,7 @@ async function runTaskWorker(deps: FactoryDeps, context: TaskPoolContext): Promi
       const { task } = outcome
       pool.queue.splice(pool.queue.indexOf(task), 1)
       pool.active += 1
-      await executePoolTask(deps, {
-        pool,
-        checkpoint,
-        serialized,
-        contract,
-        scaler,
-        onLanded,
-        task,
-      })
+      await executePoolTask(deps, { ...context, task }, during)
       return REPEAT
     })
   } finally {
@@ -231,10 +236,13 @@ function waitForLoadWindow(pool: TaskPoolState): Promise<void> {
 /** Always decrement active work and wake blocked workers, including after task execution throws. */
 async function executePoolTask(
   deps: FactoryDeps,
-  context: TaskPoolContext & { task: Task },
+  context: ClaimedTask,
+  during: ReturnType<typeof workerMilestones>["during"],
 ): Promise<void> {
   try {
-    await executeQueuedTask(deps, context)
+    if (await during(context.task.id, () => executeQueuedTask(deps, context))) {
+      context.onLanded?.()
+    }
   } finally {
     context.pool.active -= 1
     for (const wake of context.pool.wakeups.splice(0)) {
@@ -301,10 +309,7 @@ function taskOutcomeLabel(outcome: TaskOutcome): string {
   return `failed: ${outcome.detail}`
 }
 
-async function executeQueuedTask(
-  deps: FactoryDeps,
-  context: TaskPoolContext & { task: Task },
-): Promise<void> {
+async function executeQueuedTask(deps: FactoryDeps, context: ClaimedTask): Promise<boolean> {
   const { log } = deps
   const { pool, checkpoint, serialized, contract, task } = context
   // A task claimed after another task's plan amendment runs under the amended contract.
@@ -323,7 +328,7 @@ async function executeQueuedTask(
       pool.statuses.set(task.id, "failed")
       reportTaskStage(deps, task.id, "failed")
       pool.failed.push(task.id)
-      return
+      return false
     }
     if (gained.length > 0) {
       checkpoint.tasks[task.id].retryFailures = []
@@ -343,11 +348,9 @@ async function executeQueuedTask(
   if (!(outcome.ok || outcome.stopped)) {
     pool.failed.push(task.id)
   }
-  if (outcome.ok) {
-    context.onLanded?.()
-  }
   const landed = landedCount(pool.runnable, (item) => pool.statuses.get(item.id) === "done")
   log(`${landed}/${pool.runnable.length} landed — ${task.id} ${taskOutcomeLabel(outcome)}`)
+  return outcome.ok
 }
 
 export { claimOutcome, createTaskPool, landedCount, runnableTasks, runTaskWorkers }

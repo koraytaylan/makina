@@ -9,6 +9,7 @@ import {
   type PromptInput,
   type SessionApi,
 } from "./sessions.ts"
+import { type MilestoneParent, scheduleMilestone } from "./workerMilestones.ts"
 
 /** Frame stamped on final reports the invoking agent relays to the user. */
 const REPORT_FRAME =
@@ -183,7 +184,7 @@ function recordActivityWarning(api: SessionApi, parentId: string, error: unknown
 /** Publish visible progress into the existing turn, never as separate queued model turns. */
 async function roleMilestone(
   api: SessionApi,
-  parent: string | { id: string; signal?: AbortSignal },
+  parent: MilestoneParent,
   text: string,
   metadata: SyntheticNotice["metadata"] = {},
 ): Promise<void> {
@@ -191,26 +192,20 @@ async function roleMilestone(
   if (!synthetic) {
     return
   }
-  let parentId: string
-  let signal: AbortSignal | undefined
-  if (typeof parent === "string") {
-    parentId = parent
-  } else {
-    ;({ id: parentId, signal } = parent)
-  }
-  // What one role session did belongs with the role's own parent, not the conversation's model.
-  let sessionId = parentId
-  if (metadata[CHILD_SESSION_ID_KEY] !== undefined) {
-    sessionId = api.roleParent?.(parentId) ?? parentId
-  }
-  try {
-    const notice = { sessionId, frame: ACTIVITY_FRAME, text, metadata }
-    await sendSyntheticNotice(synthetic, notice, HOST_REQUEST_TIMEOUT_MS, signal)
-  } catch (error) {
-    if (!signal?.aborted) {
-      recordActivityWarning(api, parentId, error)
+  await scheduleMilestone(parent, async (parentId, signal) => {
+    try {
+      let sessionId = parentId
+      if (metadata[CHILD_SESSION_ID_KEY] !== undefined) {
+        sessionId = api.roleParent?.(parentId) ?? parentId
+      }
+      const notice = { sessionId, frame: ACTIVITY_FRAME, text, metadata }
+      await sendSyntheticNotice(synthetic, notice, HOST_REQUEST_TIMEOUT_MS, signal)
+    } catch (error) {
+      if (!signal?.aborted) {
+        recordActivityWarning(api, parentId, error)
+      }
     }
-  }
+  })
 }
 
 const MILLISECONDS_PER_SECOND = 1000
@@ -309,6 +304,7 @@ export {
   PROGRESS_METADATA_KEY,
   planningRoleApi,
   REPORT_FRAME,
+  recordActivityWarning,
   roleMilestone,
   startActivityHeartbeat,
   takeActivityWarnings,

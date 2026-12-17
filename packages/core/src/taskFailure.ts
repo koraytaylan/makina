@@ -10,6 +10,7 @@ import { statusClean } from "./gitStatus.ts"
 import { commitAll } from "./gitTree.ts"
 import { restorePlanRecord } from "./planRecord.ts"
 import { roleMilestone } from "./sessionActivity.ts"
+import { reportTaskStage } from "./taskStages.ts"
 import { removeDeveloper, workIdentity } from "./taskWorker.ts"
 
 /**
@@ -138,10 +139,18 @@ async function failTask(context: TaskRunContext, cause: string): Promise<TaskOut
   tstate.failureReason = failureSummary(detail)
   await saveCheckpoint(root, checkpoint)
   log(`task ${task.id}: failed — ${tstate.failureReason}`)
-  await roleMilestone(deps.api, deps.invokingSessionID, `Task ${task.id} failed: ${detail}`, {
-    task: task.id,
-    stage: "failed",
-  })
+  if (deps.drivenTask !== undefined) {
+    reportTaskStage(deps, task.id, "failed", { note: detail })
+  }
+  await roleMilestone(
+    deps.api,
+    { id: deps.invokingSessionID, outcome: true },
+    `Task ${task.id} failed: ${detail}`,
+    {
+      task: task.id,
+      stage: "failed",
+    },
+  )
   await removeDeveloper(context)
   return { task, ok: false, detail }
 }

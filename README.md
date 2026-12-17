@@ -3774,9 +3774,12 @@ it, commits nothing in it, and refuses every later claim of the task (a retry in
 the live run, the next run, a repair's recovery) with the checkout's path and the
 commands that return it to the reviewed commit; a checkout that is clean at that
 commit is used again. A reviewer whose session cannot be confirmed stopped leaves
-the same mark on the task's checkout, and the host commits nothing there. The main chat receives task stages
-and completion reports without doing the role's work; full role results stay in the role's own
-conversation, and all completed sessions retain inspectable transcripts.
+the same mark on the task's checkout, and the host commits nothing there. The dashboard records
+task stages immediately. The main chat receives notices in order while workers continue. When delivery falls behind, each task keeps its latest waiting progress
+notice. Completion and failure reports take precedence. Once eight outcomes are pending, a
+worker posting another waits for room. At the end of the run, the factory allows two seconds
+for outstanding reports and names a delivery warning if chat is still stalled. Full role
+results stay in the role's own conversation, and completed sessions retain inspectable transcripts.
 A long role turn resends its whole conversation with every model step, so on
 OpenCode a factory role's request is bounded: once it exceeds about 120k tokens
 of messages, its oldest tool outputs (beyond the eight most recent) and the text

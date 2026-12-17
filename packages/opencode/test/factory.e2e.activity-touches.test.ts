@@ -68,6 +68,86 @@ test(
   FACTORY_TEST_TIMEOUT_MS,
 )
 
+test(
+  "a stalled task notice releases its worker for dependent work and the run settles its completion notices",
+  async () => {
+    const held = Promise.withResolvers<void>()
+    const dependent = Promise.withResolvers<void>()
+    const h = await harness(
+      "slow-task-notices",
+      "true",
+      {
+        develop: ({ task, prompt }) => {
+          if (task === "0102-add-negate-function") {
+            dependent.resolve()
+          }
+          return devWork(prompt)
+        },
+        review: ACCEPT,
+      },
+      { secondTask: true },
+    )
+    const signals: AbortSignal[] = []
+    const done: string[] = []
+    h.api.synthetic = (input, options?: { signal?: AbortSignal }) => {
+      const { task, stage } = input.metadata as { task?: string; stage?: string }
+      if (task === "add-math-functions" && stage === "develop" && options?.signal) {
+        signals.push(options.signal)
+        return held.promise
+      }
+      if (stage === "done" && String(input.description).startsWith(`Task ${task} done:`)) {
+        done.push(String(task))
+        return held.promise
+      }
+      return Promise.resolve()
+    }
+    const run = h.run()
+    try {
+      await within(dependent.promise, "dependent developer while chat is stalled", STEP_WAIT_MS)
+      expect(signals).toHaveLength(1)
+      expect(signals[0]?.aborted).toBe(true)
+      expect(done).toEqual(["add-math-functions"])
+    } finally {
+      held.resolve()
+      await within(run, "factory cleanup", STEP_WAIT_MS)
+    }
+    expect(await run).toStartWith("completed:")
+    expect(done).toEqual(["add-math-functions", "add-negate-function"])
+  },
+  FACTORY_TEST_TIMEOUT_MS,
+)
+
+test(
+  "one bounded drain names undelivered task outcomes and leaves the verified run completed",
+  async () => {
+    const h = await harness("stuck-outcome-notice", "true", { develop: DEVELOP, review: ACCEPT })
+    const held = Promise.withResolvers<void>()
+    const signals: AbortSignal[] = []
+    h.api.synthetic = (input, options?: { signal?: AbortSignal }) => {
+      if (
+        String(input.description).startsWith("Task add-math-functions done:") &&
+        options?.signal
+      ) {
+        signals.push(options.signal)
+        return held.promise
+      }
+      return Promise.resolve()
+    }
+    const run = h.run()
+    try {
+      const report = await within(run, "bounded outcome delivery", STEP_WAIT_MS)
+      expect(report).toStartWith("completed:")
+      expect(report).toContain("chat delivery did not finish for 1 task outcome(s)")
+      expect(signals).toHaveLength(1)
+      expect(signals[0]?.aborted).toBe(true)
+    } finally {
+      held.resolve()
+      await within(run, "factory cleanup", STEP_WAIT_MS)
+    }
+  },
+  FACTORY_TEST_TIMEOUT_MS,
+)
+
 /** Activity writes that reject, and the restore of the real writer. */
 interface ActivityFaults {
   rejected: string[]
