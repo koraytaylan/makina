@@ -3870,7 +3870,9 @@ and may not even be callable).
   again up to 3 times after a short wait and spends no merge attempt; a merge
   that is still refused fails the task with Git's own message. A landing
   attempt that a stop ended, or whose conflict worker's session was lost, spends
-  no merge attempt.
+  no merge attempt. A stop while a landing is queued or waiting to retry
+  prevents the merge. If Git has already started the merge and it succeeds,
+  the host records the landing before stopping.
 - **Final plan gates**: after the last task lands, the plan-tier gates (the configured
   gates without `scope = "task"` and the plan's own `checks`) run once on the combined
   plan tree. A task's own checks and the task-scoped gates are not run again: each task

@@ -7,6 +7,7 @@ import { expect, spyOn, test } from "bun:test"
 import { rm, writeFile } from "node:fs/promises"
 import { join, resolve } from "node:path"
 import { loadCheckpoint } from "@makina/core/checkpoint.ts"
+import { requestStop } from "@makina/core/checkpointStop.ts"
 import { gitOk } from "@makina/core/git.ts"
 import { resolveRevision } from "@makina/core/gitRepository.ts"
 import { MAX_REFUSED_MERGE_RETRIES } from "@makina/core/taskLanding.ts"
@@ -84,6 +85,62 @@ async function runArranged(name: string, arrange: (integration: string) => Arran
     arranged.restore()
   }
 }
+
+test("a stop at the landing announcement starts no merge and spends no attempt", async () => {
+  const controller = new AbortController()
+  const h = await harness(
+    "stop-at-landing",
+    "true",
+    { develop: DEVELOP, review: ACCEPT },
+    {
+      signal: controller.signal,
+      onTaskStage: (event) => {
+        if ("stage" in event && event.stage === "land") {
+          controller.abort("unloading at landing")
+        }
+      },
+    },
+  )
+  const checkout = join(h.root, INTEGRATION_WORKTREE_PATH)
+  const arranged = recordWithoutMerging(checkout, 0)
+  try {
+    expect(await h.run()).toContain("reason: interrupted: unloading at landing")
+  } finally {
+    arranged.restore()
+  }
+  expect(arranged.merges()).toBe(0)
+  const task = (await loadCheckpoint(h.root, PLAN_SLUG))?.tasks[TASK]
+  expect(task?.stage).toBe("land")
+  expect(task?.mergeAttempts).toBe(0)
+  expect(task?.landingOid).toBeUndefined()
+  expect(await gitOk(checkout, UNTRACKED)).toBe("")
+})
+
+test.each([
+  { outcome: "refused", held: 1, stage: "land", spent: 0 },
+  { outcome: "successful", held: 0, stage: "done", spent: 1 },
+])(
+  "a stop after a $outcome merge leaves the task at $stage without another merge",
+  async ({ outcome, held, stage, spent }) => {
+    const h = await harness(`stop-merge-${outcome}`, "true", { develop: DEVELOP, review: ACCEPT })
+    const checkout = join(h.root, INTEGRATION_WORKTREE_PATH)
+    const arranged = recordWithoutMerging(checkout, held, () =>
+      requestStop(h.root, PLAN_SLUG, "dashboard"),
+    )
+    try {
+      expect(await h.run()).toContain("reason: stop requested from the dashboard")
+    } finally {
+      arranged.restore()
+    }
+    expect(arranged.merges()).toBe(1)
+    const task = (await loadCheckpoint(h.root, PLAN_SLUG))?.tasks[TASK]
+    expect(task?.stage).toBe(stage)
+    expect(task?.mergeAttempts).toBe(spent)
+    expect(Boolean(task?.landingOid)).toBe(stage === "done")
+    expect(await resolveRevision(checkout, "MERGE_HEAD")).toBeUndefined()
+    expect(await gitOk(checkout, UNTRACKED)).toBe("")
+  },
+)
 
 test(
   "a merge Git recorded but never started is cleared, tried again and lands",

@@ -34,19 +34,23 @@ test(
       develop: DEVELOP,
       review: ACCEPT,
     })
+    let replays = 0
     const landing = await simulateLandingConflicts(h.root, {
       onPlanMerge: async (count) => {
         if (count !== MERGES_BEFORE_INTERRUPTION + 1) {
           return
         }
-        // No role session is live during a landing, so the stop has nothing to interrupt; the marker it
-        // leaves is what the run reads when this landing fails.
+        // The plan merge must be aborted, but no new merge may start in the task checkout.
         await requestStop(h.root, PLAN_SLUG, "dashboard")
-        throw new Error("simulated interruption during landing")
+      },
+      replay: () => {
+        replays += 1
+        return Promise.resolve({ code: 0, stdout: "", stderr: "", conflicts: [] })
       },
     })
     try {
       expect(await h.run()).toStartWith("stopped safely:")
+      expect(replays).toBe(MERGES_BEFORE_INTERRUPTION)
       const stopped = (await loadCheckpoint(h.root, PLAN_SLUG))?.tasks["add-math-functions"]
       expect(stopped?.stage).toBe("land")
       // The landings that conflicted are spent; the one the stop ended was not judged.

@@ -6,7 +6,7 @@ import { errorMessage, refusalOf } from "./errorMessage.ts"
 import { removeBuildDirectory } from "./execution.ts"
 import { assertOwnedBranchCheckout, writeTaskStatus } from "./factoryContext.ts"
 import { isRecoverableRoleSession } from "./factoryRoleSessions.ts"
-import { runStopRequested } from "./factoryStop.ts"
+import { IntegrationReviewStoppedError, runStopRequested } from "./factoryStop.ts"
 import type { FactoryDeps, TaskLandingOptions } from "./factoryTypes.ts"
 import { git, gitOk, shortOid } from "./git.ts"
 import { type MergeResult, mergeBranch } from "./gitMerge.ts"
@@ -61,6 +61,14 @@ async function abandonRecordedMerge(checkout: string): Promise<void> {
   }
 }
 
+/** Check after any queue or retry wait. Once Git starts, settle its result even on a stop. */
+async function checkLandingStop(deps: FactoryDeps): Promise<void> {
+  if (await runStopRequested(deps)) {
+    throw new IntegrationReviewStoppedError()
+  }
+  deps.taskSignal?.throwIfAborted()
+}
+
 /**
  * Merge the verified task revision into the plan checkout. A merge Git refused
  * before it started (no conflict, the plan head where it was and nothing in
@@ -77,6 +85,7 @@ function mergeTaskRevision(
 ): Promise<MergeResult> {
   return repeatSequentially(async (attempt) => {
     const head = await revParse(integrationWorktree, "HEAD")
+    await checkLandingStop(deps)
     const result = await mergeBranch(integrationWorktree, taskOid, `chore: land task ${taskId}`)
     if (result.code === 0 || result.conflicts.length > 0) {
       return result
@@ -127,7 +136,11 @@ function landTask(deps: FactoryDeps, options: TaskLandingRun): Promise<string | 
     await taskStage(deps, "land")
     const outcome = await attemptTaskLanding(deps, { ...options, attempt }).catch(
       async (error: unknown) => {
-        if (isRecoverableRoleSession(error) || (await runStopRequested(deps))) {
+        if (
+          isRecoverableRoleSession(error) ||
+          deps.taskSignal?.aborted ||
+          (await runStopRequested(deps))
+        ) {
           tstate.mergeAttempts = attempt - 1
           await saveCheckpoint(root, checkpoint)
         }
@@ -221,6 +234,7 @@ async function replayLandingConflict(
   const { worktree } = checkpoint.tasks[task.id]
   deps.log(`task ${task.id}: plan-branch landing conflicted, replaying into the task worktree`)
   const headBefore = await revParse(worktree, "HEAD")
+  await checkLandingStop(deps)
   // Merge the immutable plan commit captured under `serialized` so an unreviewed concurrent
   // plan-checkout correction can never be pulled into this task branch.
   const replay = await mergeBranch(worktree, planTip, `chore: merge plan head into ${task.id}`)
