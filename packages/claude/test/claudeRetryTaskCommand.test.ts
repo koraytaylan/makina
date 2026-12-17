@@ -135,12 +135,12 @@ test("a retry its live run refuses is answered with that refusal, and nothing is
   expect(starts).toEqual([])
 })
 
-test("with no run live a failed task resumes the run, which retries every failed task", async () => {
+test("with no run live a failed task resumes the run, which can retry eligible failed tasks", async () => {
   const root = await repositoryWithTask("failed")
   const starts = bindRecording()
   expect(await retry(root, `1 ${TASK}`)).toEqual({
     ok: true,
-    text: `Resuming ${PLAN_SLUG}: ${TASK} and every other failed task retry with a fresh budget.`,
+    text: `Resuming ${PLAN_SLUG} to retry ${TASK}. Other eligible failed tasks can also retry.`,
   })
   expect(starts).toEqual([{ sessionId: SESSION, plan: "1" }])
 })

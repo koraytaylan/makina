@@ -21,7 +21,7 @@ function retryCommandDefinition(workflows: PluginWorkflows): MakinaCommand {
 
 /**
  * Retry one failed task: a live run takes it back at once, and with no run live the run is resumed,
- * which retries every failed task. Every outcome is a notice, never a model turn; a refusal names the
+ * which can retry eligible failed tasks. Every outcome is a notice, never a model turn; a refusal names the
  * task and changes nothing.
  */
 async function retryTaskCommand(workflows: PluginWorkflows, input: CommandRequest): Promise<void> {

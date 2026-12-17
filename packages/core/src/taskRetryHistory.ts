@@ -1,6 +1,9 @@
 /** The cumulative retry budget of a failed task: its retries across every repair, what each answered and what restarts it. */
 
 import type { Checkpoint, TaskCheckpoint } from "./checkpointTypes.ts"
+import { REPAIR_COMMAND_NAME } from "./commandText.ts"
+import type { DashboardPlan, DashboardTask } from "./dashboardTypes.ts"
+import { refusalOf } from "./errorMessage.ts"
 import { failureFingerprint } from "./gateFingerprint.ts"
 import { branchExists } from "./gitRepository.ts"
 import { landedDependenciesMissing } from "./taskDependencies.ts"
@@ -33,12 +36,14 @@ function retryRefusal(tstate: TaskCheckpoint | undefined): string | undefined {
   }
   const history = tstate.retryFailures ?? []
   if (history.length >= MAX_TASK_RETRIES) {
-    return `refused: the task has already used its ${MAX_TASK_RETRIES} retries across every repair; a further retry cannot change its outcome`
+    return refusalOf(`the task has already used its ${MAX_TASK_RETRIES} retries across repairs`)
   }
   const fingerprint = retriedFailure(tstate, tstate.failureReason)
   const repeats = history.filter((recorded) => recorded === fingerprint).length
   if (repeats >= MAX_RETRIES_PER_FAILURE) {
-    return `refused: the same failure has already been retried ${repeats} times without a change to its cause; the task needs a changed plan, a changed input or a person's decision`
+    return refusalOf(
+      `the same failure has already been retried ${repeats} times without a change to its cause`,
+    )
   }
   return undefined
 }
@@ -62,33 +67,79 @@ function recordRetry(tstate: TaskCheckpoint, failure = failureToRetry(tstate)): 
   tstate.retryFailures = [...(tstate.retryFailures ?? []), failure]
 }
 
-/**
- * Restart the retry history of a failed task whose saved branch lacks a dependency that has since
- * landed: its retry runs on work no earlier failure judged, so it repeats none of them. A task with
- * no saved branch keeps its history.
- * @returns The landed dependencies the retry gains; empty when the history stands.
- */
-async function restartRetriesOnLandedDependencies(
+/** The budget decision available without reading Git ancestry. */
+function retryBudget(
+  checkpoint: Pick<Checkpoint, "tasks" | "planApproved"> | undefined,
+  task: Pick<Task, "id" | "dependsOn">,
+): { kind: "available" } | { kind: "exhausted" | "check-dependencies"; refusal: string } {
+  const refusal = retryRefusal(checkpoint?.tasks[task.id])
+  if (refusal === undefined) {
+    return { kind: "available" }
+  }
+  if (
+    mayGainLandedDependency(checkpoint, task) ||
+    (checkpoint?.planApproved !== undefined &&
+      checkpoint.tasks[task.id]?.branch &&
+      Object.values(checkpoint.tasks).some(({ landingOid }) => landingOid !== undefined))
+  ) {
+    return { kind: "check-dependencies", refusal }
+  }
+  return { kind: "exhausted", refusal }
+}
+
+function mayGainLandedDependency(
+  checkpoint: Pick<Checkpoint, "tasks"> | undefined,
+  task: Pick<Task, "id" | "dependsOn">,
+): boolean {
+  return Boolean(
+    checkpoint?.tasks[task.id]?.branch &&
+      task.dependsOn.some((id) => checkpoint.tasks[id]?.landingOid !== undefined),
+  )
+}
+
+/** Whether to offer a retry in a shared dashboard snapshot, with uncertain ancestry checked on request. */
+function canOfferTaskRetry(plan: DashboardPlan, task: DashboardTask): boolean {
+  return (
+    task.status === "failed" &&
+    !task.gated &&
+    plan.checkpointError === undefined &&
+    plan.readError === undefined &&
+    retryBudget(plan.checkpoint, task).kind !== "exhausted"
+  )
+}
+
+/** A retry may exceed its recorded budget only if its saved branch would gain landed work. */
+async function resolveTaskRetryBudget(
   root: string,
-  task: Pick<Task, "dependsOn">,
   checkpoint: Pick<Checkpoint, "tasks">,
-  tstate: TaskCheckpoint,
-): Promise<string[]> {
-  if ((tstate.retryFailures?.length ?? 0) === 0 || !(await branchExists(root, tstate.branch))) {
-    return []
+  task: Pick<Task, "id" | "dependsOn">,
+): Promise<{ refusal?: string; gained: string[] }> {
+  const state = checkpoint.tasks[task.id]
+  if (
+    (state?.retryFailures?.length ?? 0) > 0 &&
+    mayGainLandedDependency(checkpoint, task) &&
+    (await branchExists(root, state.branch))
+  ) {
+    const gained = await landedDependenciesMissing(root, task, checkpoint, state.branch)
+    if (gained.length > 0) {
+      return { gained }
+    }
   }
-  const gained = await landedDependenciesMissing(root, task, checkpoint, tstate.branch)
-  if (gained.length > 0) {
-    tstate.retryFailures = []
-  }
-  return gained
+  return { refusal: retryRefusal(state), gained: [] }
+}
+
+function retryRepairStep(slug: string): string {
+  return `Run /${REPAIR_COMMAND_NAME} ${slug} and describe what needs to change.`
 }
 
 export {
+  canOfferTaskRetry,
   failureToRetry,
   MAX_RETRIES_PER_FAILURE,
   MAX_TASK_RETRIES,
   recordRetry,
-  restartRetriesOnLandedDependencies,
+  resolveTaskRetryBudget,
+  retryBudget,
   retryRefusal,
+  retryRepairStep,
 }

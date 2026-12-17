@@ -109,7 +109,7 @@ function retryEffect(failedCount?: number): string {
   if (failedCount !== undefined) {
     count = ` (${failedCount} currently failed)`
   }
-  return `A live run retries only this task. Otherwise the plan resumes and retries all failed tasks${count}. Each retry gets a fresh budget.`
+  return `The command checks this task's retry budget. A live run queues only this task. Otherwise the plan resumes and any eligible failed task can retry${count}.`
 }
 
 /** The question and the confirming label of an action that has one choice, by its kind. */

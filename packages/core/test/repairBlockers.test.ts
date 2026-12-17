@@ -72,7 +72,7 @@ describe("the blockers a resume would stop on", () => {
       }),
     })
     expect(resumeBlockers(checkpoint, PLAN, TASK_AMENDMENTS)).toEqual([
-      "broken: refused: the same failure has already been retried 2 times without a change to its cause; the task needs a changed plan, a changed input or a person's decision",
+      `broken: refused: the same failure has already been retried ${MAX_RETRIES_PER_FAILURE} times without a change to its cause`,
     ])
   })
 
@@ -87,7 +87,7 @@ describe("the blockers a resume would stop on", () => {
     expect(resumeBlockers(checkpoint, PLAN, TASK_AMENDMENTS)).toEqual([])
     checkpoint.tasks.blocker.stage = "done"
     expect(resumeBlockers(checkpoint, PLAN, TASK_AMENDMENTS)).toEqual([
-      `waiting: refused: the task has already used its ${MAX_TASK_RETRIES} retries across every repair; a further retry cannot change its outcome`,
+      `waiting: refused: the task has already used its ${MAX_TASK_RETRIES} retries across repairs`,
     ])
   })
 

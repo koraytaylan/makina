@@ -113,7 +113,7 @@ test("a confirmed retry runs the typed retry command for the plan and task, show
   expect(await pollUntil(() => h.invalidations() > 0, POLL)).toBe(true)
   expect(h.asked).toEqual([
     {
-      question: `Retry ${TASK} of ${PLAN}? A live run retries only this task. Otherwise the plan resumes and retries all failed tasks (3 currently failed). Each retry gets a fresh budget.`,
+      question: `Retry ${TASK} of ${PLAN}? The command checks this task's retry budget. A live run queues only this task. Otherwise the plan resumes and any eligible failed task can retry (3 currently failed).`,
       options: [RETRY_CONFIRM_LABEL, CANCEL_LABEL],
       header: PANE_TITLE,
     },

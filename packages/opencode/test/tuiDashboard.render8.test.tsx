@@ -1,7 +1,10 @@
 import { afterEach, expect, mock, spyOn, test } from "bun:test"
+import { saveCheckpoint, taskState } from "@makina/core/checkpoint.ts"
 import { acquireLock } from "@makina/core/checkpointLock.ts"
 import { type LiveTaskRetryOutcome, registerLiveTaskRetry } from "@makina/core/liveTaskRetry.ts"
 import { forEachSequentially } from "@makina/core/sequential.ts"
+import { MAX_RETRIES_PER_FAILURE, recordRetry } from "@makina/core/taskRetryHistory.ts"
+import { baseCheckpoint } from "@makina/core/test/checkpointFixtures.ts"
 import { READABLE_TOAST_DURATION_MS } from "../src/tuiCommand.ts"
 import {
   disposeDashboardHarness,
@@ -81,6 +84,21 @@ test("the retry-task key is enabled only on a selected failed task", async () =>
   expect(harness.enabled("retry-task")).toBe(true)
 })
 
+test("the retry-task key is disabled when the selected failed task spent its retry budget", async () => {
+  await fixture([packet("a", "Ash", "failed")])
+  const checkpoint = baseCheckpoint(root, { slug: SLUG })
+  const task = taskState(checkpoint, "a")
+  task.stage = "failed"
+  task.failureReason = "same gate failure"
+  for (let attempt = 0; attempt < MAX_RETRIES_PER_FAILURE; attempt += 1) {
+    recordRetry(task)
+  }
+  await saveCheckpoint(root, checkpoint)
+  const harness = await renderDashboard()
+  await selectFirstTask(harness)
+  expect(harness.enabled("retry-task")).toBe(false)
+})
+
 test("a confirmed retry on a failed task asks its live run first and toasts the outcome", async () => {
   await fixture([packet("a", "Ash", "failed")])
   const asked = await liveRun("retried")
@@ -143,7 +161,7 @@ test("a cancelled retry confirmation runs nothing", async () => {
   expect(services.sent).toEqual([])
 })
 
-test("a failed task with no live run resumes the run through the dashboard's run action", async () => {
+test("a failed task with no live run sends the selected retry to the run session for a fresh check", async () => {
   await fixture([packet("a", "Ash", "failed")])
   const harness = await renderDashboard()
   const services = recordingRunServices(harness)
@@ -151,7 +169,9 @@ test("a failed task with no live run resumes the run through the dashboard's run
   await selectFirstTask(harness)
   harness.run("retry-task")
   await settleUntil(() => services.sent.length > 0)
-  expect(services.sent).toEqual([expect.objectContaining({ name: "makina-implement", text: SLUG })])
+  expect(services.sent).toEqual([
+    expect.objectContaining({ name: "makina-retry-task", text: `${SLUG} a` }),
+  ])
 })
 
 test("a live run that can no longer take a task back is refused", async () => {

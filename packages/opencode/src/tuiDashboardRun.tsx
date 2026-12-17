@@ -1,4 +1,4 @@
-import { IMPLEMENT_COMMAND_NAME } from "@makina/core/commandText.ts"
+import { IMPLEMENT_COMMAND_NAME, RETRY_TASK_COMMAND_NAME } from "@makina/core/commandText.ts"
 import { canRequestStop, executionMayBeLive, runRefusal } from "@makina/core/dashboardRun.ts"
 import type { DashboardPlan } from "@makina/core/dashboardTypes.ts"
 import { errorMessage } from "@makina/core/errorMessage.ts"
@@ -77,6 +77,7 @@ interface DashboardRunRequest {
   props: MakinaDashboardProps
   plan: DashboardPlan
   reload: DashboardReload
+  retryTask?: string
 }
 
 /** Hold a request across dashboard reloads until the run is observed or its finite grace expires. */
@@ -134,7 +135,7 @@ async function startDashboardRun(options: DashboardRunRequest): Promise<void> {
 
 /** Record the target before dispatch: a missing reply cannot tell whether OpenCode queued the command. */
 async function dispatchDashboardRun(
-  { props, plan, reload }: DashboardRunRequest,
+  { props, plan, reload, retryTask }: DashboardRunRequest,
   sessionId: string,
   request: RunAdmission,
 ): Promise<void> {
@@ -147,14 +148,20 @@ async function dispatchDashboardRun(
   }
   request.sessionId = sessionId
   request.expiresAt = Date.now() + RUN_ADMISSION_GRACE_MS
+  let name: string = IMPLEMENT_COMMAND_NAME
+  let text = plan.slug
+  if (retryTask !== undefined) {
+    name = RETRY_TASK_COMMAND_NAME
+    text = `${plan.slug} ${retryTask}`
+  }
   try {
     await boundedHostRequest(
       (signal) =>
         context.client.session.command(
           {
             [SESSION_ID_FIELD]: sessionId,
-            name: IMPLEMENT_COMMAND_NAME,
-            text: plan.slug,
+            name,
+            text,
             delivery,
           },
           { signal },
@@ -178,7 +185,7 @@ async function dispatchDashboardRun(
     }
     context.ui.toast.show({
       title: "Makina run requested",
-      message: `${verb} /${IMPLEMENT_COMMAND_NAME} ${plan.slug} in its session; the session says when the run starts or why it did not, and the dashboard updates as checkpoints change.`,
+      message: `${verb} /${name} ${text} in its session; the session reports the result, and the dashboard updates as checkpoints change.`,
       variant: "info",
     })
     await boundedHostRequest(

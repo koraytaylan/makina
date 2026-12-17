@@ -85,7 +85,7 @@ test("the other actions ask one question with one confirming choice", () => {
     "Stop 0001-a? Active work is interrupted and landed work is preserved.",
   )
   expect(asked(action("retry", { plan: "0001-a", task: "t4" }))[0]).toBe(
-    "Retry t4 of 0001-a? A live run retries only this task. Otherwise the plan resumes and retries all failed tasks. Each retry gets a fresh budget.",
+    "Retry t4 of 0001-a? The command checks this task's retry budget. A live run queues only this task. Otherwise the plan resumes and any eligible failed task can retry.",
   )
   expect(asked(action("check", { plan: "0001-a" }))).toEqual([
     "Handle the request for 0001-a? Makina may land a merged request, stop a closed one, or run agents and checks, push changes and post a comment.",

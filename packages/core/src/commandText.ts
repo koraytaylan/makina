@@ -33,7 +33,7 @@ const RETRY_TASK_ARGUMENT_HINT = "<plan dir or number> <task id>"
 const RETRY_TASK_COMMAND_TEXT = {
   name: RETRY_TASK_COMMAND_NAME,
   description:
-    "Retry one failed task of a plan with a fresh budget: inside its run while the run is live, else by resuming the run, which retries every failed task.",
+    "Retry an eligible failed task in its live run, or resume the plan so eligible failed tasks can retry.",
 } as const
 
 /** The product's name as a person reads it at the start of a line: the status, band and transcript prefixes. */

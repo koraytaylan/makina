@@ -6,7 +6,7 @@ import {
   MAX_RETRIES_PER_FAILURE,
   MAX_TASK_RETRIES,
   recordRetry,
-  restartRetriesOnLandedDependencies,
+  resolveTaskRetryBudget,
   retryRefusal,
 } from "../src/taskRetryHistory.ts"
 import { removeFixtures } from "./execution.ts"
@@ -91,20 +91,22 @@ describe("a retry that gains a landed dependency", () => {
     return { root, task: plan.tasks[0], checkpoint, tstate }
   }
 
-  test("restarts the history of a task whose branch lacks the landing, so the retry is granted", async () => {
+  test("a task whose branch lacks the landing can retry without spending history at the check", async () => {
     const { root, task, checkpoint, tstate } = await spentBehindLanding()
     expect(retryRefusal(tstate)).toContain("used its")
-    expect(await restartRetriesOnLandedDependencies(root, task, checkpoint, tstate)).toEqual([
-      "prerequisite",
-    ])
-    expect(tstate.retryFailures).toEqual([])
-    expect(retryRefusal(tstate)).toBeUndefined()
+    expect(await resolveTaskRetryBudget(root, checkpoint, task)).toEqual({
+      gained: ["prerequisite"],
+    })
+    expect(tstate.retryFailures).toHaveLength(MAX_TASK_RETRIES)
   })
 
   test("keeps the history of a task whose branch already carries every landed dependency", async () => {
     const { root, task, checkpoint, tstate } = await spentBehindLanding()
     await gitOk(tstate.worktree, ["merge", "-q", "--no-edit", checkpoint.planBranch])
-    expect(await restartRetriesOnLandedDependencies(root, task, checkpoint, tstate)).toEqual([])
+    expect(await resolveTaskRetryBudget(root, checkpoint, task)).toEqual({
+      gained: [],
+      refusal: expect.stringContaining("used its"),
+    })
     expect(tstate.retryFailures).toHaveLength(MAX_TASK_RETRIES)
     expect(retryRefusal(tstate)).toContain("used its")
   })
@@ -112,7 +114,10 @@ describe("a retry that gains a landed dependency", () => {
   test("keeps the history of a task with no saved branch", async () => {
     const { root, task, checkpoint, tstate } = await spentBehindLanding()
     tstate.branch = "makina/never-created"
-    expect(await restartRetriesOnLandedDependencies(root, task, checkpoint, tstate)).toEqual([])
+    expect(await resolveTaskRetryBudget(root, checkpoint, task)).toEqual({
+      gained: [],
+      refusal: expect.stringContaining("used its"),
+    })
     expect(tstate.retryFailures).toHaveLength(MAX_TASK_RETRIES)
   })
 })

@@ -10,11 +10,13 @@ import {
   PLAN_RECORD,
   PLAN_SLUG,
 } from "@makina/claude/test/parityFixtures.ts"
+import { loadCheckpoint, saveCheckpoint, taskState } from "@makina/core/checkpoint.ts"
 import { acquireLock } from "@makina/core/checkpointLock.ts"
 import { stopRequested } from "@makina/core/checkpointStop.ts"
 import {
   APPROVE_COMMAND_NAME,
   IMPLEMENT_COMMAND_NAME,
+  REPAIR_COMMAND_NAME,
   RETRY_TASK_COMMAND_NAME,
   STOP_PLAN_COMMAND_TEXT,
   STOP_PLAN_EXAMPLE_ARGUMENT,
@@ -30,6 +32,8 @@ import { actionSteps, ITEM_TRACKER_FLAG } from "@makina/core/nowAction.ts"
 import { loadNowView } from "@makina/core/nowViewLoad.ts"
 import { startMakina } from "@makina/core/plugin.ts"
 import type { SessionApi } from "@makina/core/sessions.ts"
+import { MAX_RETRIES_PER_FAILURE, recordRetry } from "@makina/core/taskRetryHistory.ts"
+import { baseCheckpoint } from "@makina/core/test/checkpointFixtures.ts"
 import { withStateHome } from "@makina/core/test/env.ts"
 import { githubLines } from "@makina/core/test/factoryDeliveryFixture.ts"
 import type { FakeGithub } from "@makina/core/test/fakeGithub.ts"
@@ -139,6 +143,27 @@ function retryScenarios(
         `Task ${TASK} of ${PLAN_SLUG} has not failed; nothing was retried.`,
       )
       expect(await Bun.file(`${host.root}/${PLAN_RECORD}/STATUS.md`).text()).toBe(before)
+    },
+    PARITY_TEST_TIMEOUT_MS,
+  )
+
+  test(
+    "a spent saved retry is refused with repair guidance and leaves the checkpoint unchanged",
+    async () => {
+      const host = await hostFor(hostName, true)
+      const checkpoint = baseCheckpoint(host.root, { slug: PLAN_SLUG, planDir: PLAN_RECORD })
+      const task = taskState(checkpoint, TASK)
+      task.stage = "failed"
+      task.failureReason = "same gate failure"
+      for (let attempt = 0; attempt < MAX_RETRIES_PER_FAILURE; attempt += 1) {
+        recordRetry(task)
+      }
+      await saveCheckpoint(host.root, checkpoint)
+      const before = await loadCheckpoint(host.root, PLAN_SLUG)
+      expect(await toldBy(host, RETRY_TASK_COMMAND_NAME, `1 ${TASK}`)).toBe(
+        `Task ${TASK} of ${PLAN_SLUG} was not retried: the same failure has already been retried ${MAX_RETRIES_PER_FAILURE} times without a change to its cause. Run /${REPAIR_COMMAND_NAME} ${PLAN_SLUG} and describe what needs to change.`,
+      )
+      expect(await loadCheckpoint(host.root, PLAN_SLUG)).toEqual(before)
     },
     PARITY_TEST_TIMEOUT_MS,
   )

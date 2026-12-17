@@ -6,7 +6,7 @@ import { type LiveTaskRetryOutcome, registerLiveTaskRetry } from "./liveTaskRetr
 import type { ConcurrencyScaler } from "./loadScaling.ts"
 import { REPEAT, repeatSequentially } from "./sequential.ts"
 import { leftCheckoutRetryRefusal } from "./taskCheckoutLeft.ts"
-import { restartRetriesOnLandedDependencies, retryRefusal } from "./taskRetryHistory.ts"
+import { resolveTaskRetryBudget, retryRepairStep } from "./taskRetryHistory.ts"
 import { runTask } from "./taskRun.ts"
 import { reportTaskStage } from "./taskStages.ts"
 import type { Plan, Task, TaskStatus } from "./types.ts"
@@ -101,15 +101,19 @@ async function retryFailedTask(
     return "unknown-task"
   }
   if (pool.failed.includes(taskId)) {
-    const refused =
-      (await leftCheckoutRetryRefusal(deps, context.checkpoint, taskId)) ??
-      (await retryGrantRefusal(deps, context.checkpoint, task))
+    const budget = await resolveTaskRetryBudget(deps.root, context.checkpoint, task)
+    let refused = budget.refusal
+    if (refused === undefined) {
+      refused = await leftCheckoutRetryRefusal(deps, context.checkpoint, taskId)
+    } else {
+      refused = `${refused}. ${retryRepairStep(deps.plan.slug)}`
+    }
     if (refused !== undefined) {
       deps.log(`task ${taskId}: retry not queued: ${refused}`)
       return { refused }
     }
   }
-  if (pool.workers === 0) {
+  if ((await runStopRequested(deps)) || pool.workers === 0) {
     return "not-live"
   }
   const failedAt = pool.failed.indexOf(taskId)
@@ -297,28 +301,6 @@ function taskOutcomeLabel(outcome: TaskOutcome): string {
   return `failed: ${outcome.detail}`
 }
 
-/**
- * Refusal if a failed task's retry budget is exhausted, or undefined when the retry is granted.
- * A retry that gains a landed dependency restarts the task's retry history first.
- */
-async function retryGrantRefusal(
-  { root, log }: FactoryDeps,
-  checkpoint: Checkpoint,
-  task: Task,
-): Promise<string | undefined> {
-  const stored = checkpoint.tasks[task.id]
-  if (stored === undefined) {
-    return undefined
-  }
-  const gained = await restartRetriesOnLandedDependencies(root, task, checkpoint, stored)
-  if (gained.length > 0) {
-    log(
-      `task ${task.id}: retry history restarted; this retry runs on landed ${gained.join(", ")}, which no earlier failure judged`,
-    )
-  }
-  return retryRefusal(stored)
-}
-
 async function executeQueuedTask(
   deps: FactoryDeps,
   context: TaskPoolContext & { task: Task },
@@ -335,13 +317,17 @@ async function executeQueuedTask(
     ;({ status } = task)
   }
   if (status === "failed") {
-    const refusal = await retryGrantRefusal(deps, checkpoint, current)
+    const { refusal, gained } = await resolveTaskRetryBudget(deps.root, checkpoint, current)
     if (refusal !== undefined) {
       log(`task ${current.id}: ${refusal}`)
       pool.statuses.set(task.id, "failed")
       reportTaskStage(deps, task.id, "failed")
       pool.failed.push(task.id)
       return
+    }
+    if (gained.length > 0) {
+      checkpoint.tasks[task.id].retryFailures = []
+      log(`task ${task.id}: retry history restarted on landed ${gained.join(", ")}`)
     }
   }
   const outcome = await runTask(

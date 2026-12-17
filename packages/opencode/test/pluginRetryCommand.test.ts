@@ -154,7 +154,7 @@ test("with no run live a failed task resumes the run with no model turn, in the 
   const api = new CommandSessions(() => root)
   await retry(api, `1 ${TASK}`)
   expect(api.notices.map((notice) => String(notice.description))[0]).toBe(
-    `Resuming ${RESULT_SLUG}: ${TASK} and every other failed task retry with a fresh budget.`,
+    `Resuming ${RESULT_SLUG} to retry ${TASK}. Other eligible failed tasks can also retry.`,
   )
   expect(api.parentPrompts).toEqual([])
   expect(await api.waitForReportContaining("completed: plan 0001-result")).toContain(

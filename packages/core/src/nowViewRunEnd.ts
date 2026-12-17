@@ -42,7 +42,7 @@ function needsDraft(ctx: NowContext, plan: DashboardPlan, owner: NowIntake | und
       subject: planSubject(plan, owner),
       rail: railOf(ctx, railKindOf(owner, hasRequest(plan)), step, "failed"),
       headline: needsHeadline(plan),
-      sentence: needsNextStep(plan),
+      sentence: needsNextStep(scope),
       ...(plan.elapsedMs !== undefined && { clock: clockOfMs(plan.elapsedMs) }),
       progress: progressOf(scope),
       sections: [

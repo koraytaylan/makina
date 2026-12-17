@@ -9,9 +9,11 @@ import { IN_PROGRESS_KEY, IN_REVIEW_KEY } from "./externalKeys.ts"
 import { itemSlug } from "./itemRecord.ts"
 import { NOW_NOTE_CHARACTERS, NOW_TITLE_CHARACTERS } from "./nowViewBounds.ts"
 import type { NowIntake } from "./nowViewInputs.ts"
+import { failedRetryNote } from "./nowViewNext.ts"
 import { clockOfMs, itemLabel, oneLine, tokensText } from "./nowViewText.ts"
 import type { NowAction, NowMark, NowRow } from "./nowViewTypes.ts"
 import type { StageCard } from "./stageRecord.ts"
+import { canOfferTaskRetry } from "./taskRetryHistory.ts"
 import { sumTokens } from "./tokenUsage.ts"
 
 /** Digits of a task's position in its plan. */
@@ -244,8 +246,7 @@ function doneRows(scope: TaskScope, how: { past: boolean; gatesPassed: boolean }
 }
 
 /**
- * The failed tasks a card does not already name, each with its cause as detail and the action that
- * retries it. `named` is the task the run's card names, if any.
+ * The failed tasks a card does not already name, with their causes and any available retry.
  */
 function failedRows(scope: TaskScope, named: string | undefined): NowRow[] {
   return scope.failed
@@ -259,8 +260,9 @@ function failedRows(scope: TaskScope, named: string | undefined): NowRow[] {
       return taskRow(scope, fact, {
         mark: "failed",
         detail,
+        note: failedRetryNote(scope, fact),
         ...spent(fact),
-        ...(scope.plan.checkpointError === undefined && { actions: [retryAction(scope, fact)] }),
+        ...(canOfferTaskRetry(scope.plan, fact.task) && { actions: [retryAction(scope, fact)] }),
       })
     })
 }

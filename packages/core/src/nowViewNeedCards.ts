@@ -9,11 +9,12 @@ import { canRequestStop, runReason, runRefusal } from "./dashboardRun.ts"
 import type { DashboardPlan } from "./dashboardTypes.ts"
 import { NOW_CAUSE_CHARACTERS } from "./nowViewBounds.ts"
 import type { NowContext } from "./nowViewContext.ts"
-import { repairGaveUp } from "./nowViewNext.ts"
+import { failedRetryNote, onlyExhaustedRetries, repairGaveUp } from "./nowViewNext.ts"
 import { retryAction, type TaskScope, taskName } from "./nowViewTasks.ts"
 import { ageText, dotted, oneLine } from "./nowViewText.ts"
 import type { NowAction, NowCard, NowStep, NowTone } from "./nowViewTypes.ts"
 import { shownTaskLog, TASK_LOG_GLYPHS } from "./taskLog.ts"
+import { canOfferTaskRetry } from "./taskRetryHistory.ts"
 import { INTEGRATION_CARD } from "./taskStages.ts"
 
 /** What an approval card says of itself and of where the plan waits. */
@@ -150,10 +151,10 @@ function needsCause(plan: DashboardPlan): string {
 function needsActions(plan: DashboardPlan, scope: TaskScope): NowAction[] {
   const [failed] = scope.failed
   const actions: NowAction[] = []
-  if (runRefusal(plan) === undefined) {
+  if (runRefusal(plan) === undefined && !onlyExhaustedRetries(scope)) {
     actions.push({ kind: "resume", label: "resume", primary: true, plan: plan.slug })
   }
-  if (failed !== undefined && plan.checkpointError === undefined) {
+  if (failed !== undefined && canOfferTaskRetry(plan, failed.task)) {
     actions.push(retryAction(scope, failed))
   }
   actions.push({
@@ -184,6 +185,11 @@ function needsCard(scope: TaskScope, ctx: NowContext, step: NowStep): NowCard {
   const [failed] = scope.failed
   const saved = plan.checkpoint?.updatedAt
   const resting = plan.execution !== "lock unverified"
+  const retryNote = failed && failedRetryNote(scope, failed)
+  let cause = needsCause(plan)
+  if (retryNote !== undefined) {
+    cause = oneLine(`${retryNote} ${cause}`, NOW_CAUSE_CHARACTERS)
+  }
   return {
     id: `${plan.slug}/needs`,
     tone: "failed",
@@ -195,7 +201,7 @@ function needsCard(scope: TaskScope, ctx: NowContext, step: NowStep): NowCard {
     ...(saved !== undefined && resting && { clock: ageText(ctx.now, saved) }),
     stage: step,
     ...(failed !== undefined && { who: taskName(failed) }),
-    cause: needsCause(plan),
+    cause,
     agents: [],
     moreAgents: 0,
     log: needsLog(scope, ctx),

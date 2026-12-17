@@ -6,9 +6,12 @@ import { isAutomaticRepairStopReason } from "./checkpointStop.ts"
 import { REPAIR_COMMAND_NAME } from "./commandText.ts"
 import { runRefusal } from "./dashboardRun.ts"
 import type { DashboardPlan } from "./dashboardTypes.ts"
-import { NOW_NOTE_CHARACTERS } from "./nowViewBounds.ts"
+import { refusalReason } from "./errorMessage.ts"
+import { NOW_CAUSE_CHARACTERS, NOW_NOTE_CHARACTERS } from "./nowViewBounds.ts"
+import type { TaskFact, TaskScope } from "./nowViewTasks.ts"
 import { oneLine } from "./nowViewText.ts"
 import { isUnloadStopCause } from "./pluginResumeState.ts"
+import { canOfferTaskRetry, retryBudget, retryRepairStep } from "./taskRetryHistory.ts"
 
 /** The sentences of a run that needs a person, by what is known of how it ended. */
 const UNVERIFIED_STEP = "Stop it if another process still runs it; the cause names its lock."
@@ -38,19 +41,45 @@ function gaveUpStep(plan: string): string {
 }
 
 /** The sentence of a run that ended in no special way, by its state. */
-function defaultStep(plan: DashboardPlan): string {
-  switch (plan.execution) {
-    case "failed":
-      return FAILED_STEP
-    case "interrupted":
-      return INTERRUPTED_STEP
-    default:
-      return STOPPED_STEP
+function defaultStep({ plan, failed }: TaskScope): string {
+  if (plan.execution === "interrupted") {
+    return INTERRUPTED_STEP
   }
+  if (plan.execution === "failed" && failed.some(({ task }) => canOfferTaskRetry(plan, task))) {
+    return FAILED_STEP
+  }
+  return STOPPED_STEP
+}
+
+function failedRetryNote({ plan }: TaskScope, { task }: TaskFact): string | undefined {
+  const budget = retryBudget(plan.checkpoint, task)
+  if (budget.kind === "check-dependencies") {
+    return "Retry checks whether a landed prerequisite changes the task's inputs."
+  }
+  if (budget.kind === "exhausted") {
+    return oneLine(
+      `${refusalReason(budget.refusal)}. ${retryRepairStep(plan.slug)}`,
+      NOW_CAUSE_CHARACTERS,
+    )
+  }
+  return undefined
+}
+
+/** An ordinary resume has no remaining implementation when every unfinished task is spent. */
+function onlyExhaustedRetries({ plan, facts, failed }: TaskScope): boolean {
+  return (
+    failed.length > 0 &&
+    facts.every(
+      ({ task }) =>
+        task.status === "done" ||
+        (task.status === "failed" && retryBudget(plan.checkpoint, task).kind === "exhausted"),
+    )
+  )
 }
 
 /** What to do next with `plan`'s run, which waits for a person: the first of these that applies. */
-function needsNextStep(plan: DashboardPlan): string {
+function needsNextStep(scope: TaskScope): string {
+  const { plan } = scope
   const refusal = runRefusal(plan)
   if (plan.execution === "lock unverified") {
     return UNVERIFIED_STEP
@@ -64,10 +93,16 @@ function needsNextStep(plan: DashboardPlan): string {
   if (plan.checkpoint?.delivery?.closed === true) {
     return CLOSED_STEP
   }
+  if (onlyExhaustedRetries(scope)) {
+    return oneLine(
+      `Task retry budgets are spent. ${retryRepairStep(plan.slug)}`,
+      NOW_NOTE_CHARACTERS,
+    )
+  }
   if (repairGaveUp(plan)) {
     return oneLine(gaveUpStep(plan.slug), NOW_NOTE_CHARACTERS)
   }
-  return defaultStep(plan)
+  return defaultStep(scope)
 }
 
-export { needsNextStep, repairGaveUp }
+export { failedRetryNote, needsNextStep, onlyExhaustedRetries, repairGaveUp }
