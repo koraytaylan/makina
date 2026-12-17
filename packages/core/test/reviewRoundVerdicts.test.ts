@@ -1,20 +1,29 @@
 import { afterEach, describe, expect, test } from "bun:test"
 import { validCheckpoint } from "../src/checkpointValidate.ts"
+import { parseFactoryConfig } from "../src/config.ts"
 import type { TaskRunContext } from "../src/factoryTypes.ts"
 import { deliveredVerdicts, reusableVerdict, roundInputsKey } from "../src/taskReviewRound.ts"
 import type { Verdict } from "../src/types.ts"
+import { baseCheckpoint } from "./checkpointFixtures.ts"
 import { removeFixtures } from "./execution.ts"
+import { input } from "./promptsFixture.ts"
 import { fixture, recoveryDirectories } from "./recoverFixture.ts"
 
 afterEach(() => removeFixtures(recoveryDirectories.splice(0)))
 
 function contextWith(tstate: Record<string, unknown>): TaskRunContext {
-  return { tstate } as unknown as TaskRunContext
+  return {
+    ...input,
+    deps: { ...input, config: parseFactoryConfig("") },
+    checkpoint: baseCheckpoint(input.worktree),
+    gatesOutput: "proof",
+    tstate,
+  } as unknown as TaskRunContext
 }
 
 const INPUTS = {
   diff: "+a",
-  instructions: "",
+  context: contextWith({}),
   ledger: undefined,
   provenance: "# Host review provenance\nSnapshot: a",
   changesOnly: false,
@@ -23,15 +32,19 @@ const INPUTS = {
 
 const SCOPE = "S1"
 
+function keyFor(round: Parameters<typeof roundInputsKey>[0]) {
+  return roundInputsKey(round, [], "tree")
+}
+
 describe("the verdicts a review round delivered", () => {
   test("the same inputs reuse the delivered verdicts, and a new key starts a new round", () => {
     const tstate: Record<string, unknown> = {}
     const context = contextWith(tstate)
-    const key = roundInputsKey(INPUTS)
+    const key = keyFor(INPUTS)
     const first = deliveredVerdicts(context, key)
     first.S1 = { verdict: "ACCEPT", findings: [] }
     expect(deliveredVerdicts(context, key).S1).toEqual({ verdict: "ACCEPT", findings: [] })
-    expect(deliveredVerdicts(context, roundInputsKey({ ...INPUTS, diff: "+b" }))).toEqual({})
+    expect(deliveredVerdicts(context, keyFor({ ...INPUTS, diff: "+b" }))).toEqual({})
   })
 
   test("a delivered verdict is reused with its reviewer's word, and one saved without the word is judged again", () => {
@@ -42,13 +55,40 @@ describe("the verdicts a review round delivered", () => {
     expect(reusableVerdict({}, SCOPE)).toBeUndefined()
   })
 
-  test("the key changes with the material a reviewer is shown, and only with it", () => {
-    expect(roundInputsKey(INPUTS)).toBe(roundInputsKey({ ...INPUTS }))
-    expect(roundInputsKey(INPUTS)).not.toBe(
-      roundInputsKey({ ...INPUTS, ledger: { entries: [{ title: "an open class" }] } }),
+  test("a saved scope only counts for the same contract, evidence, tree and ranges", () => {
+    const context = contextWith({})
+    const round = { ...INPUTS, context }
+    expect(() => keyFor({ ...round, context: { ...context, gatesOutput: "" } })).toThrow(
+      "requires host task gate evidence",
     )
-    expect(roundInputsKey(INPUTS)).not.toBe(roundInputsKey({ ...INPUTS, crossCutting: false }))
-    expect(roundInputsKey(INPUTS)).not.toBe(roundInputsKey({ ...INPUTS, changesOnly: true }))
+    const key = keyFor(round)
+    const saved = deliveredVerdicts(context, key)
+    saved.S1 = { verdict: "ACCEPT", findings: [] }
+    expect(roundInputsKey(round, [{ id: SCOPE, material: [], ranges: [] }], "tree")).not.toBe(key)
+    expect(roundInputsKey(round, [], "changed-tree")).not.toBe(key)
+    expect(keyFor({ ...round, context: { ...context, gatesOutput: "new proof" } })).not.toBe(key)
+    expect(keyFor({ ...round, context: { ...context, contractDrift: "changed" } })).not.toBe(key)
+    expect(
+      keyFor({
+        ...round,
+        context: { ...context, task: { ...context.task, doneWhen: "new requirement" } },
+      }),
+    ).not.toBe(key)
+    context.deps.config.gates.push({ name: "new", command: "true", scope: "task" })
+    expect(keyFor(round)).not.toBe(key)
+    context.deps.config.gates.pop()
+    expect(keyFor(round)).toBe(key)
+    context.checkpoint.planApproved = "amended"
+    expect(deliveredVerdicts(context, keyFor(round))).toEqual({})
+  })
+
+  test("the key changes with the material a reviewer is shown, and only with it", () => {
+    expect(keyFor(INPUTS)).toBe(keyFor({ ...INPUTS }))
+    expect(keyFor(INPUTS)).not.toBe(
+      keyFor({ ...INPUTS, ledger: { entries: [{ title: "an open class" }] } }),
+    )
+    expect(keyFor(INPUTS)).not.toBe(keyFor({ ...INPUTS, crossCutting: false }))
+    expect(keyFor(INPUTS)).not.toBe(keyFor({ ...INPUTS, changesOnly: true }))
   })
 })
 

@@ -3693,7 +3693,11 @@ receives every class at once. The scopes of a round are judged at the same
 time, by at most eight reviewers at once across every run in the process, so a
 round takes about as long as its slowest scopes rather than their sum. A scope that does not deliver its verdict
 leaves its range unreviewed, and the round establishes no coverage, so the
-task is never accepted on a partial review. A scope that delivers no verdict
+task is never accepted on a partial review. After an interruption, the host
+reuses delivered verdicts only when the reviewed tree, approved revision,
+reviewer instructions, task checks and evidence, ledger and scope assignments
+still match. A change to any of them starts a fresh round.
+A scope that delivers no verdict
 is judged again by a fresh reviewer, and a round that still leaves a range
 unreviewed is reviewed again on the same snapshot; a delivery failure is not a
 defect, so only an exhausted delivery reaches an architect. A round accepts a

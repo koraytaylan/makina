@@ -12,11 +12,14 @@ import { resolvedRoleModel } from "./factoryContext.ts"
 import { finishAfterTurn, settled, spawnTrackedSession } from "./factoryRoleSessions.ts"
 import { reviewerRules } from "./factoryRoles.ts"
 import type { TaskRunContext } from "./factoryTypes.ts"
+import { gateExecutionIdentity } from "./gateFingerprint.ts"
 import { diffOmittingLockfiles } from "./gitMerge.ts"
+import { revParse } from "./gitRepository.ts"
 import { reloadSafeRegistry } from "./hostRegistry.ts"
 import { ignoreRejection, noop } from "./noop.ts"
 import { taskChecks } from "./planChecks.ts"
 import { PlanningPool } from "./planningPool.ts"
+import { approvedPlanRef } from "./planRecord.ts"
 import { taskReviewPacket, taskScopePacket } from "./promptsIntegration.ts"
 import { changesByScope } from "./reviewChangedLines.ts"
 import { mapBounded, REPEAT, repeatSequentially } from "./sequential.ts"
@@ -295,7 +298,7 @@ async function judgeReviewRound(
   scopes: TaskReviewScope[],
 ): Promise<TaskReviewRound> {
   const { context, pinned, provenance, crossCutting } = input
-  const verdicts = deliveredVerdicts(context, roundInputsKey(input))
+  const verdicts = await roundVerdicts(input, scopes)
   if (scopes.length === 0) {
     const packet = `${taskReviewPacket(reviewPacketInput(input))}\n\n${provenance}`
     const judged = await judgeDeliveredScope(context, verdicts, WHOLE_CHANGE, {
@@ -393,16 +396,40 @@ function scopeChanges(
   return changesByScope(input.diff, scopes).map((diff) => ({ kind: "scope", diff }))
 }
 
+/** Use the commit for a whole verdict and its tree to carry partial progress across a recommit. */
+async function roundVerdicts(input: ReviewRoundInput, scopes: readonly TaskReviewScope[]) {
+  const { pinned, context } = input
+  let tree = pinned.head
+  if (scopes.length > 0) {
+    tree = await revParse(context.worktree, `${pinned.head}^{tree}`)
+  }
+  return deliveredVerdicts(context, roundInputsKey(input, scopes, tree))
+}
+
+/** The common material of a round, excluding the provenance's transient snapshot commit. */
+type RoundMaterial = Omit<ReviewRoundInput, "pinned" | "provenance">
+
 /**
- * The digest of the content a round's reviewers judge: the diff, the ledger and the scope of the
- * packet. The commit id is left out on purpose: a resumed round re-commits the same content under a
- * new id, and its verdicts still apply.
+ * Bind delivered scopes to the reviewed tree, approved revision, reviewer packet and exact partition.
+ * A resumed scoped review can commit the same tree again under a different commit id.
  */
 function roundInputsKey(
-  input: Pick<ReviewRoundInput, "diff" | "ledger" | "changesOnly" | "crossCutting">,
+  input: RoundMaterial,
+  scopes: readonly TaskReviewScope[],
+  tree: string,
 ): string {
+  const { checkpoint, deps, task } = input.context
   return sha256Hex(
-    JSON.stringify([input.diff, input.ledger ?? null, input.changesOnly, input.crossCutting]),
+    JSON.stringify([
+      tree,
+      approvedPlanRef(checkpoint),
+      taskChecks(task, deps.config).map(gateExecutionIdentity),
+      sha256Hex(taskReviewPacket(reviewPacketInput(input))),
+      input.ledger,
+      input.changesOnly,
+      input.crossCutting,
+      scopes.map((scope) => sha256Hex(JSON.stringify(scope))),
+    ]),
   )
 }
 
@@ -495,9 +522,12 @@ type ReviewScopeInput = Parameters<typeof taskScopePacket>[1]
  * scope's ledger shows of the task's changes; a packet without it holds the round's whole diff, which its ledger
  * names instead of repeating when that diff is the changes.
  */
-function reviewPacketInput(input: ReviewRoundInput, shown?: LedgerChanges): TaskReviewPacketInput {
+function reviewPacketInput(input: RoundMaterial, shown?: LedgerChanges): TaskReviewPacketInput {
   const { context, changesOnly } = input
   const { deps, task } = context
+  if (!context.gatesOutput) {
+    throw new Error("Task review requires host task gate evidence")
+  }
   let changes: LedgerChanges = { kind: "unmeasured" }
   if (changesOnly) {
     changes = shown ?? { kind: "above" }
@@ -509,9 +539,7 @@ function reviewPacketInput(input: ReviewRoundInput, shown?: LedgerChanges): Task
     instructions: context.instructions,
     root: context.worktree,
     toolCalling: deps.toolCalling,
-    evidence:
-      context.gatesOutput ||
-      "No host task gate evidence is available; request approved lightweight checks and reject any unproved executable Done when.",
+    evidence: context.gatesOutput,
     ...(context.contractDrift && { drift: context.contractDrift }),
     ...(input.ledger !== undefined && { ledger: reviewLedgerSection(input.ledger, changes) }),
     ...(changesOnly && { changesOnly: true }),
