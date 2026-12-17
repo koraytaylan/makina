@@ -16,7 +16,7 @@ import {
   verifyProgress,
 } from "./recoverOwnership.ts"
 import { recoveryContext, recoveryTree } from "./recoveryTree.ts"
-import { committedTaskLanding } from "./repair.ts"
+import { committedTaskLandings } from "./repair.ts"
 import { forEachSequentially, mapSequentially } from "./sequential.ts"
 import type { Plan } from "./types.ts"
 
@@ -51,22 +51,18 @@ async function recoveryCheckouts(
   } = await ownedIntegration(root, plan, checkpoint, mode)
   await verifyProgress(root, plan, checkpoint, { base, integration: integrationHead })
   const heads = [{ ...integration, head: integrationHead }]
-  const adopted = new Map<string, string>()
+  const adopted = await committedTaskLandings(
+    {
+      worktree: root,
+      checkpoint,
+      planDir: checkpoint.planDir,
+      head: integrationHead,
+      judge: "recover",
+    },
+    pending.map(({ task }) => task),
+  )
   await forEachSequentially(pending, async ({ task, checkout }) => {
-    // A done record committed before its checkpoint save (the landing crash window) is
-    // adopted when verified rather than restarted or skipped; an unverifiable one fails closed.
-    const landing = await committedTaskLanding(
-      {
-        worktree: root,
-        checkpoint,
-        planDir: checkpoint.planDir,
-        head: integrationHead,
-        judge: "recover",
-      },
-      task,
-    )
-    if (landing !== undefined) {
-      adopted.set(task.id, landing)
+    if (adopted.has(task.id)) {
       return
     }
     const head = await pendingCheckoutHead(root, checkout, mode, actions)

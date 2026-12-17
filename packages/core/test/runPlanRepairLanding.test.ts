@@ -4,8 +4,10 @@ import { join } from "node:path"
 import { gitOk } from "../src/git.ts"
 import { revParse } from "../src/gitRepository.ts"
 import { commitAll } from "../src/gitTree.ts"
-import { repairRunPlanRecord } from "../src/repair.ts"
+import { withJournal } from "../src/journal.ts"
+import { committedTaskLandings, repairRunPlanRecord } from "../src/repair.ts"
 import { removeFixtures } from "./execution.ts"
+import { journalOfType, testJournal } from "./journalFixture.ts"
 import {
   done,
   fixture,
@@ -129,4 +131,22 @@ test("a crash-window done record verifies only against the task branch head", as
   await expect(repairRunPlanRecord(root, PLAN, checkpoint)).rejects.toThrow(
     `cannot repair task a: committed done record has unverified landing OID ${taskHead}; it must be the head of the task branch ${TASK_BRANCH}`,
   )
+})
+
+test("adoption skips identical revisions and only lists trees for unchanged packets", async () => {
+  const { root, checkpoint } = await fixture()
+  const journal = await testJournal()
+  const inspect = (head: string) =>
+    withJournal(journal, () =>
+      committedTaskLandings(
+        { worktree: root, planDir: PLAN.relPath, checkpoint, head, judge: "repair" },
+        [{ id: "a", file: "0101-a" }],
+      ),
+    )
+  expect(await inspect(checkpoint.base)).toEqual(new Map())
+  expect(await journalOfType(journal.directory, "git")).toHaveLength(0)
+  await writeFile(join(root, "a.ts"), "export const a = 1")
+  const unrelated = await commitAll(root, "chore: unrelated")
+  expect(await inspect(unrelated)).toEqual(new Map())
+  expect(await journalOfType(journal.directory, "git")).toHaveLength(2)
 })

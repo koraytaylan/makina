@@ -5,7 +5,6 @@ import { errorMessage } from "./errorMessage.ts"
 import { gitOk } from "./git.ts"
 import { branchHead, isAncestor, revParse } from "./gitRepository.ts"
 import { hasStagedChanges } from "./gitStatus.ts"
-import { showIfPresent } from "./gitTree.ts"
 import { planRecordsDirty } from "./integrationEdits.ts"
 import { landedTaskUpdates, readFrontmatter, withFrontmatter } from "./planFrontmatter.ts"
 import { taskPacketRelPath } from "./planPaths.ts"
@@ -179,30 +178,18 @@ async function verifiedCommittedLanding(options: {
   }
   // The branch head is a full commit OID, so equality also refuses abbreviated or symbolic names.
   if (oid === "" || tip !== oid || !(await isAncestor(worktree, oid, head))) {
-    let choice2: string
-    if (oid === "") {
-      choice2 = "(empty)"
-    } else {
-      choice2 = oid
-    }
     throw new Error(
-      `cannot ${judge} task ${id}: committed done record has unverified landing OID ${choice2}; it must be the head of the task branch ${branch || "(none saved)"} and reachable from ${head}`,
+      `cannot ${judge} task ${id}: committed done record has unverified landing OID ${oid || "(empty)"}; it must be the head of the task branch ${branch || "(none saved)"} and reachable from ${head}`,
     )
   }
   return oid
 }
 
 /**
- * The verified landing a task's committed packet at `head` claims beyond its
- * approved revision, as {@link verifiedCommittedLanding} judges the host's
- * projection of that packet; shared by factory resume and stopped-run recovery
- * so both judge the crash window identically.
- * @param options.planDir The plan directory the packet lives under at `head`.
- * @returns The verified landing OID, or `undefined` when the packet is absent at
- * `head` or makes no new done claim.
- * @throws {Error} When the claimed landing cannot be verified.
+ * Verify only packets whose committed bytes differ from approval. A new done
+ * claim still needs the saved branch tip and ancestry proof before adoption.
  */
-async function committedTaskLanding(
+async function committedTaskLandings(
   options: {
     worktree: string
     checkpoint: Pick<Checkpoint, "base" | "planApproved" | "tasks">
@@ -210,24 +197,38 @@ async function committedTaskLanding(
     head: string
     judge: LandingJudge
   },
-  task: Pick<Task, "id" | "file">,
-): Promise<string | undefined> {
+  pending: readonly Pick<Task, "id" | "file">[],
+): Promise<Map<string, string>> {
   const { worktree, checkpoint, planDir, head, judge } = options
-  const path = `${planDir}/${taskPacketRelPath(task.file)}`
-  const current = await showIfPresent(worktree, head, path)
-  if (current === undefined) {
-    return undefined
+  const landings = new Map<string, string>()
+  const baseline = approvedPlanRef(checkpoint)
+  if (head === baseline || pending.length === 0) {
+    return landings
   }
-  const approved = await gitOk(worktree, ["show", `${approvedPlanRef(checkpoint)}:${path}`])
-  return verifiedCommittedLanding({
-    worktree,
-    id: task.id,
-    approved,
-    text: repairedPlanDocument(path, approved, current, planDir),
-    head,
-    branch: checkpoint.tasks[task.id]?.branch,
-    judge,
+  const original = await planRecordEntries(worktree, baseline, planDir)
+  const current = await planRecordEntries(worktree, head, planDir)
+  await forEachSequentially(pending, async (task) => {
+    const path = `${planDir}/${taskPacketRelPath(task.file)}`
+    const entry = current.get(path)
+    if (!entry || entry.oid === original.get(path)?.oid) {
+      return
+    }
+    const approved = await gitOk(worktree, ["show", `${baseline}:${path}`])
+    const text = await gitOk(worktree, ["show", `${head}:${path}`])
+    const oid = await verifiedCommittedLanding({
+      worktree,
+      id: task.id,
+      approved,
+      text: repairedPlanDocument(path, approved, text, planDir),
+      head,
+      branch: checkpoint.tasks[task.id]?.branch,
+      judge,
+    })
+    if (oid) {
+      landings.set(task.id, oid)
+    }
   })
+  return landings
 }
 
 async function recoveredTaskProgress(options: {
@@ -321,4 +322,4 @@ async function repairRunPlanRecord(
   return { changes, commit }
 }
 
-export { committedTaskLanding, inspectRunPlanRecord, planRepairSubject, repairRunPlanRecord }
+export { committedTaskLandings, inspectRunPlanRecord, planRepairSubject, repairRunPlanRecord }

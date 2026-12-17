@@ -28,8 +28,8 @@ import { loadPlan } from "./plan.ts"
 import { heldCheckout } from "./planCorrectionRecord.ts"
 import { runTracker } from "./planFollowers.ts"
 import { preserveIntegrationEdits } from "./recoverPreserve.ts"
-import { committedTaskLanding } from "./repair.ts"
-import { createSerializer, forEachSequentially, mapSequentially } from "./sequential.ts"
+import { committedTaskLandings } from "./repair.ts"
+import { createSerializer, forEachSequentially } from "./sequential.ts"
 import { roleMilestone } from "./sessionActivity.ts"
 import { cleanUpLandedTask } from "./taskLanding.ts"
 import { createTaskPool, landedCount, runnableTasks, runTaskWorkers } from "./taskPool.ts"
@@ -270,7 +270,7 @@ async function runActiveFactory(
  * checkpoint completion, so a crash between them leaves a landing the
  * checkpoint lacks. Under the run lock, before the task pool is built, every
  * task the checkpoint does not mark done is judged as in-run record repair
- * judges it ({@link committedTaskLanding}): a verified landing is adopted
+ * judges it ({@link committedTaskLandings}): a verified landing is adopted
  * into the checkpoint, saved once, and its checkout cleaned up as a normal
  * landing would, so the pool, the plan record and the checkpoint agree.
  * @throws {Error} When a committed done record names a landing that cannot be verified.
@@ -283,15 +283,12 @@ async function adoptCommittedLandings(
   const { root, plan, log } = deps
   const head = await revParse(integrationWorktree, "HEAD")
   const pending = plan.tasks.filter((task) => checkpoint.tasks[task.id]?.stage !== "done")
-  // Read-only Git inspection, one task at a time so a large plan spawns no burst of processes.
-  const landings = await mapSequentially(pending, async (task) => ({
-    task,
-    oid: await committedTaskLanding(
-      { worktree: integrationWorktree, checkpoint, planDir: plan.relPath, head, judge: "repair" },
-      task,
-    ),
-  }))
-  const adopted = landings.flatMap(({ task, oid }) => {
+  const landings = await committedTaskLandings(
+    { worktree: integrationWorktree, checkpoint, planDir: plan.relPath, head, judge: "repair" },
+    pending,
+  )
+  const adopted = pending.flatMap((task) => {
+    const oid = landings.get(task.id)
     const entry = checkpoint.tasks[task.id]
     if (oid && entry) {
       return [{ task, entry, oid }]
