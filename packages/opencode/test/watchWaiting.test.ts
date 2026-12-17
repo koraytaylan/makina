@@ -11,6 +11,7 @@ import { cleanUpCommandFixtures, repository, root } from "./pluginImplementation
 import {
   fakeSource,
   ITEM,
+  SHORT_POLL_MS,
   startWatch,
   stopWatch,
   trackerSettings,
@@ -18,6 +19,31 @@ import {
 } from "./watchHarness.ts"
 
 afterEach(cleanUpCommandFixtures)
+
+test("an undelivered wait notice is retried on the next pass and deduplicated after delivery", async () => {
+  await repository()
+  const wait =
+    "Makina watch: nothing to do: no plan is waiting to be implemented; it looks again every 60 s."
+  const failure = "notice delivery unavailable"
+  const passes = 3
+  let attempts = 0
+  const probe = await startWatch({ pollMs: () => SHORT_POLL_MS }, {}, (text) => {
+    if (text === wait) {
+      attempts += 1
+      if (attempts === 1) {
+        return Promise.reject(new Error(failure))
+      }
+    }
+    return Promise.resolve()
+  })
+  try {
+    expect(await pollUntil(() => probe.waits >= passes, WATCH_POLLS)).toBe(true)
+    expect(probe.notices.filter((text) => text === wait)).toEqual([wait, wait])
+    expect(probe.logs.filter((line) => line.includes(failure))).toHaveLength(1)
+  } finally {
+    await stopWatch(probe)
+  }
+})
 
 test("the watch names the next page of an incomplete GitHub scan and waits for the next poll", async () => {
   await repository()

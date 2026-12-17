@@ -136,7 +136,7 @@ type WatchSession = WatchHost &
       string,
       { state: string; feedbackStopped?: true; failures: number; at: number; reason: string }
     >
-    /** The last text said per subject. */
+    /** The last notice successfully delivered per subject. */
     readonly said: Map<string, string>
     readonly activity: WatchActivity
     /** The settings the last pass read; the first ones the command or the load read until then. */
@@ -194,28 +194,31 @@ function didLast(
   noteActivity(watch)
 }
 
-/** Give the conversation one notice, cancellable once the watch has registered its control. */
+/** Try to deliver a notice, cancellable once the watch has registered its control. */
 async function say(
   watch: Pick<WatchSession, "log" | "notify"> & Partial<Pick<WatchSession, "control">>,
   text: string,
-): Promise<void> {
+): Promise<boolean> {
   const signal = watch.control?.signal
   try {
     await watch.notify.notice(text, signal)
+    return true
   } catch (error) {
     if (!(signal?.aborted && error instanceof SessionInterruptedError)) {
       watch.log(`${WATCH_NAME} could not say "${text}": ${errorMessage(error)}`)
     }
+    return false
   }
 }
 
-/** Say `text` about `subject` unless it is the last thing said about it. */
+/** Retry an undelivered notice when a later pass offers it again for the same subject. */
 async function sayOnce(watch: WatchSession, subject: string, text: string): Promise<void> {
   if (watch.said.get(subject) === text) {
     return
   }
-  watch.said.set(subject, text)
-  await say(watch, text)
+  if (await say(watch, text)) {
+    watch.said.set(subject, text)
+  }
 }
 
 /**

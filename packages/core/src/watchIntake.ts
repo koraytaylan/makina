@@ -269,7 +269,9 @@ async function intakePass(
       read: ports.read,
       sessionId,
       log,
-      notice: (text) => say(watch, text),
+      notice: async (text) => {
+        await say(watch, text)
+      },
       signal: control.signal,
       ...scope,
     })

@@ -3204,8 +3204,9 @@ A pass that finds nothing to do, or whose step fails, says why once and waits
 `[watch] poll_seconds` (default 60, from 15 to 3600) before it looks again. A
 tracker or forge that cannot be reached, settings that do not parse and plans
 that cannot be read are such waits: they never end the watch, and nothing is
-retried without the wait between. While the reason for a wait does not change
-it is not said again.
+retried without the wait between. If delivery of a wait notice fails, the
+watch tries it again on the next pass with the same reason. Once delivered,
+the notice is shown once for that wait.
 
 When a request lookup fails, the watch waits one poll interval before trying
 that request again, even if other work keeps it busy. Each further failure
