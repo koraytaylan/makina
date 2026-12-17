@@ -1,15 +1,18 @@
 import { afterEach, expect, test } from "bun:test"
 import { mkdir, realpath, writeFile } from "node:fs/promises"
 import { join } from "node:path"
+import { Writable } from "node:stream"
 import { compareCodeUnits } from "../src/compare.ts"
 import { fixtureScratchRoot } from "../src/execution.ts"
 import { TMPDIR_KEY } from "../src/externalKeys.ts"
 import { pathPresent } from "../src/fsPath.ts"
 import { acquireAll, git, gitOk } from "../src/git.ts"
+import { exitStatus, feedInput } from "../src/gitProcessSettle.ts"
 import { branchHead, gitCommonDir, revParse } from "../src/gitRepository.ts"
 import { diffNameOnly, hasStagedChanges, uncommittedPaths } from "../src/gitStatus.ts"
 import { commitAll, showIfPresent, writeBlob } from "../src/gitTree.ts"
 import { runCleanupSteps } from "../src/gitWorktree.ts"
+import { noop } from "../src/noop.ts"
 import { forEachSequentially } from "../src/sequential.ts"
 import { withEnv } from "./env.ts"
 import { initTestRepository, removeFixtures } from "./execution.ts"
@@ -65,6 +68,28 @@ test("a failing Git exit with no diagnostics still names its exit code", async (
   await expect(gitOk(root, ["diff", "--quiet", "HEAD", "--", "tracked.txt"])).rejects.toThrow(
     `git diff --quiet HEAD -- tracked.txt failed in ${root}: exit 1`,
   )
+})
+
+test("Git closing its pipe silently settles a pending write without masking other input failures", async () => {
+  const stdin = new Writable({ write: noop })
+  const input = feedInput(stdin, "unread")
+  const status = () =>
+    exitStatus({
+      command: "git",
+      cwd: ".",
+      code: 0,
+      signal: null,
+      timedOut: false,
+      inputPending: input.pending(),
+      inputError: input.error(),
+    })
+  expect(status).toThrow("input was not delivered")
+  stdin.destroy()
+  await input.settled
+  expect(stdin.writableFinished).toBe(false)
+  expect(status()).toBe(0)
+  stdin.emit("error", new Error("write failed"))
+  expect(status).toThrow("write failed")
 })
 
 test("git input that Git exits without reading is not an error; its exit status decides", async () => {

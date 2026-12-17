@@ -52,7 +52,7 @@ const LITERAL_PATHSPECS = "--literal-pathspecs"
  * from Bun's child-process layer after Git had exited) can neither hang it nor
  * truncate its output. `options.input` is streamed to standard input, so no
  * scratch file is needed, and a call without input reads a closed one; Git exiting
- * before reading all of it (EPIPE) is not an error, because its exit status decides,
+ * before reading all of it (EPIPE or a silent pipe close) leaves its exit status in charge,
  * but any other input write failure, or input still undelivered, behind a successful
  * exit is, since Git may then have acted on truncated input.
  * @throws {Error} Naming the arguments and `cwd` when Git cannot run or is killed,

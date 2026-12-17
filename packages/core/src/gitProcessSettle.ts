@@ -53,7 +53,7 @@ interface InputFeed {
   /** Settles once the write finished, failed or closed, or after {@link INPUT_SETTLE_GRACE_MS}. */
   settled: Promise<void>
   error: () => NodeJS.ErrnoException | undefined
-  /** Input was supplied but its write has not finished. */
+  /** The write is unfinished and the pipe remains open. */
   pending: () => boolean
 }
 
@@ -77,7 +77,9 @@ function feedInput(stdin: Writable | null, input: string | undefined): InputFeed
     stdin.once("close", done)
   })
   stdin.end(input)
-  return { settled, error: () => failure, pending: () => !stdin.writableFinished }
+  // Bun can close the pipe without emitting EPIPE when Git exits before reading it.
+  // Only this runner owns stdin, and it destroys the stream after classifying the exit.
+  return { settled, error: () => failure, pending: () => !(stdin.writableFinished || stdin.closed) }
 }
 
 /** Kill `reap` after `timeoutMs`, if bounded, remembering whether the deadline fired. */
