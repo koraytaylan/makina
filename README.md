@@ -835,7 +835,9 @@ each attempt, and the run view's repair card says `waits <duration> before attem
 while a delay lasts, so it never looks like work in progress; the location anchor
 stays held throughout. A fatal host fault
 (`EIO`, `ENOSPC`, `EDQUOT`, `EROFS` or `ENOMEM`) or an unreadable checkpoint
-ends the run as failed instead. `/makina-stop-plan`, the dashboard stop and the
+ends the run as failed instead. A fatal fault during repair or readmission
+also stops recovery immediately. The report names the system error and the
+command to run after you resolve it. `/makina-stop-plan`, the dashboard stop and the
 `/makina-stop` kill switch reach a run under repair through its self-repair lock
 and end the repair, reporting the failure and the stop. An automatic repair steps
 aside only for a live process its lock names; a repair lock that names no owner

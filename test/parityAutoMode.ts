@@ -132,9 +132,12 @@ function autoModeListingScenarios(
 }
 
 function exhaustedRepair(makeHost: () => Promise<Hosted>): void {
-  test(
-    "a reload with a spent repair budget reports the blocker without starting a repair",
-    async () => {
+  test.each([
+    ["a spent repair budget", 0, "Last blocker: final gate failed"],
+    ["a fatal host fault", 1, "ENOSPC"],
+  ] as const)(
+    "a reload stops recovery on %s and reports the blocker",
+    async (_cause, expectedRepairs, diagnostic) => {
       const host = await makeHost()
       const { root, api } = host
       const failureReason = "final gate failed"
@@ -150,19 +153,18 @@ function exhaustedRepair(makeHost: () => Promise<Hosted>): void {
         at: Date.now(),
         attempts: 1,
         reason: SELF_REPAIR_REASON,
-        repairBudget: { judged: MAX_JUDGED_SELF_REPAIRS, remaining: 1 },
+        repairBudget: { judged: MAX_JUDGED_SELF_REPAIRS - expectedRepairs, remaining: 1 },
       })
       const lifetime = new PluginLifetime()
       let repairs = 0
       const supervision = supervisionOf(lifetime, () => {
         repairs += 1
-        lifetime.end()
-        return Promise.reject(new Error("unexpected repair"))
+        return Promise.reject(Object.assign(new Error("disk full"), { code: "ENOSPC" }))
       })
       try {
         await resumeRepair(supervision, { root, api, slug: PLAN_SLUG, currentSessionId: MAIN_CHAT })
-        expect(repairs).toBe(0)
-        expect(host.mainChat().at(-1)?.text).toContain(`Last blocker: ${failureReason}`)
+        expect(repairs).toBe(expectedRepairs)
+        expect(host.mainChat().at(-1)?.text).toContain(diagnostic)
         expect(await stopRequested(root, PLAN_SLUG)).toBe(true)
         expect(await loadCheckpoint(root, PLAN_SLUG)).toEqual(checkpoint)
       } finally {

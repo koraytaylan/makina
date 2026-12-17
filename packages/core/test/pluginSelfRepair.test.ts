@@ -98,6 +98,43 @@ test("an unload during the last repair keeps just that attempt for the next load
   }
 })
 
+test.each([true, false])(
+  "fatal readmission fault stops the run without another repair (direct %p)",
+  async (resumeFirst) => {
+    const root = await scratch()
+    await writePlan(root, { done: [], failed: CHAIN[0] })
+    const lifetime = new PluginLifetime()
+    let repairs = 0
+    const supervision = supervisionOf(lifetime, () => {
+      repairs += 1
+      return Promise.resolve("repaired")
+    })
+    const error = Object.assign(new Error("filesystem is read-only"), { code: "EROFS" })
+    const admissions = spyOn(pluginAdmission, "admitBackgroundRun").mockResolvedValue({
+      kind: "failed",
+      error,
+    })
+    try {
+      const end = await within(
+        repairFailedRun(dependencies(root), BLOCKER, supervision, {
+          prior: 0,
+          resumeFirst,
+          budget: lastRepairBudget(),
+        }),
+        "fatal admission fault",
+      )
+      expect(end).toEqual({ kind: "stopped", reason: expect.stringContaining("EROFS") })
+      expect(admissions).toHaveBeenCalledTimes(1)
+      expect(repairs).toBe(Number(!resumeFirst))
+      expect(await stopRequested(root, SLUG)).toBe(true)
+      expect(readAutoResumeMarker(root, SLUG)).toBeUndefined()
+    } finally {
+      admissions.mockRestore()
+      lifetime.end()
+    }
+  },
+)
+
 test("a spent budget leaves a stop marker a person already wrote as it is", async () => {
   const root = await scratch()
   const release = await acquireSelfRepairLock(root, SLUG)

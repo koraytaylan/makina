@@ -271,6 +271,18 @@ test("the repair request authorizes adding the task a plan lacks for its own bou
   expect(text).toContain("never by raising a bound")
 })
 
+test("a wrapped disk fault ends repair immediately without spending a repair or retrying", async () => {
+  const cause = Object.assign(new Error("disk full"), { code: "ENOSPC" })
+  const loop = scripted({ repairs: [new Error("record failed", { cause })], admissions: [] })
+  const budget = freshBudget()
+  const result = await repairUntilResumed({ ...loop.options, budget })
+  expect(result).toEqual({ exhausted: expect.stringContaining("ENOSPC") })
+  expect(result).toEqual({ exhausted: expect.stringContaining("disk full") })
+  expect(loop.requests).toHaveLength(1)
+  expect(loop.delays).toEqual([0])
+  expect(budget).toEqual(freshBudget())
+})
+
 test("three judged repairs without a resumed run end the loop with the last blocker", async () => {
   const loop = scripted({
     repairs: [new Error("not closed"), "repaired", "repaired again", "never asked"],

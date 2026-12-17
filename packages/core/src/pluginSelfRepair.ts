@@ -24,6 +24,7 @@ import { abortableDelay, type PluginLifetime, trackingInto } from "./pluginLifet
 import { repairStageReport, repairWaitTracker } from "./repairCard.ts"
 import { parentAbortCause, startStopMonitor } from "./runControl.ts"
 import {
+  fatalRepairEnd,
   freshBudget,
   isFatalRunFault,
   refillOnProgress,
@@ -335,7 +336,7 @@ async function resumeRepairedRun(
       case "refused":
         return { refused: admission.message }
       case "failed":
-        return { refused: errorMessage(admission.error) }
+        throw admission.error
       default:
         if (admission.outcome) {
           return { outcome: admission.outcome }
@@ -344,7 +345,7 @@ async function resumeRepairedRun(
     }
   } catch (error) {
     journalFailure("repaired run admission", error)
-    return { refused: errorMessage(error) }
+    return fatalRepairEnd(error, deps.plan.relPath) ?? { refused: errorMessage(error) }
   }
 }
 

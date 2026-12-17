@@ -82,7 +82,7 @@ function someWrappedError(error: unknown, matches: (error: Error) => boolean): b
 }
 
 /** Whether `error` is a fatal host fault by its errno code. */
-function hasFatalCode(error: Error): boolean {
+function hasFatalCode(error: Error): error is Error & { code: string } {
   const { code } = error as NodeJS.ErrnoException
   return code !== undefined && FATAL_ERROR_CODES.has(code)
 }
@@ -121,12 +121,22 @@ interface ResumedRun {
 }
 
 /**
- * The loop gave up: the text says what the spent repairs came to, and `rejected` that the
+ * The loop gave up: the text says why recovery ended, and `rejected` that the
  * provider rejected the last repair permanently, which no other plan's run can get past either.
  */
 interface RepairsExhausted {
   exhausted: string
   rejected?: true
+}
+
+/** Preserve the underlying host fault even when a repair or admission wrapped it. */
+function fatalRepairEnd(error: unknown, planPath: string): RepairsExhausted | undefined {
+  const fault = findWrappedError(error, hasFatalCode)
+  if (fault) {
+    return {
+      exhausted: `Recovery of ${planPath} stopped on a host fault (${fault.code}): ${excerpt(fault.message, MAX_ROLE_SUMMARY_CHARACTERS)}. Resolve the host problem before running /${IMPLEMENT_COMMAND_NAME} ${planPath} again.`,
+    }
+  }
 }
 
 /** Earlier attempts for the repair request, the latest quoted in full; empty before the first retry. */
@@ -156,7 +166,7 @@ function attemptHistory(attempts: readonly RepairAttempt[]): string {
 async function resumeWithoutRepair(
   options: SelfRepairOptions,
   attempts: RepairAttempt[],
-): Promise<ResumedRun | typeof REPEAT> {
+): Promise<ResumedRun | RepairsExhausted | typeof REPEAT> {
   const { planPath, cause, log } = options
   await options
     .notice(
@@ -166,6 +176,9 @@ async function resumeWithoutRepair(
   const admission = await options.resume()
   if ("outcome" in admission) {
     log(`makina resumed ${planPath} directly after a role session failure`)
+    return admission
+  }
+  if ("exhausted" in admission) {
     return admission
   }
   attempts.push({ cause, outcome: `resuming directly was refused: ${admission.refused}` })
@@ -200,6 +213,10 @@ async function repairAndResume(
     if (signal.aborted) {
       return
     }
+    const fatal = fatalRepairEnd(error, planPath)
+    if (fatal) {
+      return fatal
+    }
     const needsAnswers = findWrappedError(
       error,
       (inner): inner is RepairNeedsAnswersError => inner instanceof RepairNeedsAnswersError,
@@ -226,6 +243,9 @@ async function repairAndResume(
     log(
       `makina resumed ${planPath} after automatic repair: ${excerpt(repaired, MAX_ROLE_SUMMARY_CHARACTERS)}`,
     )
+    return admission
+  }
+  if ("exhausted" in admission) {
     return admission
   }
   attempts.push({
@@ -404,7 +424,7 @@ export function runBlockerFingerprint(
 }
 
 /** How one admission of the repaired run settled. */
-export type SelfRepairAdmission = ResumedRun | { refused: string }
+export type SelfRepairAdmission = ResumedRun | RepairsExhausted | { refused: string }
 
 export interface SelfRepairOptions {
   planPath: string
@@ -542,4 +562,4 @@ export const MAX_SELF_REPAIR_BACKOFF_MS = 1_800_000
  */
 export const MAX_BLOCKER_CHARACTERS = 12_000
 
-export { someWrappedError }
+export { fatalRepairEnd, someWrappedError }
