@@ -135,9 +135,10 @@ function exhaustedRepair(makeHost: () => Promise<Hosted>): void {
   test.each([
     ["a spent repair budget", 0, "Last blocker: final gate failed"],
     ["a fatal host fault", 1, "ENOSPC"],
+    ["a failed final repair", 1, "Last blocker: the repair did not close: compiler unavailable"],
   ] as const)(
     "a reload stops recovery on %s and reports the blocker",
-    async (_cause, expectedRepairs, diagnostic) => {
+    async (cause, expectedRepairs, diagnostic) => {
       const host = await makeHost()
       const { root, api } = host
       const failureReason = "final gate failed"
@@ -159,6 +160,9 @@ function exhaustedRepair(makeHost: () => Promise<Hosted>): void {
       let repairs = 0
       const supervision = supervisionOf(lifetime, () => {
         repairs += 1
+        if (cause === "a failed final repair") {
+          return Promise.reject(new Error("compiler unavailable"))
+        }
         return Promise.reject(Object.assign(new Error("disk full"), { code: "ENOSPC" }))
       })
       try {

@@ -283,6 +283,23 @@ test("a wrapped disk fault ends repair immediately without spending a repair or 
   expect(budget).toEqual(freshBudget())
 })
 
+test("exhaustion reports the original failure and the latest repair error after a refused resume", async () => {
+  const loop = scripted({
+    repairs: ["repaired", new Error("earlier error"), new Error("compiler unavailable")],
+    admissions: [{ refused: "stale refusal" }],
+  })
+  const result = await repairUntilResumed(loop.options)
+  expect(result).toEqual({
+    exhausted: expect.stringContaining(`Run failure: ${loop.options.cause}`),
+  })
+  expect(result).toEqual({
+    exhausted: expect.stringContaining(
+      "Last blocker: the repair did not close: compiler unavailable",
+    ),
+  })
+  expect(loop.requests.at(-1)).toContain("which stopped on this blocker:\nstale refusal")
+})
+
 test("three judged repairs without a resumed run end the loop with the last blocker", async () => {
   const loop = scripted({
     repairs: [new Error("not closed"), "repaired", "repaired again", "never asked"],
@@ -291,7 +308,9 @@ test("three judged repairs without a resumed run end the loop with the last bloc
   const result = await repairUntilResumed(loop.options)
   expect(loop.requests).toHaveLength(MAX_JUDGED_SELF_REPAIRS)
   expect(result).toEqual({
-    exhausted: expect.stringContaining("Last blocker: refused: second"),
+    exhausted: expect.stringContaining(
+      "Last blocker: the repair was accepted but resuming was refused: refused: second",
+    ),
   })
 })
 

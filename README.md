@@ -830,7 +830,10 @@ review budget is spent.
 A repair that does not close, or a resume that is refused, is retried with the
 growing history of earlier attempts after a delay that doubles from one minute
 up to thirty minutes, and this repeats until the run settles any other way; only
-the final settlement is reported. The invoking conversation gets a notice for
+the final settlement is reported. When attempts run out, the report separates
+the original run failure from the latest repair error or refusal to resume.
+For a permanent provider rejection, it asks you to resolve the provider
+problem before retrying. The invoking conversation gets a notice for
 each attempt, and the run view's repair card says `waits <duration> before attempt <N>`
 while a delay lasts, so it never looks like work in progress; the location anchor
 stays held throughout. A fatal host fault

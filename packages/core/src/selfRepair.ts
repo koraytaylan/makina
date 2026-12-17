@@ -283,6 +283,32 @@ function validBlockerHistory(value: Record<string, unknown>): boolean {
   )
 }
 
+/** A failed repair belongs in the report without replacing the run blocker in the next architect's instructions. */
+function exhaustedReport(
+  { planPath, cause }: SelfRepairOptions,
+  loop: RepairLoop,
+): RepairsExhausted {
+  const { budget, attempts } = loop
+  const latest = attempts.at(-1)
+  const lines = [
+    `${countOf(MAX_JUDGED_SELF_REPAIRS, "automatic repair")} left the run of ${planPath} no closer to done${repeatedBlocker(budget)}.`,
+  ]
+  if (latest) {
+    lines.push(`Run failure: ${excerpt(cause, MAX_ROLE_SUMMARY_CHARACTERS)}`)
+  }
+  lines.push(`Last blocker: ${excerpt(latest?.outcome ?? cause, MAX_ROLE_SUMMARY_CHARACTERS)}`)
+  if (budget.rejected) {
+    lines.push(
+      `Resolve the provider problem, then run /${IMPLEMENT_COMMAND_NAME} ${planPath} again.`,
+    )
+    return { exhausted: lines.join("\n"), rejected: true }
+  }
+  lines.push(
+    `Run /${REPAIR_COMMAND_NAME} ${planPath} followed by what to change, or /${IMPLEMENT_COMMAND_NAME} ${planPath} to retry as it is.`,
+  )
+  return { exhausted: lines.join("\n") }
+}
+
 /**
  * The repair request: the failure to repair, earlier attempts, and the plan
  * owner's standing authorization, which covers correcting a requirement and
@@ -517,11 +543,7 @@ export function repairUntilResumed(
       return
     }
     if (budget.judged >= MAX_JUDGED_SELF_REPAIRS) {
-      const exhausted = `${countOf(MAX_JUDGED_SELF_REPAIRS, "automatic repair")} left the run of ${planPath} no closer to done${repeatedBlocker(budget)}, so it stays failed until you decide: /${REPAIR_COMMAND_NAME} ${planPath} followed by what to change, or /${IMPLEMENT_COMMAND_NAME} ${planPath} to run it again as it is. Last blocker: ${excerpt(loop.cause, MAX_ROLE_SUMMARY_CHARACTERS)}`
-      if (budget.rejected) {
-        return { exhausted, rejected: true }
-      }
-      return { exhausted }
+      return exhaustedReport(options, loop)
     }
     const repairAttempt = repairCount
     repairCount += 1

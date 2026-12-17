@@ -40,7 +40,14 @@ test("a repair the provider permanently rejects spends the budget, so a billing 
   const result = await repairUntilResumed(options)
   expect(requests).toHaveLength(MAX_JUDGED_SELF_REPAIRS)
   expect(requests.at(-1)).toContain("credit balance is too low")
-  expect(result).toEqual({ exhausted: expect.any(String), rejected: true })
+  expect(result).toEqual({
+    exhausted: expect.stringContaining("credit balance is too low"),
+    rejected: true,
+  })
+  expect(result).toHaveProperty(
+    "exhausted",
+    expect.stringContaining("Resolve the provider problem"),
+  )
 })
 
 test("a budget the repairs spent on anything but a provider rejection is not a rejected one", async () => {
