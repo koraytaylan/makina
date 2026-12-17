@@ -5,12 +5,14 @@ import type { Checkpoint } from "../src/checkpointTypes.ts"
 import type { FactoryDeps } from "../src/factoryTypes.ts"
 import { gitOk } from "../src/git.ts"
 import { commitAll } from "../src/gitTree.ts"
+import { withJournal } from "../src/journal.ts"
 import { findingsBeyondSnapshot, unusableRound } from "../src/taskReviewDelivery.ts"
 import type { TaskReviewRound } from "../src/taskReviewRound.ts"
 import type { TaskDriveState } from "../src/taskRunState.ts"
 import type { Finding } from "../src/types.ts"
 import { findingLastLine } from "../src/verdict.ts"
 import { initTestRepository, scratchDirectories } from "./execution.ts"
+import { journalOfType, testJournal } from "./journalFixture.ts"
 
 const scratch = scratchDirectories("makina-review-delivery-")
 
@@ -55,6 +57,18 @@ test("a finding's last line is its locator's line, range end or line of line:col
   expect(last(`src/a.ts:${COLUMN_LOCATOR_LINE}`)).toBe(COLUMN_LOCATOR_LINE)
   expect(last("src/a.ts")).toBeUndefined()
   expect(last(undefined)).toBeUndefined()
+})
+
+test("repeated citations read a snapshot path once and keep every misplaced finding in order", async () => {
+  const { root, head } = await judgedCommit()
+  const journal = await testJournal()
+  const first = finding("notes.md:3")
+  const last = finding(join(root, "notes.md:4"))
+  const flagged = await withJournal(journal, () =>
+    findingsBeyondSnapshot(root, head, [first, finding("./notes.md:1"), last]),
+  )
+  expect(flagged).toEqual([first, last])
+  expect(await journalOfType(journal.directory, "git")).toHaveLength(2)
 })
 
 test("a finding past the end of its judged file is flagged, one within it is not", async () => {

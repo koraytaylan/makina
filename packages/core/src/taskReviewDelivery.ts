@@ -9,6 +9,7 @@ import { saveCheckpoint } from "./checkpoint.ts"
 import type { TaskCheckpoint } from "./checkpointTypes.ts"
 import { showIfPresent } from "./gitTree.ts"
 import { relativeInside } from "./planPaths.ts"
+import { mapBounded } from "./sequential.ts"
 import type { TaskProgress } from "./taskDriveTypes.ts"
 import { escalateTaskBlocker } from "./taskRetry.ts"
 import { advanceLedger } from "./taskReviewLedger.ts"
@@ -73,18 +74,21 @@ async function misplacedScopes(
       beyond: await findingsBeyondSnapshot(worktree, reviewedHead, round.findings),
     }
   }
-  const checked = await Promise.all(
-    Object.entries(verdicts).map(async ([scope, verdict]) => ({
-      scope,
-      beyond: await findingsBeyondSnapshot(worktree, reviewedHead, verdict.findings),
-    })),
+  const entries = Object.entries(verdicts)
+  const misplaced = new Set(
+    await findingsBeyondSnapshot(
+      worktree,
+      reviewedHead,
+      entries.flatMap(([, verdict]) => verdict.findings),
+    ),
   )
   const scopes: string[] = []
   const beyond: Finding[] = []
-  for (const entry of checked) {
-    if (entry.beyond.length > 0) {
-      scopes.push(entry.scope)
-      beyond.push(...entry.beyond)
+  for (const [scope, verdict] of entries) {
+    const invalid = verdict.findings.filter((finding) => misplaced.has(finding))
+    if (invalid.length > 0) {
+      scopes.push(scope)
+      beyond.push(...invalid)
     }
   }
   return { scopes, beyond }
@@ -132,6 +136,9 @@ function discardEmptyRejections(
   return retryReviewDelivery(state, `of ${scopes.join(", ")} rejected the work${left}`)
 }
 
+/** Limit simultaneous Git reads since each one can hold a whole file. */
+const SNAPSHOT_READ_SLOTS = 4
+
 /**
  * The findings that cite a line past the end of their file in the reviewed commit. A reviewer that
  * quotes lines the judged snapshot does not have judged other code, so such a finding is no defect
@@ -147,13 +154,18 @@ async function findingsBeyondSnapshot(
   const located = findings
     .map((finding) => locate(worktree, finding))
     .filter((candidate): candidate is LocatedFinding => candidate !== undefined)
-  const contents = await Promise.all(
-    located.map((candidate) => showIfPresent(worktree, head, candidate.path)),
-  )
+  const paths = [...new Set(located.map((candidate) => candidate.path))]
+  const lengths = new Map<string, number>()
+  await mapBounded(paths, SNAPSHOT_READ_SLOTS, async (path) => {
+    const content = await showIfPresent(worktree, head, path)
+    if (content !== undefined) {
+      lengths.set(path, lineCount(content))
+    }
+  })
   return located
-    .filter((candidate, index) => {
-      const content = contents[index]
-      return content !== undefined && candidate.line > lineCount(content)
+    .filter((candidate) => {
+      const length = lengths.get(candidate.path)
+      return length !== undefined && candidate.line > length
     })
     .map((candidate) => candidate.finding)
 }

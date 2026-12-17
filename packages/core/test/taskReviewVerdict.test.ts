@@ -44,6 +44,16 @@ test("an untouched reviewed checkout passes the read-only check", async () => {
   expect(sameCheckout(pinned, await checkoutState(root))).toBe(true)
 })
 
+test("a check requested after the queued read starts takes a fresh snapshot", async () => {
+  const { task, pinned } = await reviewedCheckout()
+  const first = assertReadOnlyReview(task, pinned)
+  expect(assertReadOnlyReview(task, pinned)).toBe(first)
+  await Promise.resolve()
+  const next = assertReadOnlyReview(task, pinned)
+  expect(next).not.toBe(first)
+  await Promise.all([first, next])
+})
+
 test("a reviewer's edits, new files and branch switch are undone before the review fails", async () => {
   const { root, task, pinned } = await reviewedCheckout()
   await gitOk(root, ["switch", "-q", "-c", "reviewer-side-branch"])
@@ -69,7 +79,7 @@ test("a checkout the host cannot return to its reviewed snapshot fails the revie
   expect((await saved())?.checkoutLeft).toEqual(left)
 })
 
-test("reviewers that finish together find one restored checkout, not a restore under way", async () => {
+test("reviewers queued together all reject the same mutation before the next clean check", async () => {
   const { root, task, pinned } = await reviewedCheckout()
   await writeFile(join(root, "work.ts"), "reviewer edit\n")
   const checks = await Promise.allSettled([
@@ -77,8 +87,8 @@ test("reviewers that finish together find one restored checkout, not a restore u
     assertReadOnlyReview(task, pinned),
     assertReadOnlyReview(task, pinned),
   ])
-  // The first check restores the snapshot and fails its review; the others find it restored.
-  expect(checks.map((check) => check.status)).toEqual(["rejected", "fulfilled", "fulfilled"])
+  expect(checks.map((check) => check.status)).toEqual(["rejected", "rejected", "rejected"])
+  await assertReadOnlyReview(task, pinned)
   expect(sameCheckout(pinned, await checkoutState(root))).toBe(true)
 })
 

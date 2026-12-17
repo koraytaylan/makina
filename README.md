@@ -3719,8 +3719,13 @@ beside another verdict it states as a key and a value, in any spelling, is no
 verdict and is asked for a format correction. A reviewer asked to correct its
 reply's format may only restate its decision, so a corrected ACCEPT stands only
 after a first reply that itself said ACCEPT and named no other verdict and no
-finding; after any other first reply it is no verdict. A reviewer that changes
-its read-only checkout fails the task, and the host first returns the checkout to
+finding; after any other first reply it is no verdict. The host checks the checkout before and
+after each reviewer turn. Reviewers already waiting when a check starts share
+that result. A later request always gets a fresh check. The host reads each
+file cited by line once per round to check those lines against the reviewed
+commit, reading at most four files at once.
+A reviewer that changes its read-only checkout fails the task, and the host
+first returns the checkout to
 the reviewed snapshot, so nothing the reviewer wrote is committed with the
 failure; no scope verdict of that round is kept, so the next round judges every
 scope again. When the host cannot return the checkout, it leaves it as it found

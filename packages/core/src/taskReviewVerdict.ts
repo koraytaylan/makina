@@ -89,6 +89,27 @@ function readOnlyChecks(): KeyedSerializer {
   return reloadSafeRegistry(READ_ONLY_CHECKS_REGISTRY, createKeyedSerializer)
 }
 
+/** Only requests queued before the read begins can share its observation of the pinned checkout. */
+const queuedChecks = new WeakMap<
+  CheckoutState,
+  { context: ReviewedCheckout; check: Promise<void> }
+>()
+
+function assertReadOnlyReview(context: ReviewedCheckout, pinned: CheckoutState): Promise<void> {
+  const queued = queuedChecks.get(pinned)
+  if (queued?.context === context) {
+    return queued.check
+  }
+  const check = readOnlyChecks().run(context.worktree, () => {
+    if (queuedChecks.get(pinned)?.check === check) {
+      queuedChecks.delete(pinned)
+    }
+    return checkReviewedCheckout(context, pinned)
+  })
+  queuedChecks.set(pinned, { context, check })
+  return check
+}
+
 /**
  * Require the reviewer checkout to match its pinned state: the same HEAD,
  * branch and content snapshot, so a branch switch at the same commit or any
@@ -102,20 +123,15 @@ function readOnlyChecks(): KeyedSerializer {
  * (`TaskCheckpoint.checkoutLeft`) before the review fails, so neither the
  * task's failure nor any later claim of the task commits anything in it.
  */
-async function assertReadOnlyReview(
+async function checkReviewedCheckout(
   context: ReviewedCheckout,
   pinned: CheckoutState,
 ): Promise<void> {
   const { deps, checkpoint, tstate, worktree } = context
-  const restored = await readOnlyChecks().run(worktree, async () => {
-    if (sameCheckout(pinned, await checkoutState(worktree))) {
-      return
-    }
-    return restoreCheckout(worktree, pinned, { allowDetached: false })
-  })
-  if (restored === undefined) {
+  if (sameCheckout(pinned, await checkoutState(worktree))) {
     return
   }
+  const restored = await restoreCheckout(worktree, pinned, { allowDetached: false })
   tstate.reviewRound = undefined
   if (restored) {
     await saveCheckpoint(deps.root, checkpoint)
