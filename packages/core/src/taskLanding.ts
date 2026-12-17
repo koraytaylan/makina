@@ -79,20 +79,21 @@ async function checkLandingStop(deps: FactoryDeps): Promise<void> {
  */
 function mergeTaskRevision(
   deps: FactoryDeps,
-  integrationWorktree: string,
-  taskOid: string,
-  taskId: string,
-): Promise<MergeResult> {
+  options: TaskLandingRun,
+): Promise<{ result: MergeResult; taskOid: string }> {
+  const { integrationWorktree } = options.checkpoint
+  const taskId = options.task.id
   return repeatSequentially(async (attempt) => {
     const head = await revParse(integrationWorktree, "HEAD")
+    const taskOid = await verifiedTaskRevision(deps, options)
     await checkLandingStop(deps)
     const result = await mergeBranch(integrationWorktree, taskOid, `chore: land task ${taskId}`)
     if (result.code === 0 || result.conflicts.length > 0) {
-      return result
+      return { result, taskOid }
     }
     const refused = await refusedBeforeStart(integrationWorktree, head)
     if (!refused || attempt >= MAX_REFUSED_MERGE_RETRIES) {
-      return result
+      return { result, taskOid }
     }
     deps.log(
       `task ${taskId}: Git refused the plan-branch merge before it started; trying again (${attempt + 1}/${MAX_REFUSED_MERGE_RETRIES})`,
@@ -164,41 +165,19 @@ function landTask(deps: FactoryDeps, options: TaskLandingRun): Promise<string | 
   })
 }
 
-function currentLanding(
-  deps: FactoryDeps,
-  options: TaskLandingRun & { readonly attempt: number },
-): {
-  readonly deps: FactoryDeps
-  readonly options: TaskLandingRun & { readonly attempt: number }
-} {
-  const currentPlan = options.contract.plan
-  const currentTask =
-    currentPlan.tasks.find((candidate) => candidate.id === options.task.id) ?? options.task
-  let nextDeps = deps
-  if (currentPlan !== deps.plan) {
-    nextDeps = { ...deps, plan: currentPlan }
-  }
-  let nextOptions = options
-  if (currentTask !== options.task) {
-    nextOptions = { ...options, task: currentTask }
-  }
-  return { deps: nextDeps, options: nextOptions }
-}
-
 /** Serialize plan-branch merges, then replay conflicts outside that queue into the task checkout. */
 async function attemptTaskLanding(
   deps: FactoryDeps,
   options: TaskLandingRun & { readonly attempt: number },
 ): Promise<{ kind: "retry" } | { kind: "exhausted" } | { kind: "landed"; oid: string }> {
-  const current = currentLanding(deps, options)
-  const { checkpoint, task, serialized, attempt } = current.options
+  const { plan } = options.contract
+  const task = plan.tasks.find((candidate) => candidate.id === options.task.id) ?? options.task
+  const current = { deps: { ...deps, plan }, options: { ...options, task } }
+  const { checkpoint, serialized, attempt } = current.options
   const { integrationWorktree } = checkpoint
   const outcome = await serialized(
     async (): Promise<{ kind: "landed"; oid: string } | { kind: "conflict"; planTip: string }> => {
-      const taskOid = await verifiedTaskRevision(current.deps, current.options)
-      await refuseHostConfiguration(current.deps, current.options, taskOid)
-      // The verified commit is merged, never the branch name, so merged_as names exactly what landed.
-      const result = await mergeTaskRevision(current.deps, integrationWorktree, taskOid, task.id)
+      const { result, taskOid } = await mergeTaskRevision(current.deps, current.options)
       if (result.code === 0) {
         return {
           kind: "landed",
@@ -255,17 +234,8 @@ async function replayLandingConflict(
   return { kind: "retry" }
 }
 
-/**
- * The task revision a landing may merge: the owned task branch's head, which
- * the task checkout must still have checked out. A checkout on another branch
- * or a detached HEAD fails closed before any merge.
- * @throws {Error} Naming the actual branch, or both commits when the branch
- *   head and the checkout's HEAD differ.
- */
-async function verifiedTaskRevision(
-  deps: FactoryDeps,
-  options: TaskLandingOptions,
-): Promise<string> {
+/** Only the reviewed commit can land, with a clean checkout still on its owned branch. */
+async function verifiedTaskRevision(deps: FactoryDeps, options: TaskLandingRun): Promise<string> {
   const { checkpoint, task } = options
   const { branch, worktree } = checkpoint.tasks[task.id]
   const head = await assertOwnedBranchCheckout({
@@ -280,7 +250,14 @@ async function verifiedTaskRevision(
       `refused: task ${task.id} branch ${branch} is at ${shortOid(tip)} but its checkout HEAD is ${shortOid(head)}; refusing to land the task`,
     )
   }
-  return tip
+  await refuseHostConfiguration(deps, options, tip)
+  const { acceptedHead } = options.review
+  if (head !== acceptedHead || !(await statusClean(worktree))) {
+    throw new Error(
+      `Task checkout changed after review for ${task.id}. Refusing to land unverified work.`,
+    )
+  }
+  return acceptedHead
 }
 
 /**

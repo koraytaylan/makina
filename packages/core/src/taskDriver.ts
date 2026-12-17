@@ -8,8 +8,6 @@ import {
 } from "./factoryRoleSessions.ts"
 import { runStopRequested } from "./factoryStop.ts"
 import type { TaskOutcome, TaskRunContext } from "./factoryTypes.ts"
-import { revParse } from "./gitRepository.ts"
-import { statusClean } from "./gitStatus.ts"
 import { REPEAT, repeatSequentially } from "./sequential.ts"
 import { roleMilestone } from "./sessionActivity.ts"
 import type { TaskDriver, TaskProgress } from "./taskDriveTypes.ts"
@@ -19,7 +17,6 @@ import { advanceTaskImplementation } from "./taskImplementation.ts"
 import { landTask } from "./taskLanding.ts"
 import { advanceTaskReview } from "./taskReview.ts"
 import {
-  assertOwnedTaskBranch,
   failureHistoryPacket,
   rethrowIfStopping,
   type TaskDriveState,
@@ -140,15 +137,8 @@ async function advanceTaskStage(state: TaskDriveState): Promise<TaskProgress> {
     case "review":
       return advanceTaskReview(state)
     case "land": {
-      if (!state.accepted) {
+      if (!(state.accepted && state.acceptedHead)) {
         throw new Error("refused: landing requires independent review acceptance")
-      }
-      await assertOwnedTaskBranch(state.context, "land the task")
-      if (
-        (await revParse(state.context.worktree, "HEAD")) !== state.acceptedHead ||
-        !(await statusClean(state.context.worktree))
-      ) {
-        throw new Error("Task checkout changed after review; refusing to land unverified work")
       }
       return terminalTaskProgress(await acceptTaskReview(state))
     }
@@ -173,9 +163,7 @@ async function acceptTaskReview(state: TaskDriveState): Promise<TaskOutcome> {
     statuses,
     contract,
     advanceReplay: advanceTaskWithSessionRecovery,
-    onReplayAccepted: (head) => {
-      state.acceptedHead = head
-    },
+    review: state,
   })
   if (!landed) {
     return failTask(context, "landing exhausted its merge budget")

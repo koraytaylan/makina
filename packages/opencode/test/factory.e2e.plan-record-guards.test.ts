@@ -1,11 +1,13 @@
-import { expect, spyOn, test } from "bun:test"
+import { expect, test } from "bun:test"
 import { execFileSync } from "node:child_process"
 import { writeFileSync } from "node:fs"
-import { readFile } from "node:fs/promises"
+import { readFile, writeFile } from "node:fs/promises"
 import { join } from "node:path"
 import { loadCheckpoint } from "@makina/core/checkpoint.ts"
 import { gitOk, shortOid } from "@makina/core/git.ts"
 import { revParse } from "@makina/core/gitRepository.ts"
+import { commitAll } from "@makina/core/gitTree.ts"
+import { PLAN_SLUG, runWithLandingChange } from "./factoryE2eConflictHelpers.ts"
 import { PLAN_RECORD_PATH, registerFactoryE2eHooks } from "./factoryE2eFixtures.ts"
 import { harness } from "./factoryE2eHarness.ts"
 import { ACCEPT, DEVELOP } from "./factoryE2eScripts.ts"
@@ -34,24 +36,24 @@ test.each([
   },
 )
 
-test("task edits between accepted review and landing cannot bypass verification", async () => {
-  const h = await harness("late-task-edit", "true", { develop: DEVELOP, review: ACCEPT })
-  // The edit lands after the review's own guard proved the checkout, as the landing begins.
-  const runState = await import("@makina/core/taskRunState.ts")
-  const original = runState.assertOwnedTaskBranch
-  const spy = spyOn(runState, "assertOwnedTaskBranch").mockImplementation((context, action) => {
-    if (action === "land the task") {
-      writeFileSync(join(context.worktree, "src/mathmod.ts"), "late unverified edit\n")
-    }
-    return original(context, action)
-  })
-  try {
-    expect(await h.run()).toContain("Task checkout changed after review")
-  } finally {
-    spy.mockRestore()
-  }
-  expect(await Bun.file(join(h.root, "src/mathmod.ts")).exists()).toBe(false)
-})
+test.each(["uncommitted", "committed"])(
+  "a late %s task edit during the landing announcement cannot bypass review",
+  async (kind) => {
+    const h = await harness(`late-task-edit-${kind}`, "true", { develop: DEVELOP, review: ACCEPT })
+    const report = await runWithLandingChange(h, async (worktree) => {
+      await writeFile(join(worktree, "src/mathmod.ts"), "late unverified edit\n")
+      if (kind === "committed") {
+        await commitAll(worktree, "test: advance task after review")
+      }
+    })
+    expect(report).toContain("Task checkout changed after review")
+    const checkpoint = await loadCheckpoint(h.root, PLAN_SLUG)
+    expect(checkpoint?.tasks["add-math-functions"]?.stage).toBe("failed")
+    expect(checkpoint?.tasks["add-math-functions"]?.landingOid).toBeUndefined()
+    expect(await gitOk(h.root, ["log", "--all", "--format=%s"])).not.toContain("chore: land task")
+    expect(await Bun.file(join(h.root, "src/mathmod.ts")).exists()).toBe(false)
+  },
+)
 
 test.each(["user edit of a plan file", "advanced base", "switched branch"])(
   "landing preserves the checkout when implementation encounters a %s",

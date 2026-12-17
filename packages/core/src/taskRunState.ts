@@ -58,10 +58,9 @@ interface TaskDriveState {
  */
 type StageAdvance = (state: TaskDriveState) => Promise<TaskProgress>
 
-/** Landing options, plus the hook that adopts a conflict replay's freshly reviewed snapshot. */
+/** A conflict replay replaces the driver's accepted commit only after its own independent review. */
 interface TaskLandingRun extends TaskRunOptions {
-  /** Receives the commit a conflict replay's independent review accepted. */
-  onReplayAccepted?: (head: string) => void
+  readonly review: Pick<TaskDriveState, "acceptedHead">
   /** Drives a conflict replay's fresh gates and review with session recovery. */
   advanceReplay: StageAdvance
 }

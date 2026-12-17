@@ -3852,6 +3852,10 @@ and may not even be callable).
   diagnosis and host evidence to the next fresh developer.
   Exhausting the shared developer retry budget transfers implementation to the
   architect, followed by gates and fresh independent acceptance; reviewers never edit.
+  Before each merge into the plan branch, the host checks that the task's
+  checkout is clean and its branch and HEAD still match the exact commit
+  review accepted. A change blocks the landing. Only a fresh acceptance
+  after a conflict replay replaces that commit.
   Acceptance requires an empty findings list; every unresolved finding, even
   minor, means rejection. If a reviewer labels findings `ACCEPT`, the host
   treats the reply as `REJECT` and preserves those findings for the fix pass.

@@ -22,6 +22,30 @@ const IN_PLAN_CHECKOUT = `case "$(git rev-parse --show-toplevel)" in */wt/plan) 
 
 export const PLAN_SLUG = "0001-add-math-module"
 
+/** Change the first task after review as its landing is announced, before it joins the merge queue. */
+export async function runWithLandingChange(
+  h: Harness,
+  change: (worktree: string) => Promise<void>,
+): Promise<string> {
+  const runState = await import("@makina/core/taskRunState.ts")
+  const original = runState.taskStage
+  const spy = spyOn(runState, "taskStage").mockImplementation(async (deps, stage, detail) => {
+    await original(deps, stage, detail)
+    if (stage === "land") {
+      const task = (await loadCheckpoint(h.root, PLAN_SLUG))?.tasks["add-math-functions"]
+      if (!task) {
+        throw new Error("missing fixture task")
+      }
+      await change(task.worktree)
+    }
+  })
+  try {
+    return await h.run()
+  } finally {
+    spy.mockRestore()
+  }
+}
+
 /** Two independent tasks whose lockfile edits conflict when the second one lands. */
 export async function conflictingReadmeHarness(
   name: string,

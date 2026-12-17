@@ -1,11 +1,11 @@
-import { expect, spyOn, test } from "bun:test"
+import { expect, test } from "bun:test"
 import { writeFile } from "node:fs/promises"
 import { join } from "node:path"
 import { loadCheckpoint, planBranchName } from "@makina/core/checkpoint.ts"
 import { gitOk, gitOkWithInput } from "@makina/core/git.ts"
 import { failedReport } from "@makina/core/test/developerReport.ts"
 import { sh } from "@makina/core/test/execution.ts"
-import { lastBaseSubject, PLAN_SLUG } from "./factoryE2eConflictHelpers.ts"
+import { lastBaseSubject, PLAN_SLUG, runWithLandingChange } from "./factoryE2eConflictHelpers.ts"
 import { FACTORY_TEST_TIMEOUT_MS, registerFactoryE2eHooks } from "./factoryE2eFixtures.ts"
 import { harness } from "./factoryE2eHarness.ts"
 import { ACCEPT, checkoutOf, DEVELOP, devWork } from "./factoryE2eScripts.ts"
@@ -165,23 +165,7 @@ test(
       develop: DEVELOP,
       review: ACCEPT,
     })
-    const announce = h.api.synthetic.bind(h.api)
-    let moved = false
-    const spy = spyOn(h.api, "synthetic").mockImplementation(async (input) => {
-      if (!moved && JSON.stringify(input).includes("Task add-math-functions: land.")) {
-        moved = true
-        const task = (await loadCheckpoint(h.root, PLAN_SLUG))?.tasks["add-math-functions"]
-        await plumbedCommit(task?.worktree ?? "", PLUGIN_PATH)
-      }
-      return announce(input)
-    })
-    let report: string
-    try {
-      report = await h.run()
-    } finally {
-      spy.mockRestore()
-    }
-    expect(moved).toBe(true)
+    const report = await runWithLandingChange(h, (worktree) => plumbedCommit(worktree, PLUGIN_PATH))
     expect(report).toStartWith("failed:")
     expect(report).toContain(
       `refused: task add-math-functions branch makina/${PLAN_SLUG}/add-math-functions at `,

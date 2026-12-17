@@ -69,7 +69,7 @@ async function resolveTaskConflict(
   if (outcome === "resolved") {
     await commitResolvedConflict(worktree, deps, task, planTip)
     context.instructions = await collectInstructionFiles(worktree, context.task.touches)
-    options.onReplayAccepted?.(await verifyConflictReplay(context, options.advanceReplay, "gate"))
+    options.review.acceptedHead = await verifyConflictReplay(context, options.advanceReplay)
     return
   }
   await settleAmendedConflict(context, deps, options)
@@ -140,8 +140,10 @@ async function settleAmendedConflict(
     return
   }
   context.instructions = await collectInstructionFiles(context.worktree, context.task.touches)
-  options.onReplayAccepted?.(
-    await verifyConflictReplay(context, options.advanceReplay, "architect"),
+  options.review.acceptedHead = await verifyConflictReplay(
+    context,
+    options.advanceReplay,
+    "architect",
   )
 }
 
@@ -321,7 +323,7 @@ async function verifyCleanConflictReplay(
     await commitAll(worktree, `chore: record plan-branch replay for ${task.id}`)
   }
   const context = await replayTaskContext(deps, options)
-  options.onReplayAccepted?.(await verifyConflictReplay(context, options.advanceReplay))
+  options.review.acceptedHead = await verifyConflictReplay(context, options.advanceReplay)
 }
 
 export { resolveTaskConflict, verifyCleanConflictReplay }
