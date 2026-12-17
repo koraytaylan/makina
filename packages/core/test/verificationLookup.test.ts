@@ -1,4 +1,5 @@
-import { expect, spyOn, test } from "bun:test"
+import { expect, mock, spyOn, test } from "bun:test"
+import { writeFileSync } from "node:fs"
 import { readFile, writeFile } from "node:fs/promises"
 import { join } from "node:path"
 import { runGatesApplyingFixes } from "../src/gateFix.ts"
@@ -30,9 +31,14 @@ test("an unreadable declared input cancels sibling hashes and keeps the gate fro
   }
 })
 
-test.each([false, true])(
+const COLD_SWEEPS = [
+  [false, []],
+  [true, ["acceptance"]],
+] as const
+
+test.each(COLD_SWEEPS)(
   "two setup commands share checked boundaries and keep fresh post-command reads (declared: %j)",
-  async (declared) => {
+  async (declared, acceptance) => {
     const { root } = await checkoutFixture(scratch)
     const checkout = await import("../src/checkoutSnapshot.ts")
     const reads = spyOn(checkout, "checkoutSnapshot")
@@ -52,22 +58,17 @@ test.each([false, true])(
         beforePass: () => checkout.checkoutSnapshot(root, undefined, "task baseline"),
       })
       expect(results).toMatchObject([{ passed: true }])
-      expect(reads.mock.calls.map((call) => call[2])).toEqual([
-        "task baseline",
-        "setup",
-        "setup",
-        "proof",
-        "acceptance",
-      ])
+      const stages = reads.mock.calls.map((call) => call[2])
+      expect(stages).toEqual(["task baseline", "setup", "setup", "proof", ...acceptance])
     } finally {
       reads.mockRestore()
     }
   },
 )
 
-test.each([false, true])(
-  "a task sweep scans after each command and keeps only the baseline and acceptance reads when warm (declared inputs: %j)",
-  async (declared) => {
+test.each(COLD_SWEEPS)(
+  "a task sweep uses the last command's scan unless it rechecks declared inputs or ends with a cache hit (declared inputs: %j)",
+  async (declared, acceptance) => {
     const { root } = await checkoutFixture(scratch)
     const gates = ["one", "two", "three", "four", "five"].map((name) => ({
       name,
@@ -82,22 +83,94 @@ test.each([false, true])(
         beforePass: () => checkout.checkoutSnapshot(root, undefined, "task baseline"),
       })
     const reads = spyOn(checkout, "checkoutSnapshot")
+    const stages = () => reads.mock.calls.map((call) => call[2])
     try {
       expect((await sweep()).results).toMatchObject(gates.map(() => ({ passed: true })))
-      expect(reads.mock.calls.map((call) => call[2])).toEqual([
-        "task baseline",
-        ...gates.map(() => "proof"),
-        "acceptance",
-      ])
+      expect(stages()).toEqual(["task baseline", ...gates.map(() => "proof"), ...acceptance])
       reads.mockClear()
       const { results } = await sweep()
       expect(results).toMatchObject(gates.map(() => ({ reused: true, passed: true })))
-      expect(reads.mock.calls.map((call) => call[2])).toEqual(["task baseline", "acceptance"])
+      expect(stages()).toEqual(["task baseline", "acceptance"])
+      gates[0].command = "test -s input"
+      reads.mockClear()
+      const mixed = (await sweep()).results
+      expect(mixed[0]?.reused).toBeUndefined()
+      expect(mixed.at(-1)).toMatchObject({ passed: true, reused: true })
+      expect(stages()).toEqual(["task baseline", "proof", "acceptance"])
     } finally {
       reads.mockRestore()
     }
   },
 )
+
+test("a result observer editing the checkout invalidates even a single freshly executed gate", async () => {
+  const { root } = await checkoutFixture(scratch)
+  const input = join(root, "input")
+  const onFinalSnapshot = mock(noop)
+  const [result] = await runGates([{ name: "verify", command: "cat input" }], root, noop, {
+    rejectCheckoutChanges: true,
+    onResult: (_gate, observed) => {
+      if (observed.passed) {
+        writeFileSync(input, "edit")
+      }
+    },
+    onFinalSnapshot,
+  })
+  expect(result).toMatchObject({ passed: false, violation: true })
+  expect(result?.output).toContain("checkout changed during the gate sweep")
+  expect(onFinalSnapshot).toHaveBeenCalledWith(undefined)
+  expect(await readFile(input, "utf8")).toBe("edit")
+})
+
+test("a stop after the last command's scan prevents the sweep reporting acceptance", async () => {
+  const { root } = await checkoutFixture(scratch)
+  const stop = new AbortController()
+  const reason = new Error("stop before acceptance")
+  const onFinalSnapshot = mock(noop)
+  await expect(
+    runGates([{ name: "last", command: "test -s input" }], root, noop, {
+      rejectCheckoutChanges: true,
+      readOnlyObservers: true,
+      signal: stop.signal,
+      onResult: () => stop.abort(reason),
+      onFinalSnapshot,
+    }),
+  ).rejects.toBe(reason)
+  expect(onFinalSnapshot).not.toHaveBeenCalled()
+  expect(await readFile(join(root, "input"), "utf8")).toBe("original")
+})
+
+test("an edit during declared input revalidation invalidates a fresh last command's checkout", async () => {
+  const { root } = await checkoutFixture(scratch)
+  const gates = [
+    { name: "first", command: "cat input", inputs: ["input"] },
+    { name: "last", command: "test -s input" },
+  ]
+  const inputs = await import("../src/proofInputs.ts")
+  const read = inputs.hashedInputs
+  let finished = false
+  const other = join(root, "other")
+  const hashes = spyOn(inputs, "hashedInputs").mockImplementation(async (...args) => {
+    if (finished) {
+      await writeFile(other, "late edit")
+    }
+    return read(...args)
+  })
+  try {
+    const results = await runGates(gates, root, noop, {
+      rejectCheckoutChanges: true,
+      readOnlyObservers: true,
+      onResult: (gate) => {
+        finished = gate.name === "last"
+      },
+    })
+    expect(results).toMatchObject([{ passed: true }, { passed: false, violation: true }])
+    expect(results[1]?.output).toContain("checkout changed during the gate sweep")
+    expect(await readFile(other, "utf8")).toBe("late edit")
+  } finally {
+    hashes.mockRestore()
+  }
+})
 
 test.each([{}, { readOnlyObservers: true, onProgress: noop, onResult: noop }])(
   "a warm checked sweep hashes identical and overlapping inputs once for lookup and once again for acceptance with observers %j",
@@ -191,7 +264,7 @@ test.each([false, true])(
       )
       expect(await readFile(join(root, "setup-runs"), "utf8")).toBe("xx")
       const setupReads = 2
-      const finalRead = 1
+      const finalRead = Number(declared)
       expect(reads).toHaveBeenCalledTimes(setupReads + finalRead + gates.length)
     } finally {
       reads.mockRestore()

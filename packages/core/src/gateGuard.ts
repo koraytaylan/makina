@@ -204,22 +204,78 @@ async function verifySweepInputs(
   })
 }
 
+interface SweepProof {
+  snapshot?: string
+  onDigest: (digest: string) => void
+  onSnapshot: (snapshot: string | undefined) => void
+  onAfterSnapshot: (snapshot: string) => void
+}
+
+/** A checked sweep keeps its first snapshot even when waiting for another proof resets a gate's own baseline. */
+function sweepGuard(worktree: string, options: GateRunOptions, readOnly: boolean) {
+  const { rejectCheckoutChanges, bypassCache, signal, onResult } = options
+  const inputDigests = options.inputDigests ?? new Map<number, string>()
+  inputDigests.clear()
+  let baseline: string | undefined
+  let finalRead: string | undefined
+  function onSnapshot(next: string | undefined) {
+    if (rejectCheckoutChanges) {
+      baseline ??= next
+    }
+  }
+  onSnapshot(options.initialSnapshot)
+  return {
+    forGate(gate: Gate, offset: number): SweepProof {
+      // A cached tail, writable observer or intervening declared-input read needs its own scan.
+      finalRead = undefined
+      return {
+        ...((!bypassCache || readOnly) && { snapshot: baseline }),
+        onSnapshot,
+        onAfterSnapshot(after) {
+          onSnapshot(after)
+          if (readOnly && inputDigests.size === 0) {
+            finalRead = after
+          }
+        },
+        onDigest(digest) {
+          if (rejectCheckoutChanges && gate.inputs) {
+            inputDigests.set(offset, digest)
+          }
+        },
+      }
+    },
+    async finish(gates: readonly Gate[], results: GateResult[]) {
+      await verifySweepInputs(gates, results, worktree, { signal, inputDigests, onResult })
+      if (baseline !== undefined) {
+        baseline = await verifiedSweepSnapshot(
+          worktree,
+          baseline,
+          { gates, results, finalRead },
+          options,
+        )
+      }
+      options.onFinalSnapshot?.(baseline)
+    },
+  }
+}
+
 /** Invalidate and report the final result when the checkout no longer matches the sweep’s first read. */
 async function verifiedSweepSnapshot(
   worktree: string,
   baseline: string,
-  { gates, results }: { gates: readonly Gate[]; results: GateResult[] },
-  { signal, initialSnapshot, onResult }: GateRunOptions,
+  {
+    gates,
+    results,
+    finalRead,
+  }: { gates: readonly Gate[]; results: GateResult[]; finalRead?: string },
+  { signal, onResult }: GateRunOptions,
 ): Promise<string | undefined> {
   const last = results.at(-1)
   if (!(last && results.every((result) => result.passed))) {
     return undefined
   }
-  // A single freshly executed gate already read its own checkout before and after.
-  if (results.length === 1 && !last.reused && initialSnapshot === undefined) {
-    return baseline
-  }
-  const current = await checkoutSnapshot(worktree, signal, "acceptance")
+  signal?.throwIfAborted()
+  const current = finalRead ?? (await checkoutSnapshot(worktree, signal, "acceptance"))
   if (current === baseline) {
     return current
   }
@@ -236,10 +292,5 @@ async function verifiedSweepSnapshot(
   return undefined
 }
 
-export {
-  checkedGate,
-  preparationState,
-  preparationViolation,
-  verifiedSweepSnapshot,
-  verifySweepInputs,
-}
+export type { SweepProof }
+export { checkedGate, preparationState, preparationViolation, sweepGuard, verifySweepInputs }

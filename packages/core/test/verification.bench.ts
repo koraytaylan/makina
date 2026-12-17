@@ -23,6 +23,7 @@ const UNTRACKED = 100
 const SIZE = 1024
 const CHECKS = 5
 const WARM_RUNS = 3
+const CONCURRENT_CHECKOUTS = 2
 const WIDTH = 8
 const TIMEOUT_MS = 240_000
 
@@ -37,7 +38,43 @@ async function populate(root: string, folder: string, count: number) {
   )
 }
 
-async function measure(root: string, gates: Gate[], scope: string, tracked: number) {
+async function seedCheckout(tracked: number) {
+  const root = await scratch()
+  await initTestRepository(root)
+  await populate(root, "src", tracked)
+  await commitAll(root, "test: seed tracked files")
+  await populate(root, "new", UNTRACKED)
+  return root
+}
+
+const GATES = Array.from({ length: CHECKS }, (_, i) => ({
+  name: `check-${i}`,
+  command: `test -s src/${i}`,
+}))
+
+async function sweep(root: string, gates: Gate[], signal: AbortSignal) {
+  const started = performance.now()
+  let baselineMs = 0
+  const { results } = await runGatesApplyingFixes(gates, root, noop, {
+    signal,
+    rejectCheckoutChanges: true,
+    readOnlyObservers: true,
+    beforePass: async () => {
+      const baseline = await checkoutSnapshot(root, signal, "task baseline")
+      baselineMs = Math.round(performance.now() - started)
+      return baseline
+    },
+  })
+  const wallMs = Math.round(performance.now() - started)
+  const hits = results.filter((result) => result.reused).length
+  const commandMs = results
+    .filter((result) => !result.reused)
+    .reduce((sum, result) => sum + (result.durationMs ?? 0), 0)
+  const passed = results.filter((result) => result.passed).length
+  return { passed, hits, wallMs, baselineMs, commandMs, hostMs: wallMs - commandMs }
+}
+
+async function measure(roots: string[], gates: Gate[], scope: string, tracked: number) {
   const reads = spyOn(await import("../src/checkoutSnapshot.ts"), "checkoutSnapshot")
   try {
     return await mapSequentially(
@@ -45,26 +82,19 @@ async function measure(root: string, gates: Gate[], scope: string, tracked: numb
       async (iteration) => {
         reads.mockClear()
         const started = performance.now()
-        let baselineMs = 0
-        const { results } = await runGatesApplyingFixes(gates, root, noop, {
-          rejectCheckoutChanges: true,
-          readOnlyObservers: true,
-          beforePass: async () => {
-            const baseline = await checkoutSnapshot(root, undefined, "task baseline")
-            baselineMs = Math.round(performance.now() - started)
-            return baseline
-          },
-        })
-        const wallMs = Math.round(performance.now() - started)
-        const hits = results.filter((result) => result.reused).length
-        const commandMs = results
-          .filter((result) => !result.reused)
-          .reduce((sum, result) => sum + (result.durationMs ?? 0), 0)
-        const scans = reads.mock.calls.map((call) => call[2])
-        process.stdout.write(
-          `${JSON.stringify({ tracked, scope, iteration, hits, scans, wallMs, baselineMs, commandMs, hostMs: wallMs - commandMs })}\n`,
+        const timings = await mapBounded(roots, CONCURRENT_CHECKOUTS, (root, _, signal) =>
+          sweep(root, gates, signal),
         )
-        return { hits, passed: results.filter((result) => result.passed).length }
+        const batchMs = Math.round(performance.now() - started)
+        const checkouts = roots.length
+        return timings.map((timing, index) => {
+          const scans = reads.mock.calls
+            .filter(([root]) => root === roots[index])
+            .map((call) => call[2])
+          const row = { tracked, scope, checkouts, index, iteration, scans, batchMs, ...timing }
+          process.stdout.write(`${JSON.stringify(row)}\n`)
+          return { hits: timing.hits, passed: timing.passed, scans }
+        })
       },
     )
   } finally {
@@ -97,34 +127,33 @@ async function measureEvidence(root: string, tracked: number) {
   return proofs
 }
 
+function expectedSweeps(checkouts: number, cold: string[]) {
+  const row = (hits: number, scans: string[]) =>
+    Array.from({ length: checkouts }, () => ({ hits, passed: CHECKS, scans }))
+  return [
+    row(0, cold),
+    ...Array.from({ length: WARM_RUNS }, () => row(CHECKS, ["task baseline", "acceptance"])),
+  ]
+}
+
+const PROOF_SCANS = GATES.map(() => "proof")
+
 test.each([SMALL_CHECKOUT, LARGE_CHECKOUT, VERY_LARGE_CHECKOUT])(
   "measure cold and warm task gate sweeps on %i tracked files",
   async (tracked) => {
     // Removing 100,000 files can exceed the default afterEach timeout.
     try {
-      const root = await scratch()
-      await initTestRepository(root)
-      await populate(root, "src", tracked)
-      await commitAll(root, "test: seed tracked files")
-      await populate(root, "new", UNTRACKED)
-      const gates = Array.from({ length: CHECKS }, (_, i) => ({
-        name: `check-${i}`,
-        command: `test -s src/${i}`,
-      }))
+      const root = await seedCheckout(tracked)
       const declared = await measure(
-        root,
-        gates.map((gate, i) => ({ ...gate, inputs: [`src/${i}`] })),
+        [root],
+        GATES.map((gate, i) => ({ ...gate, inputs: [`src/${i}`] })),
         "declared",
         tracked,
       )
-      const checkout = await measure(root, gates, "checkout", tracked)
-      const expected = [
-        { hits: 0, passed: CHECKS },
-        ...Array.from({ length: WARM_RUNS }, () => ({ hits: CHECKS, passed: CHECKS })),
-      ]
+      const checkout = await measure([root], GATES, "checkout", tracked)
       const prepared = await measure(
-        root,
-        gates.map((gate) => ({
+        [root],
+        GATES.map((gate) => ({
           ...gate,
           setup: [
             { name: "prepare", command: "test -d src" },
@@ -134,10 +163,31 @@ test.each([SMALL_CHECKOUT, LARGE_CHECKOUT, VERY_LARGE_CHECKOUT])(
         "setup",
         tracked,
       )
-      expect(prepared).toEqual(expected)
-      expect(declared).toEqual(expected)
-      expect(checkout).toEqual(expected)
+      expect(declared).toEqual(expectedSweeps(1, ["task baseline", ...PROOF_SCANS, "acceptance"]))
+      expect(checkout).toEqual(expectedSweeps(1, ["task baseline", ...PROOF_SCANS]))
+      expect(prepared).toEqual(
+        expectedSweeps(1, ["task baseline", "setup", "setup", ...PROOF_SCANS]),
+      )
       expect(await measureEvidence(root, tracked)).toEqual([])
+    } finally {
+      await removeScratchDirectories()
+    }
+  },
+  TIMEOUT_MS,
+)
+
+test(
+  "measure concurrent cold and warm sweeps in independent checkouts",
+  async () => {
+    try {
+      const roots = await mapSequentially(
+        Array.from({ length: CONCURRENT_CHECKOUTS }, () => LARGE_CHECKOUT),
+        seedCheckout,
+      )
+      const concurrent = await measure(roots, GATES, "concurrent", LARGE_CHECKOUT)
+      expect(concurrent).toEqual(
+        expectedSweeps(CONCURRENT_CHECKOUTS, ["task baseline", ...PROOF_SCANS]),
+      )
     } finally {
       await removeScratchDirectories()
     }

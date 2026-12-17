@@ -2427,7 +2427,9 @@ To measure the difference, run
 It runs five checks on 2,000, 20,000 and 100,000 tracked files plus 100
 untracked files. It compares declared inputs, whole-checkout inputs and shared
 setup, reporting scan stages, cache hits, elapsed time and gate command time
-per sweep.
+per sweep. It also runs two independent 20,000-file checkouts concurrently
+and reports each checkout's time and the elapsed time for the pair.
+The benchmark checks scan stages and cache hits on every sweep.
 The first sweep of each kind starts cold. It also times hashing `src/**` and
 looking up review evidence for a check no architect requested. Makina skips
 reading those inputs when neither the memory cache nor the stored proofs have
@@ -2444,7 +2446,11 @@ satisfy the same named final check when the inputs and execution settings
 match. An omitted scope means integration. Proofs saved before this change
 run again on first use. Retries and resumes rerun only the
 proofs whose inputs changed. Before accepting a checked sweep that shares a
-checkout snapshot, makina verifies it again on disk. If the checkout changed,
+checkout snapshot, makina verifies it again on disk. When the last command
+ran afresh, all observers are read-only and no declared inputs need another
+read, the scan after that command verifies the baseline. A final cache hit,
+declared input revalidation or a writable observer requires a separate
+acceptance scan. If the checkout changed,
 the last gate's row in the Now view changes to failed. Makina also rechecks
 declared inputs, including ignored files and inputs of cached gates, before
 accepting the sweep and after rerunning failed gates. If a later command

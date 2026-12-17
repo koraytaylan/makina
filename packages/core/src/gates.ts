@@ -3,8 +3,8 @@ import {
   checkedGate,
   preparationState,
   preparationViolation,
-  verifiedSweepSnapshot,
-  verifySweepInputs,
+  type SweepProof,
+  sweepGuard,
 } from "./gateGuard.ts"
 import { commandOptions, type SweepReporter, sweepReporter } from "./gateProgress.ts"
 import { type GateResult, type GateRunOptions, gateCommandFailed } from "./gateResult.ts"
@@ -43,19 +43,11 @@ async function runGates(
   const { rejectCheckoutChanges = false, bypassCache = false } = options
   const started = performance.now()
   const results: GateResult[] = []
-  const inputDigests = options.inputDigests ?? new Map<number, string>()
-  inputDigests.clear()
   const readOnly =
     options.readOnlyObservers ?? (!(onProgress || onResult || onRunning) && log === noop)
   const lookupInputs = lookupInputReader(worktree, options, readOnly)
   using preparation = coordinatedPreparation(worktree, signal)
-  let snapshot: string | undefined
-  onSnapshot(options.initialSnapshot)
-  function onSnapshot(next: string | undefined): void {
-    if (rejectCheckoutChanges) {
-      snapshot ??= next
-    }
-  }
+  const guard = sweepGuard(worktree, options, readOnly)
   // Gate commands can depend on earlier gate effects, so they run in order.
   await findSequentially(gates, async (gate, offset) => {
     signal?.throwIfAborted()
@@ -69,13 +61,7 @@ async function runGates(
       rejectCheckoutChanges,
       bypassCache,
       reporter,
-      ...((!bypassCache || readOnly) && { snapshot }),
-      onSnapshot,
-      onDigest: (digest) => {
-        if (rejectCheckoutChanges && gate.inputs) {
-          inputDigests.set(offset, digest)
-        }
-      },
+      ...guard.forGate(gate, offset),
     })
     if (result.reused) {
       log(`gate '${gate.name}': reused host proof for identical inputs`)
@@ -87,12 +73,7 @@ async function runGates(
     }
   })
   lookupInputs?.clear()
-  await verifySweepInputs(gates, results, worktree, { signal, inputDigests, onResult })
-  // Verify the shared checkout baseline at acceptance, including when every gate reused a proof.
-  if (snapshot !== undefined) {
-    snapshot = await verifiedSweepSnapshot(worktree, snapshot, { gates, results }, options)
-  }
-  options.onFinalSnapshot?.(snapshot)
+  await guard.finish(gates, results)
   const reused = results.filter((result) => result.reused).length
   recordRunWork({ reused })
   journalTiming("gate.sweep", worktree, started, { checked: results.length, reused })
@@ -160,7 +141,7 @@ async function runSetupCommands(
   return { failure, evidence, snapshot }
 }
 
-interface PreparedGateOptions {
+interface PreparedGateOptions extends SweepProof {
   readOnly: boolean
   preparation: ReturnType<typeof coordinatedPreparation>
   lookupInputs?: ReturnType<typeof sweepInputReader>
@@ -168,9 +149,6 @@ interface PreparedGateOptions {
   rejectCheckoutChanges: boolean
   bypassCache: boolean
   reporter: SweepReporter
-  snapshot?: string
-  onDigest: (digest: string) => void
-  onSnapshot: (snapshot: string | undefined) => void
 }
 
 /** Reserve setup and execution together. Setup may change the digest, so a waiter keys any proof afresh. */
@@ -251,7 +229,7 @@ async function preparedGate(
     signal,
     checked: rejectCheckoutChanges,
     bypassCache,
-    onAfterSnapshot: onSnapshot,
+    onAfterSnapshot: options.onAfterSnapshot,
     onDigest: options.onDigest,
     onProofWait: reporter.waitingForProof,
   }
