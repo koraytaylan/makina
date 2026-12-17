@@ -13,12 +13,12 @@ import {
   ANSWER_FILE,
   acceptingReviewer,
   answeringArchitect,
+  changesRequested,
   checkoutStatus,
   FEEDBACK_BRANCH,
   FEEDBACK_SLUG,
   type FeedbackHarness,
   feedbackHarness,
-  REVIEWER,
   remoteHead,
   requestFixture,
 } from "./factoryFeedbackE2e.ts"
@@ -26,17 +26,6 @@ import {
 registerFactoryE2eHooks()
 
 const REVIEW_ID = /^review:/u
-
-/** A delivered harness with changes requested; the delivered head and the cursor before the round. */
-async function changesRequested(h: FeedbackHarness): Promise<{ head: string; cursor?: string }> {
-  await h.runWithToken()
-  h.github.submitReview(1, { author: REVIEWER, state: "CHANGES_REQUESTED", body: "Rename it" })
-  const saved = await h.saved()
-  return {
-    head: await branchHead(h.root, FEEDBACK_BRANCH),
-    cursor: saved?.delivery?.feedbackCursor,
-  }
-}
 
 /**
  * What a round without an accepted answer left: the run's phase and delivery record, where the plan
@@ -184,6 +173,11 @@ test(
       })
       expect(h.postedComments()).toEqual([expect.stringContaining("could not be answered")])
       h.config.gates.pop()
+      h.github.retarget(1, "elsewhere")
+      expect(await h.runWithToken()).toContain("targets elsewhere")
+      expect((await h.saved())?.delivery).toEqual(saved?.delivery)
+      expect(await remoteHead(h)).toBe(before.head)
+      h.github.retarget(1, "main")
       expect(await h.runWithToken(), h.logs.join("\n")).toContain(
         "updated by feedback round 1 of 5",
       )

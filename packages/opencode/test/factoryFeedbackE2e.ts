@@ -5,6 +5,7 @@ import { integrationWorktreePath, loadCheckpoint, planBranchName } from "@makina
 import type { Checkpoint } from "@makina/core/checkpointTypes.ts"
 import { pathPresent } from "@makina/core/fsPath.ts"
 import { gitOk } from "@makina/core/git.ts"
+import { branchHead } from "@makina/core/gitRepository.ts"
 import { withEnv } from "@makina/core/test/env.ts"
 import { scratchDirectories } from "@makina/core/test/execution.ts"
 import { type FakeGitlab, fakeGitlab } from "@makina/core/test/fakeGitlab.ts"
@@ -171,4 +172,17 @@ export async function attachCheckout(h: FeedbackHarness): Promise<void> {
 /** `file` as the plan branch holds it. */
 export function onPlanBranch(h: FeedbackHarness, file: string): Promise<string> {
   return gitOk(h.root, ["show", `${FEEDBACK_BRANCH}:${file}`])
+}
+
+/** A delivered harness with changes requested; the delivered head and the cursor before the round. */
+export async function changesRequested(
+  h: FeedbackHarness,
+): Promise<{ head: string; cursor?: string }> {
+  await h.runWithToken()
+  h.github.submitReview(1, { author: REVIEWER, state: "CHANGES_REQUESTED", body: "Rename it" })
+  const saved = await h.saved()
+  return {
+    head: await branchHead(h.root, FEEDBACK_BRANCH),
+    cursor: saved?.delivery?.feedbackCursor,
+  }
 }

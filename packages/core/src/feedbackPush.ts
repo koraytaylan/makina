@@ -6,7 +6,7 @@
 
 import { saveCheckpoint } from "./checkpoint.ts"
 import { DeliveryFaultError } from "./deliveryFaultError.ts"
-import { deliveryStep, type FaultScene } from "./deliveryFaults.ts"
+import { deliveryStep } from "./deliveryFaults.ts"
 import { rememberPosted } from "./deliveryRecord.ts"
 import { REQUEST_NOUNS, type ReviewCheckpoint, requestName } from "./deliverySettlement.ts"
 import { errorMessage } from "./errorMessage.ts"
@@ -19,6 +19,7 @@ import {
   runStopRequested,
 } from "./factoryStop.ts"
 import type { FactoryDeps } from "./factoryTypes.ts"
+import { pushAnswer, roundService } from "./feedbackRequest.ts"
 import { discardStoppedRound } from "./feedbackRoundState.ts"
 import {
   answeredComment,
@@ -29,10 +30,8 @@ import {
 } from "./feedbackText.ts"
 import type { ReviewNote } from "./forge.ts"
 import { shortOid } from "./git.ts"
-import { pushCommit } from "./gitRemote.ts"
-import { branchHead, revParse } from "./gitRepository.ts"
 import { HostConfigurationRefusedError } from "./hostConfigurationRefusedError.ts"
-import { type DeliveryService, deliveryService } from "./services.ts"
+import type { DeliveryService } from "./services.ts"
 import { roleMilestone } from "./sessionActivity.ts"
 import { INTEGRATION_CARD, reportTaskStage } from "./taskStages.ts"
 import { hasCombinedTreeProof } from "./verificationScope.ts"
@@ -146,18 +145,6 @@ async function gateAndDeliver(answer: RoundAnswer, head: string): Promise<string
   return deliverAnswer(answer, outcome.head)
 }
 
-/** The scene a fault of this round's delivery names, before its forge is known. */
-function roundScene(answer: RoundAnswer, head: string): FaultScene {
-  const { deps, checkpoint } = answer
-  return {
-    remote: deps.config.delivery?.remote ?? "",
-    urls: [],
-    baseBranch: deps.config.baseBranch,
-    branch: checkpoint.delivery.branch,
-    commit: head,
-  }
-}
-
 /**
  * Post `text` on the round's request through the delivery service the settings name, and save the id
  * of the note it became in the delivery record, so no later look reads it as a reviewer's. A crash
@@ -169,64 +156,12 @@ async function postComment(
   existingService?: DeliveryService,
 ): Promise<void> {
   const { deps, checkpoint } = answer
-  const scene = roundScene(answer, checkpoint.delivery.head)
-  const service = await deliveryStep("service", scene, () =>
-    deliveryService(deps, checkpoint.delivery, existingService),
-  )
-  const known: FaultScene = {
-    ...scene,
-    urls: [service.pushUrl, service.fetchUrl],
-    forge: { name: service.forge.name, noun: service.forge.requestNoun, settings: service.kind },
-  }
+  const { service, known } = await roundService(answer, checkpoint.delivery.head, existingService)
   const posted = await deliveryStep("comment", known, () =>
     service.forge.comment(checkpoint.delivery.number, text, deps.signal),
   )
   rememberPosted(checkpoint.delivery, posted)
   await saveCheckpoint(deps.root, checkpoint)
-}
-
-/**
- * Refuse a push of anything but the head the gates passed on: the plan branch and the plan checkout
- * must both be there, and the request's branch must not be the base branch.
- */
-async function assertPushable(answer: RoundAnswer, head: string): Promise<void> {
-  const { deps, checkpoint } = answer
-  const { branch } = checkpoint.delivery
-  if (branch === deps.config.baseBranch) {
-    throw new DeliveryFaultError(
-      `the request's branch ${branch} is the base branch, and makina never pushes to the base branch`,
-    )
-  }
-  const tip = await branchHead(deps.root, checkpoint.planBranch)
-  const checkout = await revParse(checkpoint.integrationWorktree, "HEAD")
-  if (tip !== head || checkout !== head) {
-    throw new DeliveryFaultError(
-      `the plan branch ${checkpoint.planBranch} is at ${shortOid(tip)} (plan checkout ${shortOid(checkout)}), not the answer ${shortOid(head)} the final plan gates passed on; nothing was pushed`,
-    )
-  }
-}
-
-/** Push `head` to the request's branch by URL, never forced. */
-async function pushAnswer(answer: RoundAnswer, head: string): Promise<DeliveryService> {
-  const { deps, checkpoint } = answer
-  const scene = roundScene(answer, head)
-  await assertPushable(answer, head)
-  const service = await deliveryStep("service", scene, () =>
-    deliveryService(deps, checkpoint.delivery),
-  )
-  const known: FaultScene = {
-    ...scene,
-    urls: [service.pushUrl, service.fetchUrl],
-    forge: { name: service.forge.name, noun: service.forge.requestNoun, settings: service.kind },
-  }
-  await deliveryStep("push", known, () =>
-    pushCommit(
-      deps.root,
-      { url: service.pushUrl, commit: head, branch: checkpoint.delivery.branch },
-      deps.signal,
-    ),
-  )
-  return service
 }
 
 /**
@@ -264,11 +199,12 @@ async function deliverAnswer(answer: RoundAnswer, head: string): Promise<string>
     if (!(error instanceof DeliveryFaultError) || (await runStopRequested(deps))) {
       throw error
     }
+    delivery.feedbackStopped = true
     await saveStopped(answer, error.message)
     return stoppedReport(deps.toolCalling, deps.plan.slug, {
       situation: ` while pushing ${roundName(count)}`,
       cause: error.message,
-      kept: "the independently reviewed answer stays on the plan branch, unpushed; resuming the plan pushes it",
+      kept: "the reviewed answer stays on the plan branch. A named resume checks the request again before publishing it",
       planBranch: checkpoint.planBranch,
     })
   }

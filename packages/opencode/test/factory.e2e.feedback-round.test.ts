@@ -132,6 +132,7 @@ test(
     const h = await gitlabFeedbackHarness("feedback-gitlab")
     try {
       expect(await h.runWithToken()).toStartWith(`delivered: plan ${FEEDBACK_SLUG}`)
+      h.gitlab.setHead(1, await remoteHead(h))
       h.gitlab.addDiscussion(
         1,
         { author: GITLAB_REVIEWER, body: "Rename it" },

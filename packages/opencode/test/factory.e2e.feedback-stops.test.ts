@@ -3,7 +3,8 @@ import { mkdir, writeFile } from "node:fs/promises"
 import { dirname, join } from "node:path"
 import { saveCheckpoint, stopRequestPath } from "@makina/core/checkpoint.ts"
 import { requestStop } from "@makina/core/checkpointStop.ts"
-import { branchHead } from "@makina/core/gitRepository.ts"
+import { gitOk, shortOid } from "@makina/core/git.ts"
+import { BRANCH_REF_PREFIX, branchHead } from "@makina/core/gitRepository.ts"
 import { commitAll } from "@makina/core/gitTree.ts"
 import { foreignCommit } from "@makina/core/test/gitRemoteFixtures.ts"
 import { DELIVERY_TOKEN } from "./factoryDeliveryE2e.ts"
@@ -15,6 +16,7 @@ import {
   acceptingReviewer,
   answeringArchitect,
   attachCheckout,
+  changesRequested,
   checkoutPresent,
   FEEDBACK_BRANCH,
   FEEDBACK_SLUG,
@@ -23,7 +25,6 @@ import {
   GITLAB_REVIEWER,
   gitlabFeedbackHarness,
   onPlanBranch,
-  REVIEWER,
   type RoundRoles,
   remoteHead,
   requestFixture,
@@ -33,17 +34,6 @@ registerFactoryE2eHooks()
 
 /** The status of a fault on the forge's side. */
 const SERVER_ERROR = 500
-
-/** A delivered harness with changes requested; the delivered head and the cursor before the round. */
-async function changesRequested(h: FeedbackHarness): Promise<{ head: string; cursor?: string }> {
-  await h.runWithToken()
-  h.github.submitReview(1, { author: REVIEWER, state: "CHANGES_REQUESTED", body: "Rename it" })
-  const saved = await h.saved()
-  return {
-    head: await branchHead(h.root, FEEDBACK_BRANCH),
-    cursor: saved?.delivery?.feedbackCursor,
-  }
-}
 
 /** Where a discarded round leaves the run: in review, uncounted, at the delivered head, with no checkout. */
 async function discardedState(h: FeedbackHarness) {
@@ -141,7 +131,7 @@ test(
 )
 
 test(
-  "a push the remote refuses as not a fast-forward stops the run with the gated answer kept for a resume",
+  "a changed request head leaves feedback waiting without starting a role or spending a round",
   async () => {
     const h = await feedbackHarness("feedback-push-rejected")
     try {
@@ -153,21 +143,30 @@ test(
         name: "contributor",
       })
       const report = await h.runWithToken()
-      expect(report, h.logs.join("\n")).toStartWith(
-        "stopped safely while pushing feedback round 1 of 5; reason: ",
-      )
-      const answered = await branchHead(h.root, FEEDBACK_BRANCH)
-      expect(await remoteHead(h)).toBe(foreign)
-      const saved = await h.saved()
-      expect(saved?.phase).toBe("stopped")
-      expect(saved?.delivery).toMatchObject({ head: before.head, rounds: 0 })
-      expect(saved?.delivery?.round).toMatchObject({
-        kept: answered,
-        gated: true,
-        combinedTreeProof: true,
-      })
-      expect(h.postedComments()).toHaveLength(0)
+      expect(report, h.logs.join("\n")).toContain(`delivered head ${shortOid(before.head)}`)
+      expect(report).toContain(shortOid(foreign))
       expect(report).not.toContain(h.remote)
+      expect(h.roles).toEqual({ architects: [], reviewers: [] })
+      expect(await discardedState(h)).toEqual({ ...discarded(before), remote: foreign })
+    } finally {
+      await h.github.stop()
+    }
+  },
+  FACTORY_TEST_TIMEOUT_MS,
+)
+
+test(
+  "a deleted remote branch leaves feedback waiting even when the forge still reports the delivered head",
+  async () => {
+    const h = await feedbackHarness("feedback-deleted")
+    try {
+      const before = await changesRequested(h)
+      await gitOk(h.remote, ["update-ref", "-d", BRANCH_REF_PREFIX + FEEDBACK_BRANCH])
+      const report = await h.runWithToken()
+      expect(report, h.logs.join("\n")).toContain("the remote has no ref")
+      expect(report).not.toContain(h.remote)
+      expect(h.roles).toEqual({ architects: [], reviewers: [] })
+      expect(await discardedState(h)).toEqual({ ...discarded(before), remote: "" })
     } finally {
       await h.github.stop()
     }
@@ -181,6 +180,7 @@ test(
     const h = await gitlabFeedbackHarness("feedback-comment-fault")
     try {
       await h.runWithToken()
+      h.gitlab.setHead(1, await remoteHead(h))
       h.gitlab.addDiscussion(
         1,
         { author: GITLAB_REVIEWER, body: "Rename it" },
@@ -239,9 +239,9 @@ test(
   FACTORY_TEST_TIMEOUT_MS,
 )
 
-test(
-  "a crash after the gates passed is resumed by pushing the gated answer, with no role",
-  async () => {
+test.each(["before", "after"])(
+  "a crash %s the push resumes the gated answer with no role",
+  async (when) => {
     const h = await feedbackHarness("feedback-crash-gated", (roles) => ({
       integrationFix: ({ prompt }) => {
         roles.architects.push(prompt)
@@ -261,6 +261,9 @@ test(
       saved.phase = "integrating"
       saved.delivery.round = { kept: gated, gated: true, cursor: "2030-01-01T00:00:00Z" }
       await saveCheckpoint(h.root, saved)
+      if (when === "after") {
+        await gitOk(h.root, ["push", "origin", FEEDBACK_BRANCH])
+      }
       const report = await h.runWithToken()
       expect(report, h.logs.join("\n")).toContain("updated by feedback round 1 of 5")
       expect(h.roles.architects).toHaveLength(0)

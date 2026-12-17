@@ -2975,6 +2975,11 @@ restart. Older records with only a timestamp keep their previous meaning
 and skip that entire timestamp. If more than 4,096 events share a timestamp,
 the look refuses to advance and leaves the feedback for a person.
 
+Before starting an architect or rerunning gates on a saved answer, makina
+checks that the request is open against the configured base and that both
+the forge and Git still show the delivered commit on the request branch.
+A missing or moved branch stops the work before it spends another round.
+
 1. One architect, in a new session, works on the review notes in a fresh
    checkout of the plan branch. The notes reach it only as quoted data, at
    most 2,000 characters a note and 24,000 in all. Each round takes the oldest
@@ -2993,8 +2998,10 @@ the look refuses to advance and leaves the feedback for a person.
    no verdict, is replaced by a fresh reviewer of the same answer, up to three
    times.
 3. The final plan gates run on the answered tree.
-4. Exactly the commit they passed on is pushed to the request's branch, as a
-   fast-forward and never forced. One comment on the request names the
+4. makina checks the request again and pushes exactly the commit the gates
+   passed on. Git accepts the fast-forward only from the expected branch tip.
+   If the answer already reached the branch, makina can finish recording it.
+   One comment on the request names the
    commit and whose notes it answers; it never quotes a note back. makina
    keeps the id of each comment it posts on the request, so a later round
    never takes one for a reviewer's note.
@@ -3012,8 +3019,9 @@ never ends as a failure, so no automatic repair starts for it:
   answer kept on the plan branch, unpushed. Running the plan again runs the
   gates on it again.
 - **The push is refused,** for example because someone pushed to the
-  request's branch: the run stops with the gated answer kept, and running the
-  plan again pushes it.
+  request's branch: the run stops with the gated answer kept. Running the
+  plan again repeats the checks before trying to push. If the branch moved
+  intentionally, review the saved answer and resolve the feedback by hand.
 - **The delivered branch already changes host configuration** (an earlier
   version delivered it; see "Role confinement"): the round stops, and does
   not fail, so no automatic repair starts. Nothing is pushed, the round's
@@ -3025,13 +3033,13 @@ never ends as a failure, so no automatic repair starts for it:
 - **You stop it** (`/makina-stop-plan`, `/makina-stop`) before the gates
   passed: the round is discarded, uncounted, and the plan rests in review
   with the same feedback waiting and no checkout. A stop after the gates
-  passed keeps the answer, and running the plan again pushes it.
+  passed keeps the answer for the same checks and push on resume.
 
 A round that stops keeps its checkout, as any stopped run does, until the
 plan is delivered again or lands.
 
 A round that a plugin reload or a crash interrupted is carried on from its
-record when the plan runs again: an answer the gates passed on is pushed, an
+record when the plan runs again. A gated answer goes through step 4, an
 accepted one is gated first, and a round that had kept nothing is forgotten,
 uncounted. Discarding a round, or carrying one on, removes from the plan
 branch only the commits the host itself made in that round (the answer, a plan

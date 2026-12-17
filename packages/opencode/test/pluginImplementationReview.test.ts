@@ -1,5 +1,6 @@
 import { afterEach, expect, setDefaultTimeout, test } from "bun:test"
 import { existsSync } from "node:fs"
+import { join } from "node:path"
 import { attemptRecordDirectory } from "@makina/core/attemptRecord.ts"
 import { readAutoResumeMarker, writeAutoResumeMarker } from "@makina/core/backgroundRun.ts"
 import { integrationWorktreePath, loadCheckpoint } from "@makina/core/checkpoint.ts"
@@ -15,6 +16,7 @@ import {
   TOKEN_VARIABLE,
 } from "@makina/core/test/deliverySettleFixtures.ts"
 import { withEnv } from "@makina/core/test/env.ts"
+import { scratchDirectories } from "@makina/core/test/execution.ts"
 import { type FakeGithub, withFakeGithub } from "@makina/core/test/fakeGithub.ts"
 import { CommandSessions, RESULT_SLUG } from "./commandSessions.ts"
 import {
@@ -30,14 +32,15 @@ import { eventually } from "./pluginImplementationScenarios.ts"
 setDefaultTimeout(IMPLEMENTATION_TEST_TIMEOUT_MS)
 afterEach(cleanUpCommandFixtures)
 
+const reviewRemote = scratchDirectories("makina-command-review-")
 const GITHUB = { repository: REPOSITORY, token: TOKEN }
 /** A remote the open look never fetches from; delivery reads only its name and URL. */
 const UNFETCHED_REMOTE = "/nonexistent/acme/widgets.git"
 
 /** The fixture plan's run saved in review on `github`, with settings that reach it; the request's URL. */
-async function reviewRun(github: FakeGithub): Promise<string> {
+async function reviewRun(github: FakeGithub, remote = UNFETCHED_REMOTE): Promise<string> {
   await repository(`${deliverySettingsLines(github).join("\n")}\n`)
-  await gitOk(root, ["remote", "add", "origin", UNFETCHED_REMOTE])
+  await gitOk(root, ["remote", "add", "origin", remote])
   const base = await revParse(root, "HEAD")
   const checkpoint = await saveReviewRun(github, {
     root,
@@ -47,6 +50,10 @@ async function reviewRun(github: FakeGithub): Promise<string> {
     head: base,
     worktree: integrationWorktreePath(root, RESULT_SLUG),
   })
+  if (remote !== UNFETCHED_REMOTE) {
+    await gitOk(root, ["init", "-q", "--bare", remote])
+    await gitOk(root, ["push", "origin", `HEAD:refs/heads/${checkpoint.planBranch}`])
+  }
   return checkpoint.delivery.url
 }
 
@@ -87,7 +94,7 @@ test("a plan in review is never resumed by the startup pass, even with a resume 
 
 test("the implement tool on a plan in review with changes requested admits a feedback round as a background run", async () => {
   await withFakeGithub(GITHUB, async (github) => {
-    await reviewRun(github)
+    await reviewRun(github, join(await reviewRemote(), `${REPOSITORY}.git`))
     github.submitReview(1, {
       author: { login: "ana", permission: "write" },
       state: "CHANGES_REQUESTED",

@@ -2,8 +2,8 @@ import { errorMessage } from "./errorMessage.ts"
 import { excerpt } from "./excerpt.ts"
 import { git, shortOid } from "./git.ts"
 import { exitFailure, type RunResult } from "./gitProcess.ts"
-import { BRANCH_REF_PREFIX, resolveRevision } from "./gitRepository.ts"
-import { PushRejectedError } from "./pushRejectedError.ts"
+import { BRANCH_REF_PREFIX, isAncestor, resolveRevision } from "./gitRepository.ts"
+import { PushRejectedError, pushRejection } from "./pushRejectedError.ts"
 import { redactUrlCredentials } from "./remoteRepository.ts"
 import { refuseUnusableUrl, unmatchedRemotes } from "./remoteUrlGuard.ts"
 
@@ -25,19 +25,6 @@ const CONFIG_KEY_UNSET_EXIT_CODE = 1
 const REF_PREFIX = "refs/"
 /** The ssh client a repository without `core.sshCommand` uses. */
 const DEFAULT_SSH_COMMAND = "ssh"
-/**
- * Porcelain push summaries (`git push --porcelain`: flag, `from:to`, summary) of a ref the remote
- * refused because its branch holds commits the pushed one lacks: `fetch first` when this repository
- * lacks those commits, `non-fast-forward` when it has them.
- */
-const NON_FAST_FORWARD_SUMMARIES = new Set([
-  "[rejected] (non-fast-forward)",
-  "[rejected] (fetch first)",
-])
-/** The porcelain push flag of a ref that was rejected or failed. */
-const REJECTED_FLAG = "!"
-/** Fields of one porcelain push status line. */
-const PUSH_STATUS_FIELDS = 3
 /** Fetch options that keep every ref and `FETCH_HEAD` still and start no background work. */
 const FETCH_OPTIONS = [
   "--no-write-fetch-head",
@@ -164,6 +151,43 @@ function advertisedObject(listing: string, ref: string): string | undefined {
   return undefined
 }
 
+async function inspectRemoteRef(
+  root: string,
+  url: string,
+  ref: string,
+  options: { kind: "read" | "fetch"; signal?: AbortSignal | undefined },
+) {
+  refuseUnusableUrl(url, await remoteNames(root))
+  await refuseInvalidRef(root, ref)
+  const config = await unattendedConfig(root)
+  const call = {
+    root,
+    operation: `${options.kind} of ${ref} from ${redactUrlCredentials(url)}`,
+    signal: options.signal,
+  }
+  const listing = await runRemoteOk({
+    ...call,
+    args: [...config, "ls-remote", "--end-of-options", url, ref],
+    timeoutMs: LS_REMOTE_TIMEOUT_MS,
+  })
+  const advertised = advertisedObject(listing, ref)
+  if (advertised === undefined) {
+    throw new Error(`${call.operation} failed: the remote has no ref ${ref}`)
+  }
+  return { advertised, call, config }
+}
+
+/** Read the exact branch tip without fetching any objects or consulting tracking refs. */
+async function remoteBranchHead(
+  root: string,
+  url: string,
+  branch: string,
+  signal?: AbortSignal,
+): Promise<string> {
+  const ref = `${BRANCH_REF_PREFIX}${branch}`
+  return (await inspectRemoteRef(root, url, ref, { kind: "read", signal })).advertised
+}
+
 /**
  * Fetch `ref` (a full ref name such as refs/heads/main, or refs/pull/7/head) from `url` into the
  * repository's object store and answer the commit it names there. No ref of the repository moves.
@@ -176,19 +200,10 @@ async function fetchRemoteCommit(
   ref: string,
   signal?: AbortSignal,
 ): Promise<string> {
-  refuseUnusableUrl(url, await remoteNames(root))
-  await refuseInvalidRef(root, ref)
-  const config = await unattendedConfig(root)
-  const call = { root, operation: `fetch of ${ref} from ${redactUrlCredentials(url)}`, signal }
-  const listing = await runRemoteOk({
-    ...call,
-    args: [...config, "ls-remote", "--end-of-options", url, ref],
-    timeoutMs: LS_REMOTE_TIMEOUT_MS,
+  const { advertised, call, config } = await inspectRemoteRef(root, url, ref, {
+    kind: "fetch",
+    signal,
   })
-  const advertised = advertisedObject(listing, ref)
-  if (advertised === undefined) {
-    throw new Error(`${call.operation} failed: the remote has no ref ${ref}`)
-  }
   const present = await resolveRevision(root, `${advertised}^{commit}`)
   if (present !== undefined) {
     return present
@@ -242,31 +257,20 @@ async function refuseUnknownCommit(root: string, commit: string): Promise<void> 
   }
 }
 
-/** Whether porcelain push output says the remote refused `ref` as not a fast-forward. */
-function rejectedAsNonFastForward(output: string, ref: string): boolean {
-  return output.split("\n").some((line) => {
-    const fields = line.split("\t")
-    return (
-      fields.length === PUSH_STATUS_FIELDS &&
-      fields[0] === REJECTED_FLAG &&
-      fields[1]?.endsWith(`:${ref}`) === true &&
-      NON_FAST_FORWARD_SUMMARIES.has(fields[2] ?? "")
-    )
-  })
-}
-
 /**
  * Make `branch` on the repository at `url` point at `commit`, as a fast-forward only: never forced,
  * by URL and with no configured remote for Git to match the URL to, so no remote-tracking ref moves,
- * with no hook, prompt or signing.
- * @throws {PushRejectedError} when the remote refuses it because its branch holds commits `commit` lacks.
+ * with no hook, prompt or signing. An explicit lease pins an existing branch to `expected` at
+ * update time. Git would permit rewrites under a lease, so first prove a fast-forward using the
+ * actual commits, independent of any local grafts or replacement refs.
+ * @throws {PushRejectedError} when Git refuses the update as stale or as a non-fast-forward.
  */
 async function pushCommit(
   root: string,
-  target: { url: string; commit: string; branch: string },
+  target: { url: string; commit: string; branch: string; expected?: string },
   signal?: AbortSignal,
 ): Promise<void> {
-  const { url, commit, branch } = target
+  const { url, commit, branch, expected } = target
   const remotes = await remoteNames(root)
   refuseUnusableUrl(url, remotes)
   await refuseInvalidBranch(root, branch)
@@ -275,16 +279,32 @@ async function pushCommit(
   const ref = `${BRANCH_REF_PREFIX}${branch}`
   const remote = redactUrlCredentials(url)
   const operation = `push of ${shortOid(commit)} to branch ${branch} on ${remote}`
+  const options = [...PUSH_OPTIONS]
+  if (expected !== undefined) {
+    await refuseUnknownCommit(root, expected)
+    if (!(await isAncestor(root, expected, commit, { committedParents: true }))) {
+      throw new Error(`${operation} refused: not a fast-forward of ${shortOid(expected)}`)
+    }
+    options.push(`--force-with-lease=${ref}:${expected}`)
+  }
   const result = await runRemote({
     root,
     operation,
-    args: [...config, "push", ...PUSH_OPTIONS, "--end-of-options", url, `${commit}:${ref}`],
+    args: [...config, "push", ...options, "--end-of-options", url, `${commit}:${ref}`],
     timeoutMs: PUSH_TIMEOUT_MS,
     signal,
   })
-  if (rejectedAsNonFastForward(result.stdout, ref)) {
+  const rejection = pushRejection(result.stdout, ref)
+  if (expected !== undefined && rejection === "stale") {
+    throw new PushRejectedError(
+      `the branch ${branch} on ${remote} is no longer at ${shortOid(expected)}; the remote was left unchanged`,
+      rejection,
+    )
+  }
+  if (rejection === "non-fast-forward") {
     throw new PushRejectedError(
       `the branch ${branch} on ${remote} holds commits makina did not make, so ${shortOid(commit)} is not a fast-forward of it; the remote branch was left unchanged`,
+      rejection,
     )
   }
   if (result.code !== 0) {
@@ -292,4 +312,4 @@ async function pushCommit(
   }
 }
 
-export { fetchRemoteCommit, pushCommit, remoteFetchUrl, remotePushUrl }
+export { fetchRemoteCommit, pushCommit, remoteBranchHead, remoteFetchUrl, remotePushUrl }

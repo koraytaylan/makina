@@ -1,7 +1,7 @@
 import { posix } from "node:path"
 import { asRefusal } from "./errorMessage.ts"
 import { git, gitOk } from "./git.ts"
-import { exitFailure } from "./gitProcess.ts"
+import { exitFailure, type GitOptions } from "./gitProcess.ts"
 import { statusClean } from "./gitStatus.ts"
 
 /** The `--git-common-dir` query every common-directory read shares, so one query serves each caller. */
@@ -246,9 +246,14 @@ const NOT_ANCESTOR_EXIT_CODE = 1
  * Git's diagnostics so callers still fail closed.
  * @throws {Error} When Git cannot decide ancestry.
  */
-async function isAncestor(cwd: string, ancestor: string, descendant: string): Promise<boolean> {
+async function isAncestor(
+  cwd: string,
+  ancestor: string,
+  descendant: string,
+  options: Pick<GitOptions, "committedParents"> = {},
+): Promise<boolean> {
   const args = ["merge-base", "--is-ancestor", ancestor, descendant]
-  const result = await git(cwd, args)
+  const result = await git(cwd, args, options)
   if (result.code === 0) {
     return true
   }

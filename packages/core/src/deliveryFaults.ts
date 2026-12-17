@@ -10,7 +10,7 @@ import { PushRejectedError } from "./pushRejectedError.ts"
 import { redactUrlCredentials } from "./remoteRepository.ts"
 
 /** The steps of a delivery that reach outside the machine. */
-type DeliveryStep = "service" | "fetch" | "push" | "request" | "comment"
+type DeliveryStep = "service" | "fetch" | "push" | "request" | "check" | "comment"
 
 /** What a fault's words name: the remote, its URLs to hide, and what the step worked on. */
 interface FaultScene {
@@ -90,6 +90,8 @@ function stepPhrase(step: DeliveryStep, scene: FaultScene): string {
       return `the fetch of ${scene.baseBranch} from the remote ${scene.remote} failed`
     case "push":
       return `the push of ${shortOid(scene.commit)} to the branch ${scene.branch} on the remote ${scene.remote} failed`
+    case "check":
+      return `the ${scene.forge?.noun ?? "request"} for ${scene.branch} could not be checked on ${scene.forge?.name ?? "the forge"}`
     case "comment":
       return `the comment on the ${scene.forge?.noun ?? "request"} for ${scene.branch} could not be posted on ${scene.forge?.name ?? "the forge"}`
     default:
@@ -106,6 +108,9 @@ function stepAdvice(step: DeliveryStep, error: unknown, scene: FaultScene): stri
       return `check that the remote ${scene.remote} exists, holds the branch ${scene.baseBranch} and that Git can fetch from it without a prompt`
     case "push":
       if (error instanceof PushRejectedError) {
+        if (error.reason === "stale") {
+          return `check whether ${scene.branch} was moved or deleted before resuming the plan`
+        }
         return `the branch ${scene.branch} on the remote ${scene.remote} holds commits this run did not make; move them off that branch or remove it on the remote, then run the plan again`
       }
       return `check that Git can push to the remote ${scene.remote} without a prompt; the forge token authorizes API calls only`

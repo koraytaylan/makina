@@ -1,4 +1,6 @@
 import { expect, test } from "bun:test"
+import { mkdir, writeFile } from "node:fs/promises"
+import { join } from "node:path"
 import { gitOk } from "../src/git.ts"
 import { fetchRemoteCommit, pushCommit, remoteFetchUrl, remotePushUrl } from "../src/gitRemote.ts"
 import { PushRejectedError } from "../src/pushRejectedError.ts"
@@ -29,6 +31,55 @@ test("a push creates the branch on the remote", async () => {
   await pushCommit(fixture.root, { url: fixture.remote, commit: fixture.base, branch: "plan/one" })
   expect(await remoteRef(fixture, "refs/heads/plan/one")).toBe(fixture.base)
 })
+
+test("a push from an expected commit cannot create a missing branch or restore a rewound branch", async () => {
+  const fixture = await remoteFixture()
+  const { root, remote: url, base } = fixture
+  const expected = await commitChange(root, "delivered")
+  const commit = await commitChange(root, "answer")
+  const target = { url, branch: "main", commit, expected }
+  await expect(pushCommit(root, target)).rejects.toThrow("no longer at")
+  expect(await remoteRef(fixture, MAIN)).toBe("")
+  await pushCommit(root, { url, branch: target.branch, commit: base })
+  await expect(pushCommit(root, target)).rejects.toThrow("no longer at")
+  expect(await remoteRef(fixture, MAIN)).toBe(base)
+})
+
+test("an exact expected commit still permits only a fast-forward", async () => {
+  const fixture = await remoteFixture()
+  const { root, remote: url, base } = fixture
+  const next = await commitChange(root, "delivered")
+  const target = { url, branch: "main" }
+  await pushCommit(root, { ...target, commit: base })
+  await pushCommit(root, { ...target, commit: next, expected: base })
+  await expect(pushCommit(root, { ...target, commit: base, expected: next })).rejects.toThrow(
+    "not a fast-forward",
+  )
+  expect(await remoteRef(fixture, MAIN)).toBe(next)
+})
+
+test.each(["replacement", "graft"])(
+  "a local %s cannot turn a divergent push with the expected head into a fast-forward",
+  async (kind) => {
+    const fixture = await remoteFixture()
+    const { root, remote: url, base } = fixture
+    const delivered = await commitChange(root, "delivered")
+    await pushCommit(root, { url, branch: "main", commit: delivered })
+    await gitOk(root, ["checkout", "--detach", base])
+    const mine = await commitChange(root, "mine")
+    if (kind === "replacement") {
+      await gitOk(root, ["replace", "--graft", mine, delivered])
+    } else {
+      const info = join(root, ".git", "info")
+      await mkdir(info, { recursive: true })
+      await writeFile(join(info, "grafts"), `${mine} ${delivered}\n`)
+    }
+    await expect(
+      pushCommit(root, { url, branch: "main", commit: mine, expected: delivered }),
+    ).rejects.toThrow("not a fast-forward")
+    expect(await remoteRef(fixture, MAIN)).toBe(delivered)
+  },
+)
 
 test("a push fast-forwards the remote branch, and pushing the same commit again changes nothing", async () => {
   const fixture = await remoteFixture()

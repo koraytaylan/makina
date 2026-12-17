@@ -24,6 +24,7 @@ import type { FactoryDeps } from "./factoryTypes.ts"
 import { registerIntegrationWorktree } from "./factoryWorktree.ts"
 import { answerFeedback, stopUnanswered } from "./feedbackAnswer.ts"
 import { deliverAnswer, gateAndDeliver, postComment } from "./feedbackPush.ts"
+import { checkBeforeGates, checkFeedbackBranch } from "./feedbackRequest.ts"
 import {
   discardStoppedRound,
   type RoundResume,
@@ -169,10 +170,11 @@ type LookTaken = DeliveryReport | { feedback: ReviewFeedback }
 function lookUnderLock(deps: FactoryDeps, checkpoint: ReviewCheckpoint): Promise<LookTaken> {
   return withRequestLook<LookTaken>(deps, checkpoint, {
     act: async (service, look) => {
+      const settlement = { deps, checkpoint, service, request: look.request }
       if (look.kind === "changes") {
+        await checkFeedbackBranch(settlement)
         return { feedback: look.feedback }
       }
-      const settlement = { deps, checkpoint, service, request: look.request }
       return { report: await settleLookedRequest(settlement, look, checkpoint) }
     },
   })
@@ -194,6 +196,12 @@ async function continueRound(
       return stopSpentBudget(deps, checkpoint)
     }
     return answerChanges(await roundDependencies(deps, checkpoint), checkpoint, looked.feedback)
+  }
+  if (resume.kind === "gate") {
+    const refused = await checkBeforeGates(deps, checkpoint)
+    if (refused !== undefined) {
+      return refused.report
+    }
   }
   const roundDeps = await roundDependencies(deps, checkpoint)
   const answer = { deps: roundDeps, checkpoint, count: nextRound(deps, checkpoint) }

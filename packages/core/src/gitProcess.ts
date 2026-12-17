@@ -6,7 +6,12 @@ import { type FileHandle, mkdir, open, unlink } from "node:fs/promises"
 import { join } from "node:path"
 import { errorCode } from "./errorMessage.ts"
 import { cacheRoot } from "./execution.ts"
-import { GIT_INDEX_FILE_KEY, GIT_OPTIONAL_LOCKS_KEY } from "./externalKeys.ts"
+import {
+  GIT_GRAFT_FILE_KEY,
+  GIT_INDEX_FILE_KEY,
+  GIT_NO_REPLACE_OBJECTS_KEY,
+  GIT_OPTIONAL_LOCKS_KEY,
+} from "./externalKeys.ts"
 import { PRIVATE_DIRECTORY_MODE, PRIVATE_FILE_MODE } from "./fsPath.ts"
 import {
   HOOK_LISTING,
@@ -78,15 +83,22 @@ const gitEnvironment = (environment: HostEnvironment = hostEnvironment()): NodeJ
 })
 
 /** The environment of one Git invocation, with its private index if it has one. */
-function invocationEnvironment({ indexFile }: GitOptions): NodeJS.ProcessEnv {
-  if (indexFile === undefined) {
-    return gitEnvironment()
+function invocationEnvironment({ indexFile, committedParents }: GitOptions): NodeJS.ProcessEnv {
+  const environment = gitEnvironment()
+  if (indexFile !== undefined) {
+    environment[GIT_INDEX_FILE_KEY] = indexFile
   }
-  return { ...gitEnvironment(), [GIT_INDEX_FILE_KEY]: indexFile }
+  if (committedParents) {
+    environment[GIT_GRAFT_FILE_KEY] = "/dev/null"
+    environment[GIT_NO_REPLACE_OBJECTS_KEY] = "1"
+  }
+  return environment
 }
 
 /** Optional per-invocation Git process inputs. */
 interface GitOptions {
+  /** Judge ancestry by the stored commits, ignoring local grafts and replacement refs. */
+  committedParents?: boolean
   /** Text written to Git's standard input, which is then closed. */
   input?: string
   /** Kill Git after this many milliseconds; absent leaves the invocation unbounded. */
