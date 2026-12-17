@@ -15,7 +15,7 @@ const TREE_SCAN_CONCURRENCY = 16
 const OPEN_DESCRIPTOR = promisify(open)
 
 /** A tracked path below a replaced directory is missing, even if a replacement link leads to a file. */
-function checkoutEntryReader(directory: string) {
+function checkoutEntryReader(directory: string, needsLstat?: ReadonlySet<string>) {
   const parents = new Map([[".", Promise.resolve(true)]])
   const present = (path: string): Promise<boolean> => {
     let check = parents.get(path)
@@ -31,6 +31,9 @@ function checkoutEntryReader(directory: string) {
   return async (path: string, _index: number, signal: AbortSignal): Promise<SnapshotEntry> => {
     if (!(await present(dirname(path)))) {
       return { path, kind: "missing" }
+    }
+    if (needsLstat && !needsLstat.has(path)) {
+      return regularFileEntry(join(directory, path), path, signal)
     }
     return snapshotEntry(directory, path, signal)
   }
@@ -72,8 +75,7 @@ async function snapshotEntry(
     return { path, kind: "missing" }
   }
   if (info.isSymbolicLink()) {
-    const target = await readlink(file, { encoding: "buffer" })
-    return { path, kind: "symlink", mode: info.mode, digest: sha256Hex(target) }
+    return linkEntry(file, path, info)
   }
   if (info.isDirectory()) {
     return { path, kind: "directory", mode: info.mode }
@@ -82,6 +84,11 @@ async function snapshotEntry(
     return { path, kind: "special", mode: info.mode }
   }
   return regularFileEntry(file, path, signal)
+}
+
+async function linkEntry(file: string, path: string, info: Stats): Promise<SnapshotEntry> {
+  const target = await readlink(file, { encoding: "buffer" })
+  return { path, kind: "symlink", mode: info.mode, digest: sha256Hex(target) }
 }
 
 /** Every path under `directory`, relative to it, without entering a link; a directory that vanished holds none. */
@@ -120,6 +127,28 @@ async function frameTree(hash: HashSink, directory: string, signal?: AbortSignal
   await frameMeasuredEntries(hash, measured, undefined, signal)
 }
 
+/** Frame the count of `paths` and then each path's entry record in sorted order, `visit` seeing each after it. */
+async function frameEntries(
+  hash: HashSink,
+  directory: string,
+  paths: Iterable<string>,
+  {
+    visit,
+    signal,
+    needsLstat,
+  }: { visit: EntryVisitor; signal?: AbortSignal; needsLstat?: ReadonlySet<string> },
+): Promise<void> {
+  const sorted = [...paths].sort(compareCodeUnits)
+  frameRecord(hash, String(sorted.length))
+  const measured = await mapBounded(
+    sorted,
+    SNAPSHOT_HASH_CONCURRENCY,
+    checkoutEntryReader(directory, needsLstat),
+    { parent: signal },
+  )
+  await frameMeasuredEntries(hash, measured, visit, signal)
+}
+
 type EntryVisitor = (path: string, entry: SnapshotEntry) => Promise<void> | void
 
 /** Frame in sorted order without a promise per file. Pause only for an asynchronous visitor. */
@@ -153,10 +182,19 @@ async function regularFileEntry(
     return { path, kind: "file", mode: info.mode, bytes, digest: digest.toString("hex") }
   } catch (error) {
     if (error instanceof RegularFileMismatchError) {
+      if (error.info.isDirectory()) {
+        return { path, kind: "directory", mode: error.info.mode }
+      }
       return { path, kind: "special", mode: error.info.mode }
     }
-    if (isAbsentPathError(error) || (error as NodeJS.ErrnoException).code === "ELOOP") {
+    if (isAbsentPathError(error)) {
       return { path, kind: "missing" }
+    }
+    if ((error as NodeJS.ErrnoException).code === "ELOOP") {
+      const info = await lstatIfPresent(file)
+      if (info?.isSymbolicLink()) {
+        return linkEntry(file, path, info)
+      }
     }
     throw error
   }
@@ -238,6 +276,7 @@ async function hashRegularFile(
 export type { EntryVisitor, HashSink, SnapshotEntry }
 export {
   checkoutEntryReader,
+  frameEntries,
   frameMeasuredEntries,
   frameRecord,
   frameTree,

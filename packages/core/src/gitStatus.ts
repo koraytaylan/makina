@@ -10,23 +10,26 @@ const NON_TRACKED_RECORD = /^[#?!] /u
 
 /**
  * Dirty tracked paths in a NUL-split porcelain v2 summary with --no-renames.
- * Skip deletions, including files under a parent replaced with a link outside the checkout.
+ * Keep deletions separate: an indexed path Git reports missing may now be a special file.
  * @throws When Git reports a change whose worktree path cannot be determined.
  */
-function trackedWorktreePaths(records: readonly string[]): string[] {
+function trackedWorktreePaths(records: readonly string[]) {
   const paths: string[] = []
+  const missing: string[] = []
   for (const record of records) {
     if (!NON_TRACKED_RECORD.test(record)) {
       const fields = (ORDINARY_CHANGE.exec(record) ?? UNMERGED_CHANGE.exec(record))?.groups
       if (!fields?.path) {
         throw new Error("unrecognized Git status record while fingerprinting the checkout")
       }
-      if (fields.mode !== MISSING_MODE) {
+      if (fields.mode === MISSING_MODE) {
+        missing.push(fields.path)
+      } else {
         paths.push(fields.path)
       }
     }
   }
-  return paths
+  return { paths, missing }
 }
 
 const STATUS_PATH_OFFSET = 3

@@ -66,12 +66,12 @@ test.each([false, true])(
 )
 
 test.each([false, true])(
-  "a warm task sweep needs just the initial and final checkout reads (declared inputs: %j)",
+  "a task sweep scans after each command and keeps only the baseline and acceptance reads when warm (declared inputs: %j)",
   async (declared) => {
     const { root } = await checkoutFixture(scratch)
     const gates = ["one", "two", "three", "four", "five"].map((name) => ({
       name,
-      command: "cat input",
+      command: `echo ${name} && cat input`,
       ...(declared && { inputs: ["input"] }),
     }))
     const checkout = await import("../src/checkoutSnapshot.ts")
@@ -79,14 +79,20 @@ test.each([false, true])(
       runGatesApplyingFixes(gates, root, noop, {
         rejectCheckoutChanges: true,
         readOnlyObservers: true,
-        beforePass: () => checkout.checkoutSnapshot(root),
+        beforePass: () => checkout.checkoutSnapshot(root, undefined, "task baseline"),
       })
-    await sweep()
     const reads = spyOn(checkout, "checkoutSnapshot")
     try {
+      expect((await sweep()).results).toMatchObject(gates.map(() => ({ passed: true })))
+      expect(reads.mock.calls.map((call) => call[2])).toEqual([
+        "task baseline",
+        ...gates.map(() => "proof"),
+        "acceptance",
+      ])
+      reads.mockClear()
       const { results } = await sweep()
       expect(results).toMatchObject(gates.map(() => ({ reused: true, passed: true })))
-      expect(reads).toHaveBeenCalledTimes(2)
+      expect(reads.mock.calls.map((call) => call[2])).toEqual(["task baseline", "acceptance"])
     } finally {
       reads.mockRestore()
     }

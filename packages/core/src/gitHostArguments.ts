@@ -387,6 +387,7 @@ function sparseCheckoutInForce(settings: string): boolean {
 
 export type { IndexEntry }
 export {
+  COMPARED_TAGS,
   commandIndex,
   comparesWorkingTree,
   END_OF_OPTIONS,

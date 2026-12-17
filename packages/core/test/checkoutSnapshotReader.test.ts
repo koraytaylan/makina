@@ -1,0 +1,65 @@
+import { expect, spyOn, test } from "bun:test"
+import { mkdir, readFile, rm, symlink, writeFile } from "node:fs/promises"
+import { join } from "node:path"
+import { checkoutSnapshot } from "../src/checkoutSnapshot.ts"
+import { gitOk } from "../src/git.ts"
+import { commitAll } from "../src/gitTree.ts"
+import { checkoutEntryReader, snapshotEntry } from "../src/snapshotEntries.ts"
+import { registerCheckoutFixtures } from "./checkoutSnapshotFixtures.ts"
+
+const { repository } = registerCheckoutFixtures()
+
+test("checkout scans read regular files from their descriptors and check each parent once per scan", async () => {
+  const root = await repository()
+  const parent = join(root, "src")
+  await mkdir(parent)
+  await writeFile(join(root, ".gitattributes"), "src/* text eol=lf\n")
+  await writeFile(join(parent, "first"), "a")
+  await writeFile(join(parent, "second"), "b\n")
+  await commitAll(root, "test: track siblings")
+  const stats = spyOn(await import("../src/fsPath.ts"), "lstatIfPresent")
+  try {
+    const before = await checkoutSnapshot(root)
+    await writeFile(join(parent, "second"), "b\r\n")
+    await gitOk(root, ["add", "src/second"])
+    expect(await checkoutSnapshot(root)).not.toBe(before)
+    expect(stats.mock.calls.filter(([path]) => path.startsWith(parent))).toEqual([
+      [parent],
+      [parent],
+    ])
+  } finally {
+    stats.mockRestore()
+  }
+})
+
+test("a file replaced after Git's comparison records its actual kind and never follows a link", async () => {
+  const root = await repository()
+  const path = join(root, "input")
+  const read = checkoutEntryReader(root, new Set())
+  const inspect = () => read("input", 0, new AbortController().signal)
+  await rm(path)
+  expect(await inspect()).toEqual({ path: "input", kind: "missing" })
+  await symlink("absent", path)
+  expect(await inspect()).toEqual(await snapshotEntry(root, "input"))
+  await rm(path)
+  await mkdir(path)
+  expect(await inspect()).toEqual(await snapshotEntry(root, "input"))
+})
+
+test("a failed no-follow open is never accepted as a missing file when the link has changed again", async () => {
+  const root = await repository()
+  const path = join(root, "link")
+  await symlink("input", path)
+  const read = checkoutEntryReader(root, new Set())
+  const stats = spyOn(await import("../src/fsPath.ts"), "lstatIfPresent").mockResolvedValueOnce(
+    undefined,
+  )
+  try {
+    await expect(read("link", 0, new AbortController().signal)).rejects.toMatchObject({
+      code: "ELOOP",
+    })
+    expect(await readFile(path, "utf8")).toBe("original\n")
+  } finally {
+    stats.mockRestore()
+  }
+})

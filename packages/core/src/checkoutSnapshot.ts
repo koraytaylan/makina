@@ -1,23 +1,20 @@
 import { createHash, type Hash, randomUUID } from "node:crypto"
 import { rm } from "node:fs/promises"
 import { join, resolve } from "node:path"
-import { compareCodeUnits } from "./compare.ts"
 import { gitOk, gitStatusWithIndex, stageAll } from "./git.ts"
-import { gitlinkPaths } from "./gitHostArguments.ts"
+import { COMPARED_TAGS, gitlinkPaths } from "./gitHostArguments.ts"
 import { exitFailure } from "./gitProcess.ts"
 import { MAKINA_DIR, statusClean, trackedWorktreePaths } from "./gitStatus.ts"
+import { REGULAR_FILE_MODES } from "./gitTree.ts"
 import { journalTiming } from "./journal.ts"
 import { inPathTree } from "./planPaths.ts"
 import { recordRunWork } from "./runTiming.ts"
-import { mapBounded } from "./sequential.ts"
 import {
-  checkoutEntryReader,
   type EntryVisitor,
-  frameMeasuredEntries,
+  frameEntries,
   frameRecord,
   frameTree,
   type HashSink,
-  SNAPSHOT_HASH_CONCURRENCY,
 } from "./snapshotEntries.ts"
 
 /**
@@ -156,12 +153,20 @@ async function frameSummarized(
     frameRecord(hash, output)
   }
   const trees = new Set([...untracked, ...gitlinkPaths(entries)])
-  const paths = new Set([...trackedWorktreePaths(records), ...untracked])
-  for (const { path } of entries) {
+  const tracked = trackedWorktreePaths(records)
+  const paths = new Set([...tracked.paths, ...untracked])
+  // Only ordinary files Git compared and found unchanged can skip the extra
+  // lstat. The descriptor still supplies the kind, mode and every byte.
+  const needsLstat = new Set([...paths, ...tracked.missing])
+  for (const { path, mode, tag } of entries) {
     paths.add(path)
+    if (!(COMPARED_TAGS.has(tag) && REGULAR_FILE_MODES.has(mode))) {
+      needsLstat.add(path)
+    }
   }
   let bytes = 0
-  await frameEntries(hash, directory, [...paths], {
+  await frameEntries(hash, directory, paths, {
+    needsLstat,
     signal,
     visit: (path, entry) => {
       bytes += entry.bytes ?? 0
@@ -239,24 +244,6 @@ async function untrackedPaths(directory: string): Promise<string[]> {
   )
     .split("\0")
     .filter(Boolean)
-}
-
-/** Frame the count of `paths` and then each path's entry record in sorted order, `visit` seeing each after it. */
-async function frameEntries(
-  hash: HashSink,
-  directory: string,
-  paths: readonly string[],
-  { visit, signal }: { visit: EntryVisitor; signal?: AbortSignal },
-): Promise<void> {
-  const sorted = [...paths].sort(compareCodeUnits)
-  frameRecord(hash, String(sorted.length))
-  const measured = await mapBounded(
-    sorted,
-    SNAPSHOT_HASH_CONCURRENCY,
-    checkoutEntryReader(directory),
-    { parent: signal },
-  )
-  await frameMeasuredEntries(hash, measured, visit, signal)
 }
 
 /** Host-observed checkout identity that a read-only role or a gate sweep must leave untouched. */
