@@ -14,7 +14,7 @@ type OrderedReload = ((options?: { poll?: boolean }) => Promise<void>) & {
 /** What one reload does with its load. */
 interface ReloadSteps<T> {
   /** Reads the snapshot. */
-  load: () => Promise<T>
+  load: (poll: boolean) => Promise<T>
   /** Shows a snapshot newer than every one shown before. */
   publish: (snapshot: T) => void
   /** Shows why a load newer than every one shown before failed. */
@@ -44,7 +44,7 @@ function orderedReload<T>(steps: ReloadSteps<T>): OrderedReload {
     const generation = issued
     inFlight += 1
     try {
-      const snapshot = await steps.load()
+      const snapshot = await steps.load(poll)
       if (!current(generation)) {
         return
       }

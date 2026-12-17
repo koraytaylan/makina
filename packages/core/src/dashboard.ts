@@ -10,7 +10,7 @@ import {
   readPlanFiles,
   startSummaryScan,
 } from "./dashboardFiles.ts"
-import { type BandHistory, bandScan } from "./dashboardHistory.ts"
+import { type BandHistory, bandScan, summaryUnchanged } from "./dashboardHistory.ts"
 import {
   listPlanDirectories,
   UNREADABLE_LEGACY_DRAFTS,
@@ -202,8 +202,24 @@ function planFileSelection(
   return "summary"
 }
 
-async function readRun(root: string, slug: string, staged: boolean, options: PlanReadOptions) {
+async function priorSummary(root: string, slug: string, options: PlanReadOptions) {
   const prior = options.history?.summary(slug)
+  if (
+    prior &&
+    options.live?.detail &&
+    (!prior.summaryOnly ||
+      options.live.taskDetails?.has(slug) ||
+      prior.dependencies ||
+      !options.summaryScan ||
+      !(await summaryUnchanged(planDirPath(root, slug), prior.files, options.summaryScan)))
+  ) {
+    return
+  }
+  return prior
+}
+
+async function readRun(root: string, slug: string, staged: boolean, options: PlanReadOptions) {
+  const prior = await priorSummary(root, slug, options)
   if (prior && !prior.checkpoint && options.history?.absent(slug)) {
     return { prior }
   }
@@ -398,7 +414,7 @@ async function scanPlans(
   root: string,
   repository?: string,
   live?: LivePlanRead,
-  bandAt?: number,
+  passiveAt?: number,
 ): Promise<DashboardPlan[]> {
   const poll = live?.poll
   const checkpoints: CheckpointPoll | undefined = poll && {
@@ -416,7 +432,7 @@ async function scanPlans(
     listPlanDirectories(plansDirPath(root), UNREADABLE_PUBLISHED_PLANS, live?.schedule),
     listPlanDirectories(draftsDir(root), UNREADABLE_LEGACY_DRAFTS),
     readPendingPlanningRecords(root, repository),
-    bandScan(root, bandAt, poll?.history),
+    bandScan(root, passiveAt, poll?.history),
   ])
   const reads = [
     ...published.slugs.map(
@@ -462,7 +478,9 @@ const detailSnapshots = new WeakMap<
  */
 async function loadDashboardPlans(
   root: string,
-  read?: "schedule" | { previous: readonly DashboardPlan[]; taskDetails?: ReadonlySet<string> },
+  read?:
+    | "schedule"
+    | { previous: readonly DashboardPlan[]; taskDetails?: ReadonlySet<string>; passiveAt?: number },
   schedulePoll?: DashboardPlanPoll,
 ): Promise<DashboardPlan[]> {
   if (read === "schedule") {
@@ -473,12 +491,22 @@ async function loadDashboardPlans(
   }
   const previous = detailSnapshots.get(read.previous)
   const detail: DetailPoll = { previous: previous?.documents, current: new Map() }
-  const poll = { checkpoints: previous?.checkpoints, documents: detail.current }
-  const plans = await loadDashboardPlansIn(root, undefined, {
-    detail,
-    poll,
-    taskDetails: read.taskDetails,
-  })
+  const poll = {
+    checkpoints: previous?.checkpoints,
+    documents: detail.current,
+    history: previous?.history,
+  }
+  // Only timer refreshes of a partially open dashboard may reuse collapsed history.
+  const plans = await scanPlans(
+    root,
+    undefined,
+    {
+      detail,
+      poll,
+      taskDetails: read.taskDetails,
+    },
+    read.taskDetails && read.passiveAt,
+  )
   // Before the first navigation the dashboard selects the first row.
   if (read.taskDetails?.size === 0 && plans[0]?.summaryOnly) {
     plans[0] = await readPlan(root, plans[0].slug, false, { live: { detail } })

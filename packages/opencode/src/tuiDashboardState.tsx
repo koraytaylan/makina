@@ -72,10 +72,11 @@ function dashboardReloader(options: DashboardReader): DashboardReload {
   let previous: DashboardPlan[] = []
   return orderedReload({
     // The work never rejects: a tracker that cannot be read is said inside it and the plans stay.
-    load: () =>
+    load: (poll) =>
       Promise.all([
         loadDashboardPlans(props.root, {
           previous,
+          ...(poll && { passiveAt: Date.now() }),
           taskDetails: new Set(options.selection.visible().map((plan) => plan.slug)),
         }),
         loadDashboardWork(props.root, { background: true }),

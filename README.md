@@ -1064,7 +1064,11 @@ while the plan's run, automatic repair or start is live, are never lifted.
 
 `/makina` runs from the same TUI entry using the dashboard session panel
 (`packages/opencode/src/tuiDashboard.tsx`); plan review has no separate full-page route or command.
-Each refresh checks run locks, checkpoints, status and dependencies. For a
+Each refresh checks run locks, checkpoints, status and dependencies.
+On timer refreshes, OpenCode reuses collapsed completed rows while both
+summary files and run state remain unchanged. It checks them in full again
+after 30 seconds, when you select or expand a plan, or on manual refresh.
+Scheduling always reads its own snapshot. For a
 published plan that has landed or has no run yet, the dashboard loads task
 packets and other documents when you select the plan and keeps them up to date
 while it stays selected or expanded. It shows any errors reading those files

@@ -1,8 +1,12 @@
 import { expect, test } from "bun:test"
-import { mkdir, writeFile } from "node:fs/promises"
+import { mkdir, utimes, writeFile } from "node:fs/promises"
 import { join } from "node:path"
 import { CHECKPOINT_FILE, slugDir } from "../src/checkpoint.ts"
-import { type DashboardPlanPoll, loadDashboardPlansIn } from "../src/dashboard.ts"
+import {
+  type DashboardPlanPoll,
+  loadDashboardPlans,
+  loadDashboardPlansIn,
+} from "../src/dashboard.ts"
 import { PLAN_SCOPE_DOCUMENT, PLAN_STATUS_DOCUMENT, planDirPath } from "../src/planPaths.ts"
 import { withDashboardState } from "./dashboardFixtures.ts"
 import { scratchDirectories } from "./execution.ts"
@@ -48,4 +52,34 @@ test("a new checkpoint error and new plans show immediately even during a warm b
     const plans = await loadDashboardPlansIn(root, root, { poll, bandAt: 1 })
     expect(plans).toHaveLength(2)
     expect(plans.find((plan) => plan.slug === SLUG)?.checkpointError).toBeDefined()
+  }))
+
+test("dashboard timer polls reuse only collapsed completed rows until selection or a fresh read", () =>
+  withDashboardState(scratch, "timer", async ({ root }) => {
+    const active = "0002-current"
+    await publish(root, SLUG, "completed")
+    await publish(root, active, "todo")
+    const time = new Date(0)
+    await utimes(join(planDirPath(root, SLUG), PLAN_SCOPE_DOCUMENT), time, time)
+    await utimes(join(planDirPath(root, SLUG), PLAN_STATUS_DOCUMENT), time, time)
+    const taskDetails = new Set([active])
+    const initial = await loadDashboardPlans(root, { previous: [], taskDetails, passiveAt: 0 })
+    const next = await loadDashboardPlans(root, { previous: initial, taskDetails, passiveAt: 1 })
+    expect(next[1]).toBe(initial[1])
+    expect(next[0]).not.toBe(initial[0])
+    await publish(root, SLUG, "todo")
+    const changed = await loadDashboardPlans(root, { previous: next, taskDetails, passiveAt: 2 })
+    expect(changed[1]?.status).toBe("todo")
+    expect((await loadDashboardPlans(root, "schedule"))[1]?.status).toBe("todo")
+    expect((await loadDashboardPlans(root, { previous: next, taskDetails }))[1]?.status).toBe(
+      "todo",
+    )
+    expect(
+      (await loadDashboardPlans(root, { previous: next, taskDetails, passiveAt: LATER }))[1]
+        ?.status,
+    ).toBe("todo")
+    taskDetails.add(SLUG)
+    const selected = await loadDashboardPlans(root, { previous: next, taskDetails, passiveAt: 2 })
+    expect(selected[1]?.status).toBe("todo")
+    expect(selected[1]?.summaryOnly).toBeUndefined()
   }))

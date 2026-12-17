@@ -1,8 +1,14 @@
 import { readdir } from "node:fs/promises"
+import { join } from "node:path"
 import { factoryDir } from "./checkpoint.ts"
-import { MAX_CACHED_DOCUMENTS } from "./dashboardFiles.ts"
-import type { DashboardPlan } from "./dashboardTypes.ts"
+import {
+  cacheableSignature,
+  MAX_CACHED_DOCUMENTS,
+  type startSummaryScan,
+} from "./dashboardFiles.ts"
+import type { DashboardFile, DashboardPlan } from "./dashboardTypes.ts"
 import { unlessMissing } from "./fsPath.ts"
+import { PLAN_SCOPE_DOCUMENT, PLAN_STATUS_DOCUMENT } from "./planPaths.ts"
 
 /** Only passive progress displays reuse completed summaries. No decision to run uses this index. */
 interface BandHistory {
@@ -59,5 +65,29 @@ async function bandScan(root: string, now?: number, previous?: BandHistory) {
   }
 }
 
+/** Reuse a collapsed summary only while both source files still match the displayed bytes. */
+async function summaryUnchanged(
+  dir: string,
+  files: readonly DashboardFile[],
+  scan: ReturnType<typeof startSummaryScan>,
+): Promise<boolean> {
+  const matches = await Promise.all(
+    [PLAN_SCOPE_DOCUMENT, PLAN_STATUS_DOCUMENT].map(async (name) => {
+      const path = join(dir, name)
+      const cached = scan.get(path)
+      if (
+        !cached ||
+        cached.content !== files.find((file) => file.path === name)?.content ||
+        cached.signature !== (await cacheableSignature(path))
+      ) {
+        return false
+      }
+      scan.keep(path, cached)
+      return true
+    }),
+  )
+  return matches.every(Boolean)
+}
+
 export type { BandHistory }
-export { bandScan }
+export { bandScan, summaryUnchanged }
