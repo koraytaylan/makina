@@ -82,6 +82,8 @@ test("findRequest answers the lowest open iid of the branch from the project its
       state: "opened",
       [SOURCE_BRANCH_KEY]: "plan/one",
     })
+    const release = gitlab.addMergeRequest({ sourceBranch: "plan/one", targetBranch: "release" })
+    expect((await forge.findRequest("plan/one", undefined, "release"))?.number).toBe(release)
   })
 })
 

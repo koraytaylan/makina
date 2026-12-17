@@ -115,7 +115,7 @@ test(
     )
     expect(await stopState(fixture)).toEqual(stoppedWith(cause))
     expect(await remoteRef(fixture.remote, `refs/heads/${DELIVERY_BRANCH}`)).toBe(foreign)
-    expect(github.requests).toEqual([])
+    expect(github.requests.map(({ method }) => method)).toEqual(["GET"])
   }),
 )
 

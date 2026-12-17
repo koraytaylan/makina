@@ -11,6 +11,7 @@ import { deliveryStep, type FaultScene } from "./deliveryFaults.ts"
 import { type DeliveryRecord, sameRequest } from "./deliveryRecord.ts"
 import {
   type DeliveredRequest,
+  existingRequest,
   FAULT_STOP,
   findOrOpenRequest,
   recordedRequest,
@@ -127,6 +128,7 @@ async function publishPlan(
     const remoteBase = await fetchRemoteCommit(root, service.fetchUrl, baseRef, signal)
     return commitsAhead(root, remoteBase, checkpoint.base)
   })
+  const existing = await existingRequest(forge, recorded, known, signal)
   await deliveryStep("push", known, () =>
     pushCommit(root, { url: service.pushUrl, commit: head, branch: planBranch }, signal),
   )
@@ -138,9 +140,7 @@ async function publishPlan(
     state,
     item: await requestItem(deps),
   })
-  const delivered = await deliveryStep("request", known, () =>
-    findOrOpenRequest(forge, recorded, draft, signal),
-  )
+  const delivered = await findOrOpenRequest(forge, existing, draft, { scene: known, signal })
   return { service, delivered, carried, remote: scene.remote }
 }
 

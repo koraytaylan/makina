@@ -38,7 +38,7 @@ test("an open pull request with no review asking for changes is open and keeps t
       body: "CI passed",
       at: "2026-02-01T00:00:00Z",
     })
-    expect(await lookAtDelivery(forge, record(number, request.url, "github"))).toEqual({
+    expect(await lookAtDelivery(forge, record(number, request.url, "github"), "main")).toEqual({
       kind: "open",
       request,
       cursor: "2026-02-01T00:00:00Z",
@@ -49,7 +49,7 @@ test("an open pull request with no review asking for changes is open and keeps t
       body: "Looks fine so far",
       at: "2026-02-01T01:00:00Z",
     })
-    expect(await lookAtDelivery(forge, record(number, request.url, "github"))).toEqual({
+    expect(await lookAtDelivery(forge, record(number, request.url, "github"), "main")).toEqual({
       kind: "open",
       request,
     })
@@ -63,7 +63,7 @@ test("a trusted review asking for changes after the cursor is a change request w
     const forge = githubForge(github.connection, FAST_LIMITS)
     github.submitReview(number, { author: ANA, state: "CHANGES_REQUESTED", body: "Rename it" })
     const delivery = record(number, (await forge.readRequest(number)).url, "github")
-    const look = await lookAtDelivery(forge, delivery)
+    const look = await lookAtDelivery(forge, delivery, "main")
     expect(look.kind).toBe("changes")
     expect(look.kind === "changes" && look.feedback.notes.map((note) => note.body)).toEqual([
       "Rename it",
@@ -81,7 +81,7 @@ test("the notes the record says were posted on the request are no feedback of th
     github.submitReview(number, { author: ANA, state: "CHANGES_REQUESTED", body: "Rename it" })
     const delivery = record(number, (await forge.readRequest(number)).url, "github")
     const notes = async (read: DeliveryRecord) => {
-      const look = await lookAtDelivery(forge, read)
+      const look = await lookAtDelivery(forge, read, "main")
       return look.kind === "changes" && look.feedback.notes.map((note) => note.body)
     }
     expect(await notes(delivery)).toEqual(["The feedback is answered.", "Rename it"])
@@ -102,9 +102,9 @@ test("the delivery's feedback cursor is what the look reads after", async () => 
     })
     const delivery = record(number, (await forge.readRequest(number)).url, "github")
     const handled = { ...delivery, feedbackCursor: "2026-02-01T00:00:00Z" }
-    expect((await lookAtDelivery(forge, handled)).kind).toBe("open")
+    expect((await lookAtDelivery(forge, handled, "main")).kind).toBe("open")
     const earlier = { ...delivery, feedbackCursor: "2026-01-31T00:00:00Z" }
-    expect((await lookAtDelivery(forge, earlier)).kind).toBe("changes")
+    expect((await lookAtDelivery(forge, earlier, "main")).kind).toBe("changes")
   })
 })
 
@@ -117,10 +117,18 @@ test("merged and closed pull requests are read without asking for feedback", asy
     const closed = github.openPullRequest({ branch: "plan/0002-other" })
     github.close(closed)
     const forge = githubForge(github.connection, FAST_LIMITS)
-    const mergedLook = await lookAtDelivery(forge, record(merged, "https://x.invalid/1", "github"))
+    const mergedLook = await lookAtDelivery(
+      forge,
+      record(merged, "https://x.invalid/1", "github"),
+      "main",
+    )
     expect(mergedLook.kind).toBe("merged")
     expect(mergedLook.request.merged).toBe(MERGED)
-    const closedLook = await lookAtDelivery(forge, record(closed, "https://x.invalid/2", "github"))
+    const closedLook = await lookAtDelivery(
+      forge,
+      record(closed, "https://x.invalid/2", "github"),
+      "main",
+    )
     expect(closedLook.kind).toBe("closed")
     expect(github.requests.some((request) => request.path.endsWith("/reviews"))).toBe(false)
   })
@@ -130,7 +138,7 @@ test("a forge failure reaches the caller as the adapter's own error", async () =
   await withFakeGithub({ repository: "acme/widgets", token: TOKEN }, async (github) => {
     const forge = githubForge({ ...github.connection, token: "wrong-token" }, FAST_LIMITS)
     const error = await rejectionOf(
-      lookAtDelivery(forge, record(1, "https://x.invalid/1", "github")),
+      lookAtDelivery(forge, record(1, "https://x.invalid/1", "github"), "main"),
       "look",
     )
     expect(error).toBeInstanceOf(HttpRequestError)
@@ -150,7 +158,7 @@ test("a GitLab merge request is open, has changes requested, is merged or is clo
     const closed = gitlab.addMergeRequest({ sourceBranch: "plan/d", sha: HEAD })
     gitlab.close(closed)
     const look = (number: number) =>
-      lookAtDelivery(forge, record(number, "https://x.invalid", "gitlab"))
+      lookAtDelivery(forge, record(number, "https://x.invalid", "gitlab"), "main")
     expect((await look(open)).kind).toBe("open")
     expect((await look(asked)).kind).toBe("changes")
     expect((await look(merged)).request.merged).toBe(MERGED)
@@ -162,7 +170,7 @@ test("an unknown GitLab merge request reaches the caller as the adapter's own er
   await withFakeGitlab({ project: "group/name", token: TOKEN }, async (gitlab) => {
     const forge = gitlabForge(gitlab.connection, FAKE_GITLAB_LIMITS)
     const missing = await rejectionOf(
-      lookAtDelivery(forge, record(UNKNOWN_IID, "https://x.invalid", "gitlab")),
+      lookAtDelivery(forge, record(UNKNOWN_IID, "https://x.invalid", "gitlab"), "main"),
       "look",
     )
     expect((missing as HttpRequestError).status).toBe(NOT_FOUND)
@@ -179,7 +187,7 @@ test("after a round, a new review and conversation comment at the same second ap
     const delivery = record(number, "https://x.invalid/1", "github")
     github.submitReview(number, { ...review, body: "First" })
     const answered = async (expected: string[]) => {
-      const look = await lookAtDelivery(forge, delivery)
+      const look = await lookAtDelivery(forge, delivery, "main")
       if (look.kind !== "changes") {
         throw new Error("expected a feedback round")
       }
@@ -191,9 +199,23 @@ test("after a round, a new review and conversation comment at the same second ap
     github.submitReview(number, { ...review, body: "Second" })
     github.addComment(number, { author: ANA, at, body: "Follow-up" })
     await answered(["Follow-up", "Second"])
-    expect((await lookAtDelivery(forge, delivery)).kind).toBe("open")
+    expect((await lookAtDelivery(forge, delivery, "main")).kind).toBe("open")
     expect(github.requests.some((request) => request.query.since === "2026-02-01T09:59:59Z")).toBe(
       true,
     )
+  })
+})
+
+test("a retargeted open request is refused before any feedback is read", async () => {
+  await withFakeGithub({ repository: "acme/widgets", token: TOKEN }, async (github) => {
+    github.pushBranch(BRANCH, HEAD)
+    const number = github.openPullRequest({ branch: BRANCH, base: "release" })
+    const forge = githubForge(github.connection, FAST_LIMITS)
+    const delivery = record(number, "https://x.invalid", "github")
+    await expect(lookAtDelivery(forge, delivery, "main")).rejects.toThrow(
+      "request 1 targets release instead of main",
+    )
+    expect(github.requests.map(({ method }) => method)).toEqual(["GET"])
+    expect(delivery.rounds).toBe(0)
   })
 })

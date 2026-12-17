@@ -1,6 +1,6 @@
 /** The forge port for GitLab merge requests, over GitLab's REST API v4 and the bounded HTTP client. */
 import { SOURCE_BRANCH_KEY, TARGET_BRANCH_KEY } from "./externalKeys.ts"
-import type { ChangeRequest, Forge, RequestDraft } from "./forge.ts"
+import { type ChangeRequest, type Forge, preferredRequest, type RequestDraft } from "./forge.ts"
 import {
   fromProjectItself,
   type GitlabCall,
@@ -22,20 +22,19 @@ const CONFLICT_STATUS = 409
 /** The title prefix GitLab reads as a draft merge request. */
 const DRAFT_PREFIX = "Draft: "
 
-/** The open merge request of `branch` whose source is the project itself, the lowest iid when several are. */
-async function findRequest(call: GitlabCall, branch: string): Promise<ChangeRequest | undefined> {
+/** The open merge request of `branch` whose source is the project itself, preferring the intended target. */
+async function findRequest(
+  call: GitlabCall,
+  branch: string,
+  base?: string,
+): Promise<ChangeRequest | undefined> {
   const subject = `the open merge requests of the branch ${branch}`
   const query = { state: "opened", [SOURCE_BRANCH_KEY]: branch }
   const entries = await gitlabList(call, "/merge_requests", query, subject)
   const requests = entries
     .filter((entry) => fromProjectItself(entry, subject))
     .map((entry) => parseMergeRequest(entry, subject))
-  return requests.reduce<ChangeRequest | undefined>((lowest, request) => {
-    if (lowest === undefined || request.number < lowest.number) {
-      return request
-    }
-    return lowest
-  }, undefined)
+  return preferredRequest(requests, base)
 }
 
 /** Open a merge request for `draft`, or answer the open one of its branch when GitLab refuses a second. */
@@ -58,7 +57,7 @@ async function openRequest(call: GitlabCall, draft: RequestDraft): Promise<Chang
     if (!(error instanceof HttpRequestError && error.status === CONFLICT_STATUS)) {
       throw error
     }
-    const existing = await findRequest(call, branch)
+    const existing = await findRequest(call, branch, base)
     if (existing === undefined) {
       throw error
     }
@@ -90,7 +89,7 @@ function gitlabForge(connection: GitlabConnection, limits?: HttpLimits): Forge {
   return {
     name: "GitLab",
     requestNoun: "merge request",
-    findRequest: (branch, signal) => findRequest(reach(signal), branch),
+    findRequest: (branch, signal, base) => findRequest(reach(signal), branch, base),
     openRequest: (draft, signal) => openRequest(reach(signal), draft),
     readRequest: (number, signal) => readRequest(reach(signal), number),
     feedback: (number, past, signal) => gitlabFeedback(reach(signal), number, past),

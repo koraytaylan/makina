@@ -4,15 +4,25 @@ import { writeFile } from "node:fs/promises"
 import { join } from "node:path"
 import { MAX_REQUEST_BODY_CHARACTERS, requestDraft } from "../src/deliveryRequest.ts"
 import type { FactoryExecutionState } from "../src/factoryTypes.ts"
+import { gitOk } from "../src/git.ts"
 import type { Plan, Task } from "../src/types.ts"
 import { parsedLines } from "./configRefusal.ts"
+import { withEnv } from "./env.ts"
 import {
   BASE_BRANCH_LINE,
   DELIVERY_BRANCH,
   DELIVERY_PLAN_DIR,
   DELIVERY_SLUG,
   deliveryFixture,
+  deliveryLines,
+  githubDelivery,
+  REPOSITORY,
+  TOKEN,
+  TOKEN_VARIABLE,
 } from "./factoryDeliveryFixture.ts"
+import { withFakeGithub } from "./fakeGithub.ts"
+import { withFakeGitlab } from "./fakeGitlab.ts"
+import { remoteRef } from "./gitRemoteFixtures.ts"
 
 /** A character no forge shows, which keeps what follows it from being read as a name or a reference. */
 const ZW = "\u200B"
@@ -211,4 +221,62 @@ test("a body too long for a forge loses the middle of its tasks, never a part of
   expect(long.body).toEndWith(
     "\n\nThis request was opened by an automated run of the plan; it lands on the base branch when it is merged.",
   )
+})
+
+test.each(["recorded", "discovered"])(
+  "a %s request targeting another base stops delivery before the push",
+  async (kind) => {
+    const fixture = await deliveryFixture()
+    await withFakeGithub(
+      { repository: REPOSITORY, token: TOKEN, bareRepository: fixture.remote.remote },
+      (github) =>
+        withEnv({ [TOKEN_VARIABLE]: TOKEN }, async () => {
+          const config = githubDelivery(github.url)
+          await fixture.deliver(config)
+          github.retarget(1, "release")
+          if (kind === "discovered") {
+            fixture.checkpoint.delivery = undefined
+          }
+          const ref = `refs/heads/${DELIVERY_BRANCH}`
+          await gitOk(fixture.remote.remote, ["update-ref", ref, fixture.remoteBase])
+          const report = await fixture.deliver(config)
+          expect(report).toContain("request 1 targets release instead of main")
+          expect(await remoteRef(fixture.remote, ref)).toBe(fixture.remoteBase)
+          expect(await fixture.saved()).toMatchObject({ phase: "stopped" })
+          expect(() => github.pullRequest(2)).toThrow()
+        }),
+    )
+  },
+)
+
+test.each([
+  ["closed", "request 1 was closed during delivery"],
+  ["retargeted", "request 1 targets release instead of main"],
+])("a request %s during publication cannot enter review", async (change, cause) => {
+  const fixture = await deliveryFixture()
+  await withFakeGitlab({ project: "group/widgets", token: TOKEN }, async (gitlab) => {
+    const config = parsedLines(
+      BASE_BRANCH_LINE,
+      "[gitlab]",
+      `token_env = "${TOKEN_VARIABLE}"`,
+      `api_url = "${gitlab.url}"`,
+      'project = "group/widgets"',
+      ...deliveryLines().map((line) => line.replace('"github"', '"gitlab"')),
+    )
+    if (change === "closed") {
+      gitlab.addMergeRequest({ sourceBranch: DELIVERY_BRANCH })
+    }
+    gitlab.intercept(({ method, path }) => {
+      if (method === "POST" && path.endsWith("/merge_requests")) {
+        gitlab.addMergeRequest({ sourceBranch: DELIVERY_BRANCH, targetBranch: "release" })
+      }
+      if (path.endsWith("/merge_requests/1")) {
+        gitlab.close(1)
+      }
+    })
+    const report = await withEnv({ [TOKEN_VARIABLE]: TOKEN }, () => fixture.deliver(config))
+    expect(report).toContain(cause)
+    expect(await fixture.saved()).toMatchObject({ phase: "stopped" })
+    expect(await fixture.saved()).not.toHaveProperty("delivery")
+  })
 })

@@ -14,7 +14,13 @@ import {
 import { azureFeedback, postedCommentId, trustedReviewers } from "./azureFeedback.ts"
 import { asRefusal } from "./errorMessage.ts"
 import { excerpt } from "./excerpt.ts"
-import type { ChangeRequest, Forge, RequestDraft, RequestState } from "./forge.ts"
+import {
+  type ChangeRequest,
+  type Forge,
+  preferredRequest,
+  type RequestDraft,
+  type RequestState,
+} from "./forge.ts"
 import { BRANCH_REF_PREFIX, OBJECT_ID_PATTERN } from "./gitRepository.ts"
 import type { HttpLimits } from "./httpClient.ts"
 import { HttpRequestError } from "./httpRequestError.ts"
@@ -175,10 +181,11 @@ function fromFork(value: unknown, subject: string): boolean {
   return value.forkSource !== undefined && value.forkSource !== null
 }
 
-/** The active pull request of `branch` whose source is the repository itself, the lowest number when several are. */
+/** The active pull request of `branch` whose source is the repository itself, preferring the intended target. */
 async function findRequest(
   call: AzureCall<AzureRepositoryConnection>,
   branch: string,
+  base?: string,
 ): Promise<ChangeRequest | undefined> {
   const subject = `the active pull requests of the branch ${branch}`
   const ref = `${BRANCH_REF_PREFIX}${branch}`
@@ -192,12 +199,7 @@ async function findRequest(
     .filter((entry) => !fromFork(entry, subject))
     .map((entry) => describeRequest(entry, subject, call.connection))
     .filter((request) => request.sourceRef === ref)
-  const lowest = requests.reduce<DescribedRequest | undefined>((found, request) => {
-    if (found === undefined || request.number < found.number) {
-      return request
-    }
-    return found
-  }, undefined)
+  const lowest = preferredRequest(requests, base)
   if (lowest === undefined) {
     return undefined
   }
@@ -224,7 +226,7 @@ async function openRequest(
     if (!(error instanceof HttpRequestError && error.status === CONFLICT_STATUS)) {
       throw error
     }
-    const existing = await findRequest(call, branch)
+    const existing = await findRequest(call, branch, base)
     if (existing === undefined) {
       throw error
     }
@@ -289,7 +291,7 @@ function azureForge(
   return {
     name: "Azure DevOps",
     requestNoun: "pull request",
-    findRequest: (branch, signal) => findRequest(reach(signal), branch),
+    findRequest: (branch, signal, base) => findRequest(reach(signal), branch, base),
     openRequest: (draft, signal) => openRequest(reach(signal), draft),
     readRequest: (number, signal) => readRequest(reach(signal), number),
     feedback: (number, read, signal) => azureFeedback(reach(signal), trusted, number, read),

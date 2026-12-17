@@ -225,7 +225,8 @@ function withRequestLook<T>(
 ): Promise<T | DeliveryReport> {
   return withRequestOperation(deps, checkpoint, {
     ...handlers,
-    read: (service) => lookAtDelivery(service.forge, checkpoint.delivery, deps.signal),
+    read: (service) =>
+      lookAtDelivery(service.forge, checkpoint.delivery, deps.config.baseBranch, deps.signal),
   })
 }
 

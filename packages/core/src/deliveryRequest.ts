@@ -6,6 +6,9 @@ import { readFile } from "node:fs/promises"
 import { join } from "node:path"
 import type { Checkpoint } from "./checkpointTypes.ts"
 import { countOf } from "./countText.ts"
+import { DeliveryFaultError } from "./deliveryFaultError.ts"
+import { deliveryStep, type FaultScene } from "./deliveryFaults.ts"
+import { assertRequestTarget } from "./deliveryLook.ts"
 import type { DeliveryRecord } from "./deliveryRecord.ts"
 import { closedRequestStop } from "./deliverySettlement.ts"
 import { errorMessage } from "./errorMessage.ts"
@@ -265,32 +268,50 @@ function unpublished(
   return { cause, stop: { situation: "", kept, closed: true } }
 }
 
-/**
- * The open request of the plan branch: `recorded`, the one the checkpoint records as
- * {@link recordedRequest} read it, while it is open, else the open one the forge has for the
- * branch, else a new one. A recorded request that was closed is never reused. The caller stops
- * before it pushes when the recorded request merged, so none is opened beside a merged one, and
- * when it was closed and its record does not say that close was seen, so none replaces a closed
- * request before anyone was told.
- */
-async function findOrOpenRequest(
+/** Check the destination before updating a branch that may already have a request. */
+async function existingRequest(
   forge: Forge,
   recorded: ChangeRequest | undefined,
-  draft: RequestDraft,
+  scene: FaultScene,
   signal: AbortSignal | undefined,
+): Promise<ChangeRequest | undefined> {
+  let existing = recorded
+  if (existing?.state !== "open") {
+    existing = await deliveryStep("request", scene, () =>
+      forge.findRequest(scene.branch, signal, scene.baseBranch),
+    )
+  }
+  if (existing !== undefined) {
+    assertRequestTarget(existing, scene.baseBranch)
+  }
+  return existing
+}
+
+/** Recheck a reused request after pushing. A create conflict may also return an existing request. */
+async function findOrOpenRequest(
+  forge: Forge,
+  existing: ChangeRequest | undefined,
+  draft: RequestDraft,
+  { scene, signal }: { scene: FaultScene; signal: AbortSignal | undefined },
 ): Promise<DeliveredRequest> {
-  if (recorded?.state === "open") {
-    return { request: recorded, existed: true }
+  const request = await deliveryStep("request", scene, () => {
+    if (existing !== undefined) {
+      return forge.readRequest(existing.number, signal)
+    }
+    return forge.openRequest(draft, signal)
+  })
+  assertRequestTarget(request, draft.base)
+  if (request.state !== "open") {
+    throw new DeliveryFaultError(
+      `request ${request.number} was ${request.state} during delivery. Check the request before continuing`,
+    )
   }
-  const found = await forge.findRequest(draft.branch, signal)
-  if (found !== undefined) {
-    return { request: found, existed: true }
-  }
-  return { request: await forge.openRequest(draft, signal), existed: false }
+  return { request, existed: existing !== undefined }
 }
 
 export type { DeliveredRequest, DeliveryStop, Unpublished }
 export {
+  existingRequest,
   FAULT_STOP,
   findOrOpenRequest,
   MAX_REQUEST_BODY_CHARACTERS,

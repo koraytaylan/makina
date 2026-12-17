@@ -2834,16 +2834,20 @@ gates passed and the plan's completion is recorded there, makina:
    push;
 3. fetches the remote's base branch, to count the commits of the run's base
    that the remote does not have yet;
-4. pushes exactly that commit to the remote named by `delivery.remote` as the
-   plan branch (`plan/<slug>`);
-5. finds the pull request (GitHub, Azure DevOps) or merge request (GitLab) open from that
+4. looks for an open request from the plan branch, preferring the lowest
+   request number targeting the configured base. A recorded open request takes
+   precedence. If the selected request targets another branch, delivery stops
+   before pushing and names both branches. Otherwise it pushes the accepted
+   commit to the remote named by `delivery.remote` as the plan branch (`plan/<slug>`);
+5. rechecks the pull request (GitHub, Azure DevOps) or merge request (GitLab) open from that
    branch, or opens one against the base branch, titled like the local
    landing's commit, its body naming the plan, the landed tasks, the gated
    tasks skipped and the final plan gates passed, each gate's name and command
    as code on one line (no `@name`, `#12`, `!12` or `GH-12` in a plan's or a
    task's title notifies, links or closes anything), and a draft when
    `delivery.draft = true`;
-6. saves the run in `review` with the request's number, URL, branch and head;
+6. confirms the returned request is open against the configured base, then
+   saves the run in `review` with its number, URL, branch and head;
 7. removes the plan's checkout and its build output, and reports
    `delivered: plan <slug> — ...; it lands on <base> when the request is
    merged`.
@@ -2929,8 +2933,9 @@ the base checkout left the judged commit while it was moved. A forge or a remote
 reached during the look is reported as a refusal that names it, never as an
 outcome of the run. A plugin reload never resumes a run in review.
 
-**Feedback rounds.** A reviewer counts when the forge says they may write to
-the repository: on GitHub, the latest decisive review of an owner, a member or
+**Feedback rounds.** If an open request changes target, makina refuses to read
+feedback until the request targets the configured base again. A reviewer
+counts when the forge says they may write to the repository: on GitHub, the latest decisive review of an owner, a member or
 a collaborator with write or admin access asks for changes (one who may only
 read does not count, nor does a bot); on GitLab, an active member at Developer
 or above left a discussion unresolved; on Azure DevOps, which cannot say who

@@ -1,6 +1,12 @@
 /** The GitHub forge: a repository's pull requests over GitHub's REST API. */
 import { HTML_URL_KEY, MERGE_COMMIT_SHA_KEY } from "./externalKeys.ts"
-import type { ChangeRequest, Forge, RequestDraft, RequestState } from "./forge.ts"
+import {
+  type ChangeRequest,
+  type Forge,
+  preferredRequest,
+  type RequestDraft,
+  type RequestState,
+} from "./forge.ts"
 import { commentNoteId, githubFeedback } from "./forgeGithubFeedback.ts"
 import {
   type GithubApi,
@@ -92,22 +98,18 @@ function requestState(state: "open" | "closed", merged: boolean): RequestState {
   return state
 }
 
-/** The open pull request whose head is `branch` of this repository, the lowest number when several are. */
+/** The open pull request whose head is `branch` of this repository, preferring the intended target. */
 async function findPullRequest(
   api: GithubApi,
   branch: string,
   signal: AbortSignal | undefined,
+  base?: string,
 ): Promise<ChangeRequest | undefined> {
   const subject = `the open pull requests of branch ${branch}`
   const query = { state: "open", head: `${api.owner}:${branch}` }
   const { items } = await api.list("/pulls", query, subject, signal)
   const requests = items.map((item) => listedPullRequest(item, subject))
-  return requests.reduce<ChangeRequest | undefined>((lowest, request) => {
-    if (lowest === undefined || request.number < lowest.number) {
-      return request
-    }
-    return lowest
-  }, undefined)
+  return preferredRequest(requests, base)
 }
 
 /**
@@ -133,7 +135,7 @@ async function openPullRequest(
     if (!(error instanceof HttpRequestError && error.status === UNPROCESSABLE_CONTENT)) {
       throw error
     }
-    const open = await findPullRequest(api, draft.branch, signal)
+    const open = await findPullRequest(api, draft.branch, signal, draft.base)
     if (open === undefined) {
       throw error
     }
@@ -147,7 +149,7 @@ function githubForge(connection: GithubConnection, limits?: HttpLimits): Forge {
   return {
     name: "GitHub",
     requestNoun: PULL_REQUEST_NOUN,
-    findRequest: (branch, signal) => findPullRequest(api, branch, signal),
+    findRequest: (branch, signal, base) => findPullRequest(api, branch, signal, base),
     openRequest: (draft, signal) => openPullRequest(api, draft, signal),
     readRequest: async (number, signal) => {
       const valid = githubNumber(number, PULL_REQUEST_NOUN)

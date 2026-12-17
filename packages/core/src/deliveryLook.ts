@@ -1,4 +1,5 @@
 /** One look at a delivered request: where it stands on its forge, read without a lock, a role or a change. */
+import { DeliveryFaultError } from "./deliveryFaultError.ts"
 import type { DeliveryRecord } from "./deliveryRecord.ts"
 import type { ChangeRequest, Forge, ReviewFeedback } from "./forge.ts"
 
@@ -17,15 +18,24 @@ type DeliveryLook =
   /** Closed without being merged. */
   | { kind: "closed"; request: ChangeRequest }
 
+function assertRequestTarget(request: ChangeRequest, base: string): void {
+  if (request.target !== base) {
+    throw new DeliveryFaultError(
+      `request ${request.number} targets ${request.target} instead of ${base}. Retarget the request to ${base} before continuing`,
+    )
+  }
+}
+
 /**
  * Read the delivered request and, while it is open, its trusted feedback after
  * `delivery.feedbackCursor`, without the notes `delivery.posted` names, which makina posted itself.
  * It takes no lock, starts no role and changes nothing.
- * @throws {Error} The forge adapter's own failure, unchanged.
+ * @throws {Error} A mismatched open target or the forge adapter's own failure.
  */
 async function lookAtDelivery(
   forge: Forge,
   delivery: DeliveryRecord,
+  base: string,
   signal?: AbortSignal,
 ): Promise<DeliveryLook> {
   const request = await forge.readRequest(delivery.number, signal)
@@ -35,6 +45,7 @@ async function lookAtDelivery(
   if (request.state === "closed") {
     return { kind: "closed", request }
   }
+  assertRequestTarget(request, base)
   const past = {
     after: delivery.feedbackCursor,
     answered: delivery.answered,
@@ -57,4 +68,4 @@ async function lookAtDelivery(
 }
 
 export type { DeliveryLook }
-export { lookAtDelivery }
+export { assertRequestTarget, lookAtDelivery }

@@ -108,6 +108,8 @@ test("findRequest answers undefined with no open pull request, and the lowest nu
     expect(found?.state).toBe("open")
     expect(found?.head).toBe(HEAD)
     expect(found?.target).toBe("main")
+    const release = github.openPullRequest({ branch: BRANCH, base: "release" })
+    expect((await forge.findRequest(BRANCH, undefined, "release"))?.number).toBe(release)
   })
 })
 

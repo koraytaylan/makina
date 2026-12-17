@@ -81,8 +81,7 @@ test("findRequest answers the lowest active id of the branch from the repository
     azure.addPullRequest({ sourceBranch: "plan/one", fork: true })
     azure.addPullRequest({ sourceBranch: "plan/one", status: "abandoned" })
     const lower = azure.addPullRequest({ sourceBranch: "plan/one" })
-    azure.addPullRequest({ sourceBranch: "plan/one" })
-    azure.addPullRequest({ sourceBranch: "plan/other" })
+    const release = azure.addPullRequest({ sourceBranch: "plan/one", targetBranch: "release" })
     const found = await forge.findRequest("plan/one")
     expect(found).toEqual({
       number: lower,
@@ -95,6 +94,7 @@ test("findRequest answers the lowest active id of the branch from the repository
       "searchCriteria.status": "active",
       "searchCriteria.sourceRefName": "refs/heads/plan/one",
     })
+    expect((await forge.findRequest("plan/one", undefined, "release"))?.number).toBe(release)
   })
 })
 

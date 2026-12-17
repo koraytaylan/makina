@@ -87,8 +87,12 @@ interface Forge {
   readonly name: "GitHub" | "GitLab" | "Azure DevOps"
   /** What this forge calls a request, in a sentence: "pull request" or "merge request". */
   readonly requestNoun: string
-  /** The open request whose head is `branch` on this repository, or undefined when there is none. */
-  readonly findRequest: (branch: string, signal?: AbortSignal) => Promise<ChangeRequest | undefined>
+  /** Prefer a request to the intended base. Return a conflicting one when it is the only choice so delivery can refuse it. */
+  readonly findRequest: (
+    branch: string,
+    signal?: AbortSignal,
+    base?: string,
+  ) => Promise<ChangeRequest | undefined>
   readonly openRequest: (draft: RequestDraft, signal?: AbortSignal) => Promise<ChangeRequest>
   readonly readRequest: (number: number, signal?: AbortSignal) => Promise<ChangeRequest>
   /** The trusted feedback recorded after `read.after`, without the notes `read.own` names. */
@@ -114,4 +118,23 @@ export type {
   RequestState,
   ReviewFeedback,
   ReviewNote,
+}
+
+/** Lowest number on the intended target, falling back to the lowest conflicting request. */
+export function preferredRequest<T extends Pick<ChangeRequest, "number" | "target">>(
+  requests: readonly T[],
+  base?: string,
+): T | undefined {
+  let best: T | undefined
+  for (const request of requests) {
+    if (best === undefined || (request.target === base && best.target !== base)) {
+      best = request
+    } else if (
+      (request.target === base) === (best.target === base) &&
+      request.number < best.number
+    ) {
+      best = request
+    }
+  }
+  return best
 }
