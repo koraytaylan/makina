@@ -148,13 +148,14 @@ function deliverResumedReport(
   input: ResumeInput,
   dependencies: RunDependencies,
   outcome: Promise<string>,
-  prior: Pick<AutoResumeMarker, "attempts" | "auto"> & {
+  prior: AutoResumeMarker & {
     readonly onRepairLockAcquired?: () => void
   },
 ): void {
   const supervision = {
     ...input,
     ...autoModeField(prior.auto),
+    repairBudget: prior.repairBudget,
     ...(prior.onRepairLockAcquired !== undefined && {
       onRepairLockAcquired: prior.onRepairLockAcquired,
     }),
@@ -168,7 +169,7 @@ function resumeFailedRepair(
   input: ResumeInput,
   checkpoint: ResumableCheckpoint,
   dependencies: RunDependencies,
-  prior: Pick<AutoResumeMarker, "attempts" | "auto">,
+  prior: AutoResumeMarker,
 ): "started" {
   deliverResumedReport(input, dependencies, Promise.resolve(failedRunReport(checkpoint)), {
     ...prior,
@@ -218,10 +219,10 @@ async function handleRefusedResume(
 async function startResumedRun(
   input: ResumeInput,
   checkpoint: ResumableCheckpoint,
-  prior: Pick<AutoResumeMarker, "attempts" | "auto">,
+  prior: AutoResumeMarker,
 ): Promise<Extract<ResumeOutcome, "started" | "refused" | "abandoned">> {
   const { api, log, root, slug, toolCalling, onTaskStage } = input
-  const { attempts: priorAttempts, auto } = prior
+  const { attempts: priorAttempts, auto, repairBudget } = prior
   const { [INVOKING_SESSION_ID_KEY]: invokingSessionId } = checkpoint
   const hosted = { api, log, root, toolCalling, onTaskStage, unattended: true }
   await announceResume(api, invokingSessionId, slug)
@@ -238,6 +239,7 @@ async function startResumedRun(
     priorAttempts,
     dependencies,
     auto,
+    repairBudget,
   })
   if (admission.kind === "failed") {
     throw admission.error
@@ -256,7 +258,7 @@ async function startResumedRun(
     const ending = repairRefusedAdmission(
       dependencies,
       admission.message,
-      { ...input, ...autoModeField(auto) },
+      { ...input, ...autoModeField(auto), repairBudget },
       priorAttempts,
     )
     continueAutoModeIfNeeded(input, dependencies, ending, auto)

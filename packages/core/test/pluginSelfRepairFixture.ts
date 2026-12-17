@@ -1,11 +1,15 @@
 /** The fixture plan of the automatic-repair suites: its run dependencies, and a supervision whose every repair is scripted. */
 
+import { noop } from "../src/noop.ts"
 import { planRecordDir } from "../src/planPaths.ts"
-import type { RunDependencies, RunSupervision } from "../src/pluginContract.ts"
+import { DEFAULT_LOCK_WAIT } from "../src/pluginAutoResume.ts"
+import type { ResumeInput, RunDependencies, RunSupervision } from "../src/pluginContract.ts"
 import type { PluginLifetime } from "../src/pluginLifetime.ts"
+import { resumeReleasedRun } from "../src/pluginResumeStart.ts"
 import { MAX_JUDGED_SELF_REPAIRS } from "../src/selfRepair.ts"
 import type { SessionApi } from "../src/sessions.ts"
 import { architectScopeDeps } from "./planFixture.ts"
+import { within } from "./timing.ts"
 
 export const SLUG = "0001-chain"
 /** The blocker every failed run of the fixture reports, so no failure shows a new one. */
@@ -37,4 +41,25 @@ export function supervisionOf(
       ) => repair(signal),
     },
   } as unknown as RunSupervision
+}
+
+/** Continue a marked repair through the startup path and wait for the final report. */
+export async function resumeRepair(
+  supervision: RunSupervision,
+  input: Pick<ResumeInput, "root" | "api" | "slug" | "currentSessionId">,
+) {
+  const outcome = await resumeReleasedRun(
+    {
+      ...supervision,
+      ...input,
+      directory: input.root,
+      lockWait: DEFAULT_LOCK_WAIT,
+      log: noop,
+      toolCalling: "code-mode",
+      onTaskStage: undefined,
+    },
+    {},
+  )
+  await within(supervision.lifetime.settled(), "the resumed repair's settlement")
+  return outcome
 }

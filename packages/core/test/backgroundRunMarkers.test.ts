@@ -9,12 +9,21 @@ import {
   backgroundRunResumeAttempts,
   clearAutoResumeMarker,
   readAutoResumeMarker,
+  SELF_REPAIR_REASON,
   trackBackgroundRun,
   writeAutoResumeMarker,
 } from "../src/backgroundRun.ts"
 import { slugDir } from "../src/checkpoint.ts"
 import { XDG_STATE_HOME_KEY } from "../src/externalKeys.ts"
 import { PERMISSION_MODULUS, PRIVATE_DIRECTORY_MODE, PRIVATE_FILE_MODE } from "../src/fsPath.ts"
+import { retainRefusedMarker } from "../src/pluginResumeState.ts"
+import {
+  blockerFingerprint,
+  freshBudget,
+  MAX_JUDGED_SELF_REPAIRS,
+  MAX_NEW_BLOCKER_REFILLS,
+  refillOnProgress,
+} from "../src/selfRepair.ts"
 import {
   OTHER_OWNER,
   OWNER,
@@ -25,6 +34,51 @@ import {
 import { withEnv } from "./env.ts"
 
 const fixture = registerBackgroundRunFixtures()
+
+test("unloading a repaired run and retaining a refused resume keep its repair history and both budgets", async () => {
+  const root = await fixture()
+  const repairBudget = freshBudget()
+  for (const cause of ["format", "types", "format"]) {
+    refillOnProgress(repairBudget, Number.POSITIVE_INFINITY, blockerFingerprint(cause))
+  }
+  repairBudget.judged = 1
+  repairBudget.rejected = true
+  trackBackgroundRun({ root, slug: SLUG }, new AbortController(), Promise.resolve("stopped"), {
+    owner: OWNER,
+    priorAttempts: 1,
+    repairBudget,
+  })
+  abortBackgroundRun(backgroundRunKey(root, SLUG))
+  expect(readAutoResumeMarker(root, SLUG)).toMatchObject({ attempts: 2, repairBudget })
+  retainRefusedMarker(root, SLUG)
+  expect(readAutoResumeMarker(root, SLUG)).toMatchObject({ attempts: 3, repairBudget })
+})
+
+test.each([
+  { judged: -1 },
+  { judged: MAX_JUDGED_SELF_REPAIRS + 1 },
+  { remaining: null },
+  { rejected: "false" },
+  { sameBlockerRuns: 0 },
+  { blockers: ["bad fingerprint"] },
+  { latestBlocker: blockerFingerprint("missing") },
+  { newBlockerRefills: MAX_NEW_BLOCKER_REFILLS + 1 },
+])("a corrupt repair budget %j refuses the marker read and stays in place", async (invalid) => {
+  const root = await fixture()
+  const path = join(slugDir(root, SLUG), "auto-resume.json")
+  await mkdir(slugDir(root, SLUG), { recursive: true })
+  const marker = JSON.stringify({
+    at: 1,
+    attempts: 1,
+    reason: SELF_REPAIR_REASON,
+    repairBudget: { ...freshBudget(), ...invalid },
+  })
+  await writeFile(path, marker)
+  expect(() => readAutoResumeMarker(root, SLUG)).toThrow(
+    `invalid automatic repair budget for ${SLUG}`,
+  )
+  expect(await readFile(path, "utf8")).toBe(marker)
+})
 
 test("a marker is renamed into place and a failed write leaves no temporary file", async () => {
   const root = await fixture()

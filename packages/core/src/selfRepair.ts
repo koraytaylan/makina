@@ -16,6 +16,7 @@ import { errorMessage } from "./errorMessage.ts"
 import { excerpt, MAX_ROLE_SUMMARY_CHARACTERS } from "./excerpt.ts"
 import { PLAN_AUTHORIZATION_RECORD } from "./planPaths.ts"
 import { formatDuration } from "./progress.ts"
+import { isNonNegativeSafeInteger, isPlainRecord, isPositiveSafeInteger } from "./record.ts"
 import { RepairNeedsAnswersError } from "./repairNeedsAnswersError.ts"
 import { REPEAT, repeatSequentially } from "./sequential.ts"
 import { SessionContentFilterError } from "./sessionContentFilterError.ts"
@@ -23,7 +24,7 @@ import { SessionInterruptedError } from "./sessionInterruptedError.ts"
 import { SessionRejectedError } from "./sessionRejectedError.ts"
 import { SessionTruncatedError } from "./sessionTruncatedError.ts"
 import { SessionTurnError } from "./sessionTurnError.ts"
-import { sha256Hex } from "./sha256.ts"
+import { DIGEST_PATTERN, sha256Hex } from "./sha256.ts"
 import { TransientError } from "./transientError.ts"
 
 /** Earlier attempts quoted in a repair request; older ones are summarized by count. */
@@ -244,6 +245,24 @@ function repeatedBlocker(budget: SelfRepairBudget): string {
   return ` (its last ${runs} failures stopped on the same blocker)`
 }
 
+/** A saved failure has both the streak and the fingerprints that govern refills. */
+function validBlockerHistory(value: Record<string, unknown>): boolean {
+  const { blockers, latestBlocker, sameBlockerRuns, newBlockerRefills = 0 } = value
+  if (blockers === undefined) {
+    return latestBlocker === undefined && sameBlockerRuns === undefined && newBlockerRefills === 0
+  }
+  return (
+    Array.isArray(blockers) &&
+    blockers.every((entry) => typeof entry === "string" && DIGEST_PATTERN.test(entry)) &&
+    new Set(blockers).size === blockers.length &&
+    blockers.includes(latestBlocker) &&
+    isPositiveSafeInteger(sameBlockerRuns) &&
+    isNonNegativeSafeInteger(newBlockerRefills) &&
+    newBlockerRefills <= MAX_NEW_BLOCKER_REFILLS &&
+    newBlockerRefills < blockers.length
+  )
+}
+
 /**
  * The repair request: the failure to repair, earlier attempts, and the plan
  * owner's standing authorization, which covers correcting a requirement and
@@ -270,7 +289,7 @@ The host resumes the run automatically once an independent review accepts this r
 }
 
 /**
- * Judged repairs spent; a supervisor keeps one across repaired runs and refills
+ * Judged repairs spent; a supervisor keeps one across repaired runs and reloads and refills
  * it when fewer of the run's tasks are left than ever before, or, a bounded
  * number of times, when the run failed on a blocker no failure before it showed.
  */
@@ -290,9 +309,20 @@ export interface SelfRepairBudget {
   newBlockerRefills?: number
 }
 
-/** A budget nothing has spent, for a run whose failures have left no count yet. */
+/** The initial count exceeds any task array length and survives a JSON round trip. */
 export function freshBudget(): SelfRepairBudget {
-  return { judged: 0, remaining: Number.POSITIVE_INFINITY }
+  return { judged: 0, remaining: Number.MAX_SAFE_INTEGER }
+}
+
+export function isSelfRepairBudget(value: unknown): value is SelfRepairBudget {
+  return (
+    isPlainRecord(value) &&
+    isNonNegativeSafeInteger(value.judged) &&
+    value.judged <= MAX_JUDGED_SELF_REPAIRS &&
+    isNonNegativeSafeInteger(value.remaining) &&
+    (value.rejected === undefined || typeof value.rejected === "boolean") &&
+    validBlockerHistory(value)
+  )
 }
 
 /**

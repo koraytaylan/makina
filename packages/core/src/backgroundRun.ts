@@ -15,6 +15,7 @@ import { parseJsonText } from "./jsonSpans.ts"
 import { noop } from "./noop.ts"
 import { planDirectoryPattern } from "./patterns.ts"
 import { isFiniteNumber, isNonNegativeSafeInteger, isPlainRecord } from "./record.ts"
+import { isSelfRepairBudget, type SelfRepairBudget } from "./selfRepair.ts"
 
 interface BackgroundRun {
   /** Repository root whose plan this run executes; locates its resume marker. */
@@ -23,6 +24,7 @@ interface BackgroundRun {
   readonly slug: string
   /** Auto mode’s earlier attempts, shared until unload to avoid copying the history per plan. */
   readonly auto?: ReadonlySet<string>
+  readonly repairBudget?: SelfRepairBudget
   /**
    * Plugin instance that admitted the run. The registry is process-wide and
    * survives module reloads, so two instances never start the same plan twice,
@@ -77,6 +79,8 @@ interface AutoResumeMarker {
   attempts: number
   reason: string
   auto?: ReadonlySet<string>
+  /** Absent before the first automatic repair and on older markers. */
+  repairBudget?: SelfRepairBudget
 }
 
 /** An empty set starts auto mode with no prior attempts. Absence denotes a standalone or watch run. */
@@ -121,8 +125,9 @@ function autoResumePath(root: string, slug: string): string {
 
 /**
  * Read a marker without treating malformed local state as a reason to resume.
- * Only a missing file or unparsable content reads as absent; any other read
- * failure (such as EACCES) throws so an interrupted run is never skipped silently.
+ * An invalid repair budget throws: treating it as absent would let the next
+ * load adopt the failed run with a fresh budget. Read failures other than a
+ * missing file also throw so an interrupted run is never skipped silently.
  */
 function readAutoResumeMarker(root: string, slug: string): AutoResumeMarker | undefined {
   let text: string
@@ -137,6 +142,10 @@ function readAutoResumeMarker(root: string, slug: string): AutoResumeMarker | un
   const record = parseJsonText(text)
   if (!isPlainRecord(record)) {
     return undefined
+  }
+  const { repairBudget } = record
+  if (repairBudget !== undefined && !isSelfRepairBudget(repairBudget)) {
+    throw new Error(`invalid automatic repair budget for ${slug} in ${autoResumePath(root, slug)}`)
   }
   if (
     isFiniteNumber(record.at) &&
@@ -157,6 +166,7 @@ function readAutoResumeMarker(root: string, slug: string): AutoResumeMarker | un
       at: record.at,
       attempts: record.attempts,
       reason: record.reason,
+      ...(repairBudget && { repairBudget }),
       ...(record.auto === true && { auto: new Set<string>(visited) }),
     }
   }
@@ -208,13 +218,14 @@ function trackBackgroundRun(
   plan: { root: string; slug: string },
   controller: AbortController,
   outcome: Promise<string>,
-  options: { owner: object; priorAttempts?: number; auto?: ReadonlySet<string> },
+  options: Pick<BackgroundRun, "owner" | "auto" | "repairBudget"> & { priorAttempts?: number },
 ): void {
   const key = backgroundRunKey(plan.root, plan.slug)
   const run: BackgroundRun = {
     root: plan.root,
     slug: plan.slug,
     ...autoModeField(options.auto),
+    repairBudget: options.repairBudget,
     owner: options.owner,
     controller,
     outcome,
@@ -295,7 +306,13 @@ function abortBackgroundRun(key: string): void {
     attempts = 1
   }
   // A marker failure is best effort; the in-process run must still stop.
-  const marker = { at: Date.now(), attempts, reason: UNLOAD_REASON, ...autoModeField(run.auto) }
+  const marker = {
+    at: Date.now(),
+    attempts,
+    reason: UNLOAD_REASON,
+    ...autoModeField(run.auto),
+    repairBudget: run.repairBudget,
+  }
   if (writeAutoResumeMarker(run.root, run.slug, marker)) {
     run.resumeAttempts = attempts
   } else {

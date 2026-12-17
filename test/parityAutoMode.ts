@@ -7,8 +7,16 @@ import {
   PLAN_RECORD,
   PLAN_SLUG,
 } from "@makina/claude/test/parityFixtures.ts"
-import { loadCheckpoint, selfRepairLockPath, slugDir } from "@makina/core/checkpoint.ts"
+import { SELF_REPAIR_REASON, writeAutoResumeMarker } from "@makina/core/backgroundRun.ts"
+import {
+  loadCheckpoint,
+  saveCheckpoint,
+  selfRepairLockPath,
+  slugDir,
+} from "@makina/core/checkpoint.ts"
 import { acquireAdmissionLock } from "@makina/core/checkpointLock.ts"
+import { stopRequested } from "@makina/core/checkpointStop.ts"
+import { INVOKING_SESSION_ID_KEY } from "@makina/core/externalKeys.ts"
 import { revParse } from "@makina/core/gitRepository.ts"
 import { liveModes } from "@makina/core/modeControl.ts"
 import { noop } from "@makina/core/noop.ts"
@@ -16,8 +24,10 @@ import { plansDirPath } from "@makina/core/planPaths.ts"
 import { startAutoImplement, startAutoModeInBackground } from "@makina/core/pluginAutoImplement.ts"
 import type { RunEnding } from "@makina/core/pluginContract.ts"
 import { PluginLifetime } from "@makina/core/pluginLifetime.ts"
+import { MAX_JUDGED_SELF_REPAIRS } from "@makina/core/selfRepair.ts"
 import type { SessionApi } from "@makina/core/sessions.ts"
-import { supervisionOf } from "@makina/core/test/pluginSelfRepairFixture.ts"
+import { baseCheckpoint } from "@makina/core/test/checkpointFixtures.ts"
+import { resumeRepair, supervisionOf } from "@makina/core/test/pluginSelfRepairFixture.ts"
 import { STEP_WAIT_MS, within } from "@makina/core/test/timing.ts"
 import type { Hosted } from "./parityHosts.ts"
 
@@ -121,11 +131,54 @@ function autoModeListingScenarios(
   )
 }
 
+function exhaustedRepair(makeHost: () => Promise<Hosted>): void {
+  test(
+    "a reload with a spent repair budget reports the blocker without starting a repair",
+    async () => {
+      const host = await makeHost()
+      const { root, api } = host
+      const failureReason = "final gate failed"
+      const checkpoint = baseCheckpoint(root, {
+        slug: PLAN_SLUG,
+        planDir: PLAN_RECORD,
+        phase: "failed",
+        [INVOKING_SESSION_ID_KEY]: MAIN_CHAT,
+        failureReason,
+      })
+      await saveCheckpoint(root, checkpoint)
+      writeAutoResumeMarker(root, PLAN_SLUG, {
+        at: Date.now(),
+        attempts: 1,
+        reason: SELF_REPAIR_REASON,
+        repairBudget: { judged: MAX_JUDGED_SELF_REPAIRS, remaining: 1 },
+      })
+      const lifetime = new PluginLifetime()
+      let repairs = 0
+      const supervision = supervisionOf(lifetime, () => {
+        repairs += 1
+        lifetime.end()
+        return Promise.reject(new Error("unexpected repair"))
+      })
+      try {
+        await resumeRepair(supervision, { root, api, slug: PLAN_SLUG, currentSessionId: MAIN_CHAT })
+        expect(repairs).toBe(0)
+        expect(host.mainChat().at(-1)?.text).toContain(`Last blocker: ${failureReason}`)
+        expect(await stopRequested(root, PLAN_SLUG)).toBe(true)
+        expect(await loadCheckpoint(root, PLAN_SLUG)).toEqual(checkpoint)
+      } finally {
+        lifetime.end()
+      }
+    },
+    PARITY_TEST_TIMEOUT_MS,
+  )
+}
+
 function admissionScenarios(
   makeHost: () => Promise<Hosted>,
   start: (host: Hosted) => Promise<string>,
 ): void {
   competingAdmission(makeHost)
+  exhaustedRepair(makeHost)
   test(
     "a named start reports an unverifiable repair lock and leaves the plan untouched",
     async () => {

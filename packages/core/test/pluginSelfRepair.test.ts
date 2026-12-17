@@ -8,11 +8,11 @@ import { registeredTask, saveCheckpoint } from "../src/checkpoint.ts"
 import { acquireSelfRepairLock, planGuardPath } from "../src/checkpointLock.ts"
 import { requestStop, stopRequested, stopRequestReason } from "../src/checkpointStop.ts"
 import type { Checkpoint } from "../src/checkpointTypes.ts"
-import { DEPENDS_ON_KEY } from "../src/externalKeys.ts"
+import { DEPENDS_ON_KEY, INVOKING_SESSION_ID_KEY } from "../src/externalKeys.ts"
 import { planDirPath, planRecordDir, TASK_PACKETS_DIRECTORY } from "../src/planPaths.ts"
 import { PluginLifetime } from "../src/pluginLifetime.ts"
 import { repairEnd, repairFailedRun, superviseRun } from "../src/pluginSelfRepair.ts"
-import { MAX_JUDGED_SELF_REPAIRS } from "../src/selfRepair.ts"
+import { blockerFingerprint, MAX_JUDGED_SELF_REPAIRS, refillOnProgress } from "../src/selfRepair.ts"
 import { baseCheckpoint } from "./checkpointFixtures.ts"
 import { scratchDirectories } from "./execution.ts"
 import { GUARD_TEST_TIMEOUT_MS, heldGuardText, plantGuard } from "./lockGuardFixture.ts"
@@ -21,6 +21,7 @@ import {
   BLOCKER,
   dependencies,
   lastRepairBudget,
+  resumeRepair,
   SLUG,
   supervisionOf,
 } from "./pluginSelfRepairFixture.ts"
@@ -59,23 +60,42 @@ test("a person's stop during the repair that would spend the budget ends it as t
   expect(end).toEqual({ kind: "stopped", reason: stop })
 })
 
-test("an unload during the repair that would spend the budget leaves the resume marker and no stop marker", async () => {
+test("an unload during the last repair keeps just that attempt for the next load, without counting the failure again", async () => {
   const root = await scratch()
+  const run = { done: [], failed: CHAIN[0] }
+  await writePlan(root, run)
+  await saveCheckpoint(root, { ...checkpointOf(root, run), [INVOKING_SESSION_ID_KEY]: "main" })
   const lifetime = new PluginLifetime()
   const unloading = supervisionOf(lifetime, (signal) => {
     lifetime.end()
     return Promise.reject(signal.reason)
   })
-  const end = await repairFailedRun(dependencies(root), BLOCKER, unloading, {
-    prior: 0,
-    budget: lastRepairBudget(),
-  })
+  const budget = lastRepairBudget()
+  refillOnProgress(budget, CHAIN.length, blockerFingerprint(BLOCKER))
+  const end = await repairFailedRun(dependencies(root), BLOCKER, unloading, { prior: 0, budget })
   expect(end).toEqual({ kind: "unloaded" })
   expect(readAutoResumeMarker(root, SLUG)).toMatchObject({
     reason: SELF_REPAIR_REASON,
     attempts: 1,
   })
   expect(await stopRequested(root, SLUG)).toBe(false)
+  const resumed = supervisionOf(new PluginLifetime(), () => Promise.resolve("repaired"))
+  const admissions = spyOn(pluginAdmission, "admitBackgroundRun").mockImplementation(() =>
+    Promise.resolve({ kind: "started", outcome: Promise.resolve(BLOCKER) }),
+  )
+  try {
+    const input = { ...dependencies(root), slug: SLUG, currentSessionId: "main" }
+    expect(await resumeRepair(resumed, input)).toBe("started")
+    expect(admissions).toHaveBeenCalledTimes(1)
+    expect(admissions.mock.calls[0][0]).toMatchObject({
+      priorAttempts: 1,
+      repairBudget: { ...budget, judged: MAX_JUDGED_SELF_REPAIRS, sameBlockerRuns: 2 },
+    })
+    expect(await stopRequested(root, SLUG)).toBe(true)
+    expect(readAutoResumeMarker(root, SLUG)).toBeUndefined()
+  } finally {
+    admissions.mockRestore()
+  }
 })
 
 test("a spent budget leaves a stop marker a person already wrote as it is", async () => {

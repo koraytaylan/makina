@@ -846,7 +846,11 @@ repair lock, it refuses to start and reports the cause. The dashboard shows
 acting on the refusal. A plugin unload during a
 repair leaves an automatic resume request, and the next plugin instance for the
 invoking conversation's location continues the repair rather than rerunning the
-failed run. A failed run that no makina instance is repairing — one that failed
+failed run. Reloading during repair or during the run it resumed preserves
+the number of repairs spent, the fewest unfinished tasks seen, the history of
+blockers and the reload count. An unreadable repair budget stops automatic
+resumption and the error names the file to inspect.
+A failed run that no makina instance is repairing — one that failed
 while its host was closed, or before automatic repair existed — is adopted the
 same way when makina next loads for that conversation's location, unless a stop
 ended its earlier repair or host reloads interrupted that repair three times: then its

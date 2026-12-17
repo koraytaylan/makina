@@ -5,6 +5,7 @@ import { implementInvocation } from "./permissions.ts"
 import type { RunDependencies, RunEnding, RunSupervision } from "./pluginContract.ts"
 import { deliverRunReport, repairStop, selfRepairUnloadedNotice } from "./pluginRunReport.ts"
 import { repairFailedRun } from "./pluginSelfRepair.ts"
+import { freshBudget } from "./selfRepair.ts"
 import { notifier } from "./sessionActivity.ts"
 import { trackRunEnding } from "./supervisedRuns.ts"
 import type { ToolCalling } from "./types.ts"
@@ -34,9 +35,18 @@ function repairRefusedAdmission(
   let ending: RunEnding = "unfinished"
   const repair = async (): Promise<RunEnding> => {
     try {
-      const repaired = await repairFailedRun(deps, refusal, supervision, { prior: priorAttempts })
+      const budget = supervision.repairBudget ?? freshBudget()
+      const repaired = await repairFailedRun(deps, refusal, supervision, {
+        prior: priorAttempts,
+        budget,
+      })
       if ("outcome" in repaired) {
-        return deliverRunReport(deps, repaired.outcome, supervision, priorAttempts ?? 0)
+        return deliverRunReport(
+          deps,
+          repaired.outcome,
+          { ...supervision, repairBudget: budget },
+          priorAttempts ?? 0,
+        )
       }
       if (repaired.kind === "yielded") {
         return "unfinished"

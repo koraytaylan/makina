@@ -13,6 +13,7 @@ import type { Planning } from "./planning.ts"
 import type { PlanningAsk } from "./planningDirect.ts"
 import type { PluginLifetime } from "./pluginLifetime.ts"
 import type { RepairAgents } from "./repairAgent.ts"
+import type { SelfRepairBudget } from "./selfRepair.ts"
 import type { ProgressUpdate } from "./sessionActivity.ts"
 import type { CommandRequest, SessionApi } from "./sessions.ts"
 import type { ToolCalling } from "./types.ts"
@@ -216,7 +217,9 @@ type RunSupervision = Pick<
 > & {
   /** Plans already attempted by the auto mode that started the run. */
   readonly auto?: ReadonlySet<string>
-  /** Invoked once self-repair acquires its lock, so a yielded lock contention keeps the resume marker. */
+  /** Judged repairs carried by a reload or by the repair of a refused admission. */
+  readonly repairBudget?: SelfRepairBudget
+  /** Present only when replaying a saved failure. Claim its marker once the repair holds its lock. */
   readonly onRepairLockAcquired?: () => void
 }
 

@@ -58,7 +58,10 @@ function superviseRun(
   priorAttempts: number,
 ): Promise<RunSettlement> {
   let current = outcome
-  const budget = freshBudget()
+  const budget = supervision.repairBudget ?? freshBudget()
+  // A resumed repair's first report replays a failure this budget already counted.
+  let replay =
+    supervision.repairBudget !== undefined && supervision.onRepairLockAcquired !== undefined
   // A run resumed directly after a role delivery failure is repaired if it fails that way again.
   let resumedDirectly = false
   return repeatSequentially(async (): Promise<RunSettlement | typeof REPEAT> => {
@@ -67,12 +70,15 @@ function superviseRun(
     if (cause === undefined) {
       return settlement
     }
-    const failed = await loadCheckpoint(deps.root, deps.plan.slug).catch(() => undefined)
-    refillOnProgress(
-      budget,
-      await unfinishedTasks(deps.root, failed),
-      runBlockerFingerprint(failed, cause),
-    )
+    if (!replay) {
+      const failed = await loadCheckpoint(deps.root, deps.plan.slug).catch(() => undefined)
+      refillOnProgress(
+        budget,
+        await unfinishedTasks(deps.root, failed),
+        runBlockerFingerprint(failed, cause),
+      )
+    }
+    replay = false
     const resumeFirst = "error" in settlement && resumesDirectly(settlement.error, resumedDirectly)
     resumedDirectly = resumeFirst
     const repaired = await repairFailedRun(deps, cause, supervision, {
@@ -146,6 +152,7 @@ async function repairEnd(
     stopCause: () => string
     rejected?: true
     auto?: ReadonlySet<string>
+    budget?: SelfRepairBudget
   },
 ): Promise<RepairEnd> {
   const { log, root } = deps
@@ -172,6 +179,7 @@ async function repairEnd(
       at: Date.now(),
       attempts: priorAttempts + 1,
       reason: SELF_REPAIR_REASON,
+      repairBudget: end.budget,
       ...autoModeField(auto),
     }
     if (!writeAutoResumeMarker(root, slug, marker)) {
@@ -248,7 +256,7 @@ async function repairUnderLock(
   supervision: RunSupervision,
   attempts: RepairAttempts,
 ): Promise<{ outcome: Promise<string> } | RepairEnd> {
-  const { prior: priorAttempts, resumeFirst = false, budget } = attempts
+  const { prior: priorAttempts, resumeFirst = false, budget = freshBudget() } = attempts
   const { api, log, root, [INVOKING_SESSION_ID_KEY]: invokingSessionId } = deps
   const { slug, relPath: planPath } = deps.plan
   const { lifetime, repairs } = supervision
@@ -275,7 +283,8 @@ async function repairUnderLock(
           scope: [slug],
         })
       },
-      resume: () => resumeRepairedRun(deps, supervision),
+      resume: () =>
+        resumeRepairedRun(deps, { ...supervision, repairBudget: budget }, priorAttempts),
       notice: (text) => notifier(api, invokingSessionId).notice(text),
       log,
       signal: monitor.controller.signal,
@@ -298,6 +307,7 @@ async function repairUnderLock(
       stopCause,
       rejected: resumed?.rejected,
       auto: supervision.auto,
+      budget,
     })
   } finally {
     waitTracker.settle(stopCause())
@@ -309,11 +319,13 @@ async function repairUnderLock(
 async function resumeRepairedRun(
   deps: RunDependencies,
   supervision: RunSupervision,
+  priorAttempts: number | undefined,
 ): Promise<SelfRepairAdmission> {
   try {
     const dependencies = await runDependencies(deps, deps.plan.relPath)
     const admission = await admitBackgroundRun({
       ...supervision,
+      priorAttempts,
       dependencies,
       allowSelfRepair: true,
     })
