@@ -9,7 +9,7 @@ import { errorMessage } from "./errorMessage.ts"
 import { printableStart } from "./excerpt.ts"
 import type { FactoryDeps } from "./factoryTypes.ts"
 import { MAX_UPDATE_CHARACTERS, type RunTracker, taskLandedText } from "./planFollowers.ts"
-import { createSerializer } from "./sequential.ts"
+import { createSerializer, untilAborted } from "./sequential.ts"
 import type { Task } from "./types.ts"
 
 const MAX_PENDING_UPDATES = 32
@@ -30,7 +30,7 @@ function keepTaskUpdate(tstate: TaskCheckpoint, reply: string): void {
 /**
  * Each durable landing queues its own count and note in landing order. Only the
  * notification queue waits for the tracker. Drain it under the run lock before
- * delivery or settlement, cancelling unfinished posts together on stop or expiry.
+ * delivery or settlement. Stop and expiry cut short lookup waits and cancel pending posts.
  */
 function createTaskUpdates(
   deps: Pick<FactoryDeps, "root" | "log" | "signal" | "config">,
@@ -65,8 +65,10 @@ function createTaskUpdates(
         if (signal.aborted || tstate.followersTold) {
           return
         }
-        const followers = await tracker.followers()
-        if (followers === undefined || signal.aborted) {
+        // Only the read-only lookup can safely outlive the queue.
+        const followers = await untilAborted(tracker.followers(), signal)
+        signal.throwIfAborted()
+        if (followers === undefined) {
           return
         }
         // A stop or failed POST can lose a comment, never repeat it.

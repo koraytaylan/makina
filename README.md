@@ -3502,9 +3502,9 @@ a review then refused. A report without an update is posted without a note.
 - Task comments are sent in landing order while workers continue. When 32
   comments are pending, including the one being posted, makina logs and
   skips new task comments until there is room. Once workers finish, makina
-  gives the queue two seconds before cancelling unfinished posts. A stop
-  cancels pending posts immediately. A failed post is logged and the task
-  stays landed.
+  gives the queue two seconds before ending any wait to find or connect to
+  the tracker and cancelling unfinished posts. A stop does this immediately.
+  A failed post is logged and the task stays landed.
 - An item is told at most once of a task. An interruption between the landing
   and the comment loses that comment and never repeats it.
 - A plan that came from no tracker item (`kind = "plans"`, or a plan you

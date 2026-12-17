@@ -184,6 +184,19 @@ export function createSerializer(): <T>(fn: () => Promise<T>) => Promise<T> {
   }
 }
 
+/** Await a value until the signal aborts. The operation itself may continue. */
+export function untilAborted<T>(work: Promise<T>, signal: AbortSignal): Promise<T | undefined> {
+  return new Promise<T | undefined>((resolve, reject) => {
+    const onAbort = (): void => resolve(undefined)
+    if (signal.aborted) {
+      onAbort()
+    } else {
+      signal.addEventListener("abort", onAbort, { once: true })
+    }
+    work.then(resolve, reject).finally(() => signal.removeEventListener("abort", onAbort))
+  })
+}
+
 /**
  * Per-key serializers sharing one map of queue tails: steps submitted under one
  * key run strictly in submission order, each starting only after the previous

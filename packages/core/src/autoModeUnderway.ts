@@ -16,6 +16,7 @@ import {
 import type { DashboardPlan } from "./dashboardTypes.ts"
 import { errorMessage } from "./errorMessage.ts"
 import type { Log, RunEnding } from "./pluginContract.ts"
+import { untilAborted } from "./sequential.ts"
 import type { Notifier } from "./sessionActivity.ts"
 import { planSelected } from "./sourceFilter.ts"
 import { autoResumePassesSettled, runEnding } from "./supervisedRuns.ts"
@@ -67,18 +68,6 @@ interface WaitingMode {
   readonly log: Log
   readonly notify: Notifier
   readonly signal: AbortSignal
-}
-
-/** `work`'s value, or undefined as soon as `signal` aborts; a work that is not awaited keeps running. */
-function untilAborted<T>(work: Promise<T>, signal: AbortSignal): Promise<T | undefined> {
-  if (signal.aborted) {
-    return Promise.resolve(undefined)
-  }
-  return new Promise<T | undefined>((resolve, reject) => {
-    const onAbort = (): void => resolve(undefined)
-    signal.addEventListener("abort", onAbort, { once: true })
-    work.then(resolve, reject).finally(() => signal.removeEventListener("abort", onAbort))
-  })
 }
 
 /** Read once per selection pass, after any startup adoption has settled. */

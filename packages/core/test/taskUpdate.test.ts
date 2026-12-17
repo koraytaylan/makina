@@ -1,11 +1,11 @@
 /** A task's update: kept from a report that claims completion, and told at most once when the task lands. */
 
-import { expect, test } from "bun:test"
+import { expect, mock, spyOn, test } from "bun:test"
 import { mkdir, readdir } from "node:fs/promises"
 import { join } from "node:path"
 import { CHECKPOINT_FILE, loadCheckpoint, slugDir, taskState } from "../src/checkpoint.ts"
 import { saveIntakeRecord } from "../src/intakeRecord.ts"
-import { MAX_UPDATE_CHARACTERS, runTracker } from "../src/planFollowers.ts"
+import { MAX_UPDATE_CHARACTERS, type PlanFollowers, runTracker } from "../src/planFollowers.ts"
 import { developerFailurePacket } from "../src/prompts.ts"
 import {
   createTaskUpdates,
@@ -173,10 +173,46 @@ test("a failed checkpoint write logs the failure and sends no comment", async ()
   })
 })
 
-for (const [stop, message] of [
-  ["run stop", "the run was stopped"],
-  ["drain deadline", "progress comment(s) ended"],
+for (const [stop, message, timeout] of [
+  ["run stop", "the run was stopped", UPDATE_DRAIN_MS / 2],
+  ["drain deadline", "progress comment(s) ended", UPDATE_DRAIN_MS * 2],
 ] as const) {
+  test(`a ${stop} ends the wait for stalled followers without recording or posting a comment`, async () => {
+    const controller = new AbortController()
+    const jira = { url: "http://127.0.0.1:9" }
+    const { root, checkpoint, tstate, task, tracker, updates, logs } = await landedTask(
+      sourceSettings(jira),
+      controller.signal,
+    )
+    const started = Promise.withResolvers<void>()
+    const lookup = Promise.withResolvers<PlanFollowers>()
+    const tell = mock(() => Promise.resolve())
+    const followers = spyOn(tracker, "followers").mockImplementation(() => {
+      started.resolve()
+      return lookup.promise
+    })
+    const next = taskState(checkpoint, "b")
+    updates.landed(task)
+    updates.landed({ id: "b", title: "Second" })
+    await within(started.promise, "the stalled follower lookup")
+    if (stop === "run stop") {
+      controller.abort(new Error(message))
+    }
+    const drained = updates.drain()
+    try {
+      await within(drained, "the stalled lookup to leave the queue", timeout)
+      expect(logs[0]).toContain(message)
+    } finally {
+      lookup.resolve({ tell })
+      await within(drained, "the queue to drain")
+      followers.mockRestore()
+    }
+    expect(await loadCheckpoint(root, checkpoint.slug)).toBeUndefined()
+    expect(tstate.followersTold).toBeUndefined()
+    expect(next.followersTold).toBeUndefined()
+    expect(tell).not.toHaveBeenCalled()
+  })
+
   test(`a ${stop} cancels a blocked post and leaves queued tasks untold`, async () => {
     const arrived = Promise.withResolvers<void>()
     await withService(
@@ -199,9 +235,9 @@ for (const [stop, message] of [
           updates.landed({ id: "b", title: "Second" })
           await within(arrived.promise, "the blocked POST")
           if (stop === "run stop") {
-            controller.abort(new Error("the run was stopped"))
+            controller.abort(new Error(message))
           }
-          await within(updates.drain(), "the queue to drain", UPDATE_DRAIN_MS * 2)
+          await within(updates.drain(), "the queue to drain", timeout)
         })
         expect(service.requests).toHaveLength(1)
         expect(next.followersTold).toBeUndefined()
