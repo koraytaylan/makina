@@ -21,11 +21,10 @@ import { journalTranscript } from "@makina/core/journal.ts"
 import { parseJsonText } from "@makina/core/jsonSpans.ts"
 import { isNonNegativeSafeInteger, isPlainRecord } from "@makina/core/record.ts"
 import { mapSequentially } from "@makina/core/sequential.ts"
-import { PROVIDER_TRANSPORT_ERROR_TYPE } from "@makina/core/sessionFailure.ts"
 import { SessionLostError } from "@makina/core/sessionLostError.ts"
 import type { TranscriptMessage, TurnOutcome } from "@makina/core/sessionShapes.ts"
 import { emptyTokens, type TokenTotals, totalTokens } from "@makina/core/tokenUsage.ts"
-import { lostProviderConnection } from "./roleAgentFailure.ts"
+import { agentProviderFailure } from "./roleAgentFailure.ts"
 import type { RoleTurn } from "./roleChannel.ts"
 import type { ClaudePin } from "./roleContract.ts"
 import type { RoleTurnUsage } from "./roleWireEvents.ts"
@@ -177,16 +176,14 @@ async function freshCompactions(agent: AgentRole): Promise<AgentCompaction[]> {
   })
 }
 
-/** The failure of a turn an API error ended: a lost connection, by the transcript's word, or the host's own text. */
+/** Add provider evidence only when the agent's transcript supplies it. */
 async function apiFailure(turn: RoleTurn): Promise<unknown> {
   const message = turn.text || NO_FAILURE_TEXT
   if (turn.transcript === null) {
     return message
   }
   try {
-    if (await lostProviderConnection(turn.transcript)) {
-      return { type: PROVIDER_TRANSPORT_ERROR_TYPE, message }
-    }
+    return await agentProviderFailure(turn.transcript, message)
   } catch (error) {
     appendDiagnostic(
       `the failure of role agent ${turn.agentId} could not be read: ${errorMessage(error)}`,

@@ -22,6 +22,7 @@ import {
   PLAN_RECORD,
   PLAN_SLUG,
   PLANNING_INVOCATION,
+  PROVIDER_FAILURE_CASES,
   refusalOf,
   SECOND_HOST,
   stageDraft,
@@ -45,7 +46,9 @@ import { loadPlan } from "@makina/core/plan.ts"
 import { existingPlans } from "@makina/core/planNumbers.ts"
 import { planningCoordinator } from "@makina/core/planningPrompts.ts"
 import { selectedSessionModel } from "@makina/core/roleModels.ts"
+import { freshBudget, repairUntilResumed } from "@makina/core/selfRepair.ts"
 import { PROVIDER_TRANSPORT_ERROR_TYPE } from "@makina/core/sessionFailure.ts"
+import { SessionQuotaError } from "@makina/core/sessionQuotaError.ts"
 import { HOST_REQUEST_TIMEOUT_MESSAGE, HOST_REQUEST_TIMEOUT_MS } from "@makina/core/sessions.ts"
 import { SessionTransportError } from "@makina/core/sessionTransportError.ts"
 import { withEnv } from "@makina/core/test/env.ts"
@@ -287,8 +290,7 @@ function refusalScenarios(hostName: string): void {
   )
 }
 
-/** How each host handles a long verification wait and a lost provider connection. */
-function connectionScenarios(hostName: string): void {
+function verificationWaitScenario(hostName: string): void {
   test("a role waiting for a gate slot outlives repeated stall windows", async () => {
     const { root, api } = await hostFor(hostName, true)
     const { id } = await api.create({
@@ -335,15 +337,48 @@ function connectionScenarios(hostName: string): void {
       await within(proof, "verification cleanup")
     }
   })
+}
 
+function providerScenarios(hostName: string): void {
   test(
     "a turn that lost its provider connection fails as a transport failure a fresh session recovers",
     async () => {
       const host = await hostFor(hostName, false)
-      const failure = await host.lostConnectionFailure()
+      const failure = await host.providerFailure()
       expect(failure).toBeInstanceOf(SessionTransportError)
       expect(failure.message).toBe(`${PROVIDER_TRANSPORT_ERROR_TYPE}: ${API_FAILURE_TEXT}`)
       expect(isRecoverableRoleSession(failure)).toBe(true)
+    },
+    PARITY_TEST_TIMEOUT_MS,
+  )
+  test.each(PROVIDER_FAILURE_CASES)(
+    "HTTP %i reaches the same session recovery and automatic repair decisions",
+    async (status, expected, spent) => {
+      const host = await hostFor(hostName, false)
+      const failure = await host.providerFailure(status)
+      expect(failure.constructor).toBe(expected)
+      expect(failure.message).toBe(`session.failed (HTTP ${status}): ${API_FAILURE_TEXT}`)
+      expect(isRecoverableRoleSession(failure)).toBe(expected === SessionQuotaError)
+      const budget = freshBudget()
+      const stop = new AbortController()
+      await repairUntilResumed({
+        planPath: PLAN_RECORD,
+        cause: "a gate failed",
+        budget,
+        signal: stop.signal,
+        repair: () => Promise.reject(failure),
+        resume: () => Promise.reject(new Error("unexpected admission")),
+        notice: () => Promise.resolve(),
+        log: noop,
+        delay: (wait) => {
+          if (wait > 0) {
+            stop.abort()
+          }
+          return Promise.resolve()
+        },
+      })
+      expect(budget.judged).toBe(spent)
+      expect(budget.rejected).toBe(spent > 0)
     },
     PARITY_TEST_TIMEOUT_MS,
   )
@@ -359,7 +394,8 @@ for (const hostName of [OPENCODE, SECOND_HOST]) {
     handoffScenarios(hostName)
     itemScenario(hostName)
     refusalScenarios(hostName)
-    connectionScenarios(hostName)
+    verificationWaitScenario(hostName)
+    providerScenarios(hostName)
     journalScenarios(hostName, hostFor)
     stageScenarios(hostName)
     retryScenarios(hostName, hostFor)

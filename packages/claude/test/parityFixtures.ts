@@ -8,6 +8,10 @@ import { join } from "node:path"
 import { draftsDir } from "@makina/core/drafts.ts"
 import { INVOKING_SESSION_ID_KEY, SESSION_ID_FIELD } from "@makina/core/externalKeys.ts"
 import { commitAll } from "@makina/core/gitTree.ts"
+import { SessionQuotaError } from "@makina/core/sessionQuotaError.ts"
+import { SessionRejectedError } from "@makina/core/sessionRejectedError.ts"
+import { SessionTurnError } from "@makina/core/sessionTurnError.ts"
+import { NOT_FOUND, TOO_MANY_REQUESTS } from "@makina/core/test/httpServer.ts"
 import {
   MATH_ARCHITECTURE,
   mathRepository,
@@ -32,7 +36,21 @@ function taskPacket(proof: boolean): { name: string; frontmatter: string; body: 
   return { name: "0101-add-math-functions.md", frontmatter: fields, body: packetBody() }
 }
 
+const PAYMENT_REQUIRED = 402
+const REQUEST_TIMEOUT = 408
+const INTERNAL_SERVER_ERROR = 500
+
+/** Provider status, exact turn failure and how many automatic repairs it spends. */
+export const PROVIDER_FAILURE_CASES = [
+  [PAYMENT_REQUIRED, SessionQuotaError, 1],
+  [NOT_FOUND, SessionRejectedError, 1],
+  [REQUEST_TIMEOUT, SessionTurnError, 0],
+  [TOO_MANY_REQUESTS, SessionTurnError, 0],
+  [INTERNAL_SERVER_ERROR, SessionTurnError, 0],
+] as const
+
 export const PARITY_TEST_TIMEOUT_MS = 60_000
+
 export const PLAN_SLUG = "0001-add-math-module"
 export const PLAN_RECORD = join("docs", "plans", PLAN_SLUG)
 export const OPENCODE = "opencode"

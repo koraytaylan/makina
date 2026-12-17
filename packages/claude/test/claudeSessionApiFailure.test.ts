@@ -1,9 +1,10 @@
 import { afterEach, expect, test } from "bun:test"
 import { isRecoverableRoleSession } from "@makina/core/factoryRoleSessions.ts"
 import { promptAndExtract } from "@makina/core/promptTurn.ts"
+import { isRoleDeliveryFailure } from "@makina/core/selfRepair.ts"
 import { PROVIDER_TRANSPORT_ERROR_TYPE } from "@makina/core/sessionFailure.ts"
+import { SessionQuotaError } from "@makina/core/sessionQuotaError.ts"
 import { SessionTransportError } from "@makina/core/sessionTransportError.ts"
-import { SessionTurnError } from "@makina/core/sessionTurnError.ts"
 import { scratchDirectories } from "@makina/core/test/execution.ts"
 import { pollUntil } from "@makina/core/test/timing.ts"
 import { SESSION_ID_FIELD } from "../src/contract.ts"
@@ -19,6 +20,7 @@ import {
   unbindHarnessRuntime,
 } from "./claudeSessionApiHarness.ts"
 import { API_FAILURE_TEXT } from "./fixtures/claudeStubRecords.ts"
+import { PROVIDER_FAILURE_CASES } from "./parityFixtures.ts"
 
 const scratch = scratchDirectories("claude-session-api-failure-")
 afterEach(unbindHarnessRuntime)
@@ -115,11 +117,14 @@ test("the core restarts a lost provider connection's stage in a fresh session an
   expect(sends).toBe(1)
 })
 
-test("an HTTP failure stays permanent for its conversation and is not recovered in a fresh session", async () => {
-  const { failure, sends } = await coreFailureOf({ apiError: undefined, apiErrorStatus: 500 })
-  expect(failure).toBeInstanceOf(SessionTurnError)
-  expect(failure).not.toBeInstanceOf(SessionTransportError)
-  expect(failure.message).toBe(`session.failed: ${API_FAILURE_TEXT}`)
-  expect(isRecoverableRoleSession(failure)).toBe(false)
-  expect(sends).toBe(1)
-})
+test.each(PROVIDER_FAILURE_CASES)(
+  "a role process passes HTTP %i to the core's recovery and repair budgets without resubmitting",
+  async (status, expected, spent) => {
+    const { failure, sends } = await coreFailureOf({ apiError: undefined, apiErrorStatus: status })
+    expect(failure.constructor).toBe(expected)
+    expect(failure.message).toBe(`session.failed (HTTP ${status}): ${API_FAILURE_TEXT}`)
+    expect(isRecoverableRoleSession(failure)).toBe(expected === SessionQuotaError)
+    expect(isRoleDeliveryFailure(failure)).toBe(spent === 0)
+    expect(sends).toBe(1)
+  },
+)

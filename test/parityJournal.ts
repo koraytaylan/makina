@@ -19,7 +19,7 @@ function journalScenarios(hostName: string, hostFor: HostFor): void {
     async () => {
       const host = await hostFor(hostName, false)
       const journal = await testJournal()
-      await withJournal(journal, () => host.lostConnectionFailure())
+      await withJournal(journal, () => host.providerFailure())
       expect(await journalOfType(journal.directory, "prompt")).toMatchObject([
         { text: "do the task" },
       ])
@@ -49,7 +49,7 @@ function journaledSessionDifference(hostFor: HostFor): void {
         { record: row },
       ])
       const second = await hostFor(SECOND_HOST, false)
-      await withJournal(journal, () => second.lostConnectionFailure())
+      await withJournal(journal, () => second.providerFailure())
       const [copy] = await journalOfType(journal.directory, "transcript")
       const copied = join(
         journal.directory,

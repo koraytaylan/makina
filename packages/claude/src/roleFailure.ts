@@ -6,6 +6,8 @@
  */
 
 import { excerpt } from "@makina/core/excerpt.ts"
+import { isNonNegativeSafeInteger } from "@makina/core/record.ts"
+import { PROVIDER_TRANSPORT_ERROR_TYPE } from "@makina/core/sessionFailure.ts"
 import type { JsonRecord } from "./roleSession.ts"
 
 /** Named cap on the provider diagnostics from a failed result's errors list that its failure text keeps. */
@@ -23,15 +25,32 @@ const PERMANENT_CONNECTION_ERRORS: ReadonlySet<unknown> = new Set([
   "gateway_content_type",
 ])
 
-/** Whether an API failure of this kind and status is a lost connection: a server error no HTTP status answered. */
-function isLostConnection(kind: unknown, status: unknown): boolean {
-  return kind === SERVER_ERROR_KIND && (status === undefined || status === null)
-}
+const MIN_HTTP_STATUS = 100
+const MAX_HTTP_STATUS = 599
 
-/** Whether an API failure record reports a lost provider connection. */
-function isProviderTransportFailure(record: JsonRecord): boolean {
-  const { error, api_error: errorName, api_error_status: status } = record
-  return isLostConnection(error, status) && !PERMANENT_CONNECTION_ERRORS.has(errorName)
+type ProviderDiagnostic =
+  | string
+  | { readonly status: number; readonly message: string }
+  | { readonly type: typeof PROVIDER_TRANSPORT_ERROR_TYPE; readonly message: string }
+
+/** Leave HTTP classification to the core. Only an unanswered server error proves a lost connection. */
+function providerDiagnostic(
+  message: string,
+  kind: unknown,
+  status: unknown,
+  errorName?: unknown,
+): ProviderDiagnostic {
+  if (isNonNegativeSafeInteger(status) && status >= MIN_HTTP_STATUS && status <= MAX_HTTP_STATUS) {
+    return { status, message }
+  }
+  if (
+    kind === SERVER_ERROR_KIND &&
+    (status === undefined || status === null) &&
+    !PERMANENT_CONNECTION_ERRORS.has(errorName)
+  ) {
+    return { type: PROVIDER_TRANSPORT_ERROR_TYPE, message }
+  }
+  return message
 }
 
 /** The failure text of an errored result: its diagnostics, else its subtype, else a generic error. */
@@ -58,8 +77,8 @@ function failureText(record: JsonRecord): string {
 
 export {
   failureText,
-  isLostConnection,
-  isProviderTransportFailure,
   MAX_FAILURE_DIAGNOSTIC_CHARACTERS,
   MAX_FAILURE_DIAGNOSTICS,
+  type ProviderDiagnostic,
+  providerDiagnostic,
 }

@@ -29,6 +29,7 @@ import {
 } from "@makina/claude/test/parityFixtures.ts"
 import { settleAll } from "@makina/core/dispose.ts"
 import {
+  API_ERROR_STATUS_KEY,
   IS_API_ERROR_MESSAGE_KEY,
   PROVIDER_ID_KEY,
   SESSION_ID_FIELD,
@@ -61,8 +62,8 @@ interface Hosted {
   readonly readMainTranscript: () => Promise<unknown>
   /** Sends a prompt with a file attachment and reports whether the host accepted it or why it refused. */
   readonly attachmentOutcome: () => Promise<string>
-  /** Runs one role turn whose provider connection fails, and returns the error the core's turn rejects with. */
-  readonly lostConnectionFailure: () => Promise<Error>
+  /** Without a status the provider connection was lost. */
+  readonly providerFailure: (status?: number) => Promise<Error>
   /** Admits one role turn and answers how many background agents the host then runs for it. */
   readonly agentsOfRoleTurn: () => Promise<number>
   readonly close: () => Promise<void>
@@ -126,14 +127,15 @@ async function attachmentResult(api: SessionApi): Promise<string> {
   }
 }
 
-/** The core's one role turn of a lost-connection scenario, with no retry that could resubmit it. */
+/** The core's one role turn, with no retry that could resubmit it. */
 function roleTurn(api: SessionApi, sessionId: string): Promise<Error> {
   return failureOf(promptAndExtract(api, sessionId, "do the task", { retries: 0, backoffMs: 1 }))
 }
 
-/** A native role session whose admitted turn ended with a provider transport failure. */
-function openCodeLostConnection(): Promise<Error> {
-  const error = { type: PROVIDER_TRANSPORT_ERROR_TYPE, message: API_FAILURE_TEXT }
+/** A native role session whose admitted turn ended with a provider failure. */
+function openCodeProviderFailure(status?: number): Promise<Error> {
+  const transport = status === undefined && { type: PROVIDER_TRANSPORT_ERROR_TYPE }
+  const error = { ...transport, status, message: API_FAILURE_TEXT }
   let transcript: unknown[] = []
   const native = {
     context: () => Promise.resolve(transcript),
@@ -150,13 +152,22 @@ function openCodeLostConnection(): Promise<Error> {
   return roleTurn(neutralView(native as never), "child-role")
 }
 
-/** A second-host role whose agent's transcript ends on the API failure record of a refused connection. */
-async function secondHostLostConnection(h: AgentHarness, api: Api, root: string): Promise<Error> {
+/** A second-host role whose agent's transcript ends on an API failure record. */
+async function secondHostProviderFailure(
+  h: AgentHarness,
+  api: Api,
+  root: string,
+  status?: number,
+): Promise<Error> {
   const hosted = { ...h, api, checkout: root }
   const failing = roleTurn(api, await agentRole(hosted))
   const agent = await spawnedAgent(hosted)
   const transcript = join(h.stateRoot, "agent-transcript.jsonl")
-  const record = { [IS_API_ERROR_MESSAGE_KEY]: true, error: SERVER_ERROR_KIND }
+  const record = {
+    [IS_API_ERROR_MESSAGE_KEY]: true,
+    [API_ERROR_STATUS_KEY]: status,
+    error: SERVER_ERROR_KIND,
+  }
   await writeFile(transcript, `${JSON.stringify(record)}\n`)
   h.mod.endTurn(agent.id, { reason: "error", text: API_FAILURE_TEXT, usage: null, transcript })
   return failing
@@ -190,7 +201,7 @@ function openCodeHost(root: string, rejectWith?: Error): Hosted {
     mainChat: () => delivered,
     readMainTranscript: () => core.context(MAIN_SESSION_REF),
     attachmentOutcome: () => attachmentResult(core),
-    lostConnectionFailure: openCodeLostConnection,
+    providerFailure: openCodeProviderFailure,
     agentsOfRoleTurn: async () => {
       await core.prompt({ [SESSION_ID_FIELD]: "child-role", text: "do the task", id: "msg_role" })
       return 0
@@ -212,7 +223,7 @@ function secondHost(h: AgentHarness, root: string, rejectWith?: Error): Hosted {
     mainChat: () => reportedRecords(h.published),
     readMainTranscript: () => engine.api.context(MAIN_SESSION_REF),
     attachmentOutcome: () => attachmentResult(engine.api),
-    lostConnectionFailure: () => secondHostLostConnection(h, engine.api as Api, root),
+    providerFailure: (status) => secondHostProviderFailure(h, engine.api as Api, root, status),
     agentsOfRoleTurn: async () => {
       const hosted = { ...h, api: engine.api as Api, checkout: root }
       await promptedAgent(hosted, await agentRole(hosted))

@@ -13,8 +13,8 @@ import { emptyTokens, type TokenTotals } from "@makina/core/tokenUsage.ts"
 import type { AssistantEvent, RoleEvent, TurnEvent } from "./roleContract.ts"
 import {
   failureText,
-  isProviderTransportFailure,
   MAX_FAILURE_DIAGNOSTIC_CHARACTERS,
+  providerDiagnostic,
 } from "./roleFailure.ts"
 import { type JsonRecord, WIRE_REQUEST_ID, WIRE_SESSION_ID } from "./roleSession.ts"
 
@@ -138,19 +138,17 @@ const UNNAMED_API_ERROR = "api error"
  * The error of a record Claude wrote for a failed API request, which carries the failure as an assistant message
  * with its text as a model reply. An ordinary reply carries neither field, so it yields no error.
  */
-function apiErrorOf(record: JsonRecord): Pick<AssistantEvent, "error" | "transportFailure"> {
+function apiErrorOf(record: JsonRecord): Pick<AssistantEvent, "error"> {
   const named = record.error !== undefined && record.error !== null
   if (record.is_api_error_message !== true && !named) {
     return {}
   }
-  if (typeof record.error !== "string" || record.error === "") {
-    return { error: UNNAMED_API_ERROR }
+  const { error, api_error: errorName, api_error_status: status } = record
+  let message = UNNAMED_API_ERROR
+  if (typeof error === "string" && error !== "") {
+    message = excerpt(error, MAX_FAILURE_DIAGNOSTIC_CHARACTERS)
   }
-  const error = excerpt(record.error, MAX_FAILURE_DIAGNOSTIC_CHARACTERS)
-  if (isProviderTransportFailure(record)) {
-    return { error, transportFailure: true }
-  }
-  return { error }
+  return { error: providerDiagnostic(message, error, status, errorName) }
 }
 
 /** A message's own usage, or none when the record reports no usage. */

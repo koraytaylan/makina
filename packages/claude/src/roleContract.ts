@@ -8,6 +8,7 @@ import type { TurnOutcome } from "../../core/src/sessionShapes.ts"
 import type { TokenTotals } from "../../core/src/tokenUsage.ts"
 import type { PermissionRule } from "../../core/src/types.ts"
 import type { McpToolCallResult } from "./contract.ts"
+import type { ProviderDiagnostic } from "./roleFailure.ts"
 
 export const CLAUDE_EFFORT_LEVELS = ["low", "medium", "high", "xhigh", "max"] as const
 
@@ -66,9 +67,7 @@ export type RoleEvent =
       /** The usage this message reports; a turn that ends without a result total is billed from these. */
       readonly tokens: TokenTotals
       /** Set when Claude wrote this message as an API failure rather than a model reply. */
-      readonly error?: string
-      /** Set when that failure is a lost provider connection, which no provider answered. */
-      readonly transportFailure?: true
+      readonly error?: ProviderDiagnostic
     }
   | {
       readonly kind: "turn"

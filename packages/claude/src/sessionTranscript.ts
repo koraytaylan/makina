@@ -2,7 +2,6 @@
  * Reads a role session's transcript: its turns, assistant messages, usage and stop reasons, over the processes that served it.
  */
 
-import { PROVIDER_TRANSPORT_ERROR_TYPE } from "@makina/core/sessionFailure.ts"
 import type { TranscriptMessage } from "@makina/core/sessionShapes.ts"
 import { totalTokens } from "@makina/core/tokenUsage.ts"
 import type { AssistantEvent, RoleEvent, RoleProcess, TurnEvent } from "./roleContract.ts"
@@ -44,10 +43,11 @@ function assistantMessage(event: AssistantEvent): TranscriptMessage {
   return { ...base, finish: "error", error: event.error }
 }
 
-/** What a turn's idle record carries: a turn that failed on a lost provider connection says so in the host error type the core classifies. */
+/** Only the last assistant can supply the failed result's provider status or connection failure. */
 function turnError(turn: TurnEvent, lastAssistant: AssistantEvent | undefined): unknown {
-  if (turn.outcome === "failed" && lastAssistant?.transportFailure === true) {
-    return { type: PROVIDER_TRANSPORT_ERROR_TYPE, message: turn.error }
+  const diagnostic = lastAssistant?.error
+  if (turn.outcome === "failed" && typeof diagnostic === "object") {
+    return { ...diagnostic, message: turn.error ?? diagnostic.message }
   }
   return turn.error
 }

@@ -967,7 +967,7 @@ retry of that task is refused once the same work under the same contract has
 been retried twice, or once the task has been retried five times in all. A
 failed task that waits for work a repair added is retried only after that work
 lands, on a tree no failure of it judged: its earlier retries never refuse the
-repair, and they stop counting when its retry starts. A repair lost to a
+repair, and they stop counting when its retry starts.
 A repair is lost, and does not count, when one of its role turns fails in
 delivery in a way that waiting can end: a provider outage or overload (a 5xx
 status, a timeout or a rate limit), a lost provider connection, a turn
@@ -979,6 +979,10 @@ provider rejects permanently (an invalid request or any other 4xx status but a
 timeout or rate limit, such as an exhausted credit balance, which a turn first
 waits on before it gives up). A repair that a stop or an unload ended does not
 count either.
+Both Claude Code role agents and role processes use the provider's recorded
+HTTP status for this decision. A 402 or 404 spends a repair. A 408, 429 or
+5xx leaves the budget unchanged. A number in a reply alone cannot establish
+the status.
 An automatic repair repairs exactly the plan whose run failed: the blocker it
 quotes (reviewer and provider text included) is never read for plan names or
 numbers, so words such as `lines 121 onward` in it can neither refuse the repair

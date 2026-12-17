@@ -11,7 +11,7 @@ import { SessionTurnError } from "@makina/core/sessionTurnError.ts"
 import { scratchDirectories } from "@makina/core/test/execution.ts"
 import { pollUntil, within } from "@makina/core/test/timing.ts"
 import { SESSION_ID_FIELD } from "../src/contract.ts"
-import { lostProviderConnection } from "../src/roleAgentFailure.ts"
+import { agentProviderFailure } from "../src/roleAgentFailure.ts"
 import { FakeMod, type FakeTurnEnd, PLAIN_USAGE } from "./claudeFakeMod.ts"
 import {
   type AgentHarness,
@@ -69,7 +69,7 @@ async function coreTurn(h: AgentHarness, end: FakeTurnEnd): Promise<unknown> {
 }
 
 /** A transcript whose last API failure record has `status`, ended by `kind`. */
-async function transcriptOf(status: number | null, kind = "server_error"): Promise<string> {
+async function transcriptOf(status: unknown, kind = "server_error"): Promise<string> {
   const path = join(await scratch(), "agent-a.jsonl")
   const record = { [IS_API_ERROR_MESSAGE_KEY]: true, [API_ERROR_STATUS_KEY]: status, error: kind }
   await writeFile(path, `{"type":"user"}\n${JSON.stringify(record)}\n`)
@@ -113,20 +113,22 @@ test("an error the provider answered is permanent for the conversation", async (
 })
 
 test("an API failure of another kind with no status is no lost connection", async () => {
-  expect(await lostProviderConnection(await transcriptOf(null, "rate_limit"))).toBe(false)
+  const path = await transcriptOf(null, "rate_limit")
+  expect(await agentProviderFailure(path, "rate limited")).toBe("rate limited")
 })
 
-test("a failed turn whose transcript is unknown, missing or unreadable fails closed as permanent", async () => {
+test("a missing, unreadable or malformed status cannot turn prose into a provider rejection", async () => {
   const h = await harness()
   const missing = join(await scratch(), "agent-gone.jsonl")
   const directory = await scratch()
-  const unknown = { reason: "error", text: "API Error", usage: null } as const
-  const errors = await mapSequentially([undefined, missing, directory], (transcript) =>
-    coreTurn(h, { ...unknown, ...(transcript && { transcript }) }),
+  const unknown = { reason: "error", text: "API Error: HTTP 402", usage: null } as const
+  const errors = await mapSequentially(
+    [undefined, missing, directory, await transcriptOf("402")],
+    (transcript) => coreTurn(h, { ...unknown, ...(transcript && { transcript }) }),
   )
   for (const error of errors) {
     expect(error).toBeInstanceOf(SessionTurnError)
-    expect(error).not.toBeInstanceOf(SessionTransportError)
+    expect((error as Error).message).toBe("session.failed: API Error: HTTP 402")
   }
 })
 
@@ -137,7 +139,10 @@ test("the last API failure of a transcript decides, whatever came before it", as
     [API_ERROR_STATUS_KEY]: SERVER_FAILURE_STATUS,
   })
   await writeFile(path, `${await Bun.file(path).text()}${answered}\n{"type":"attachment"}\n`)
-  expect(await lostProviderConnection(path)).toBe(false)
+  expect(await agentProviderFailure(path, "failed")).toEqual({
+    status: SERVER_FAILURE_STATUS,
+    message: "failed",
+  })
 })
 
 test("a refusal is a failed turn", async () => {
