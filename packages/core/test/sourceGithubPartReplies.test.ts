@@ -11,45 +11,21 @@ import { NOT_MODIFIED_STATUS } from "../src/httpAttempt.ts"
 import { HttpRequestError } from "../src/httpRequestError.ts"
 import { githubSource } from "../src/sourceGithub.ts"
 import type { WorkItem } from "../src/workSource.ts"
+import {
+  ELSEWHERE,
+  FIRST,
+  issue,
+  LABEL,
+  PARENT,
+  PARENT_PATH,
+  parent,
+  REPOSITORY,
+  SECOND,
+  SUB_ISSUES_PATH,
+  TOKEN,
+} from "./githubPartFixture.ts"
 import { FAST_LIMITS, jsonReply, NOT_FOUND, OK, rejectionOf, withService } from "./httpServer.ts"
 import { required } from "./required.ts"
-
-const REPOSITORY = "octo/widgets"
-const TOKEN = "test-token"
-const LABEL = "makina"
-const API = "https://api.github.example.test/repos"
-const HERE = `${API}/${REPOSITORY}`
-const ELSEWHERE = `${API}/octo/gadgets`
-/** The issue every reply here selects. */
-const PARENT = 3
-/** Its sub-issues. */
-const FIRST = 4
-const SECOND = 5
-const PARENT_PATH = `/repos/${REPOSITORY}/issues/${PARENT}`
-const SUB_ISSUES_PATH = `${PARENT_PATH}/sub_issues`
-
-/** An issue as GitHub's listing writes it, in the repository at `repository`. */
-function issue(number: number, repository: string = HERE): Record<string, unknown> {
-  return {
-    number,
-    title: `Issue ${number}`,
-    body: `Body ${number}`,
-    state: "open",
-    [HTML_URL_KEY]: `https://github.example.test/issues/${number}`,
-    labels: [{ name: LABEL }],
-    assignees: [],
-    milestone: null,
-    url: `${repository}/issues/${number}`,
-    [REPOSITORY_URL_KEY]: repository,
-    [PARENT_ISSUE_URL_KEY]: null,
-    [SUB_ISSUES_SUMMARY_KEY]: { total: 0, completed: 0 },
-  }
-}
-
-/** The selected issue, counting `total` sub-issues. */
-function parent(total = 1): Record<string, unknown> {
-  return { ...issue(PARENT), [SUB_ISSUES_SUMMARY_KEY]: { total, completed: 0 } }
-}
 
 /**
  * The source's items against a service that answers the issues listing with `listed` and the

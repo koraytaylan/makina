@@ -2005,8 +2005,9 @@ number and title, nothing more. Nothing is planned or cut up; see
   including parents on earlier pages.
   If GitHub cannot identify a required parent, intake waits and reports the
   failure.
-- If GitHub's sub-issue count and listing disagree, or the listing repeats a
-  sub-issue, makina reads the issue again and checks that it is still open,
+- If GitHub's sub-issue count and listing disagree, the listing repeats a
+  sub-issue, or an issue names a parent whose count or listing leaves it
+  out, makina reads the parent again and checks that it is still open,
   still matches the source and has no selected parent. It skips an issue
   that no longer qualifies. Otherwise it uses the updated issue and fetches
   its sub-issues again. If the problem persists, the watch

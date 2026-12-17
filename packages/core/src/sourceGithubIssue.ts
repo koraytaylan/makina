@@ -35,6 +35,8 @@ interface RepliedIssue {
   readonly parent: string | undefined
   /** The sub-issues GitHub counts under the issue; undefined where the reply gives no summary. */
   readonly subIssues: number | undefined
+  /** Issue numbers in the repository listing that named this issue as their parent. */
+  readonly listedChildren?: ReadonlySet<string>
 }
 
 /** The names of a reply's list of named entries: each a string or an object with a string `key`. */

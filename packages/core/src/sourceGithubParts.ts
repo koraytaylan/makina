@@ -97,26 +97,40 @@ function repliedSubIssues(listing: GithubListing, subject: string): SubIssueList
   return { subIssues, distinct, truncated: listing.truncated }
 }
 
-function inconsistentCount(listing: SubIssueListing, total: number): boolean {
-  return (
-    !listing.truncated &&
-    (listing.distinct !== total || listing.distinct !== listing.subIssues.length)
-  )
-}
-
-function inconsistentListing(
+/** A truncated list already refuses the item. Otherwise both the count and known children must agree. */
+function listingProblem(
   listing: SubIssueListing,
-  total: number,
-  subject: string,
-): ItemRetrievalError {
-  let cause = `GitHub reports ${total} sub-issues for ${subject} but listed ${listing.distinct} after a refresh.`
-  if (listing.distinct !== listing.subIssues.length) {
-    cause = `GitHub repeated sub-issues for ${subject} after a refresh (${listing.distinct} unique, ${listing.subIssues.length} listed, ${total} reported).`
+  issue: RepliedIssue,
+  selected: RepliedIssue,
+): string | undefined {
+  if (listing.truncated) {
+    return undefined
   }
-  return new ItemRetrievalError(
-    "GitHub",
-    `${cause} Check that the configured GitHub credential can see every sub-issue, then retry intake.`,
-  )
+  const subject = `issue #${issue.key}`
+  const total = issue.subIssues ?? selected.subIssues
+  if (listing.distinct !== listing.subIssues.length) {
+    let reported = ""
+    if (total !== undefined) {
+      reported = `, ${total} reported`
+    }
+    return `GitHub repeated sub-issues for ${subject} after a refresh (${listing.distinct} unique, ${listing.subIssues.length} listed${reported}).`
+  }
+  if (total !== undefined && listing.distinct !== total) {
+    return `GitHub reports ${total} sub-issues for ${subject} but listed ${listing.distinct} after a refresh.`
+  }
+  if (selected.listedChildren !== undefined) {
+    const keys = new Set(
+      listing.subIssues
+        .filter((sub) => inRepositoryOf(issue, sub.issue))
+        .map((sub) => sub.issue.key),
+    )
+    for (const key of selected.listedChildren) {
+      if (!keys.has(key)) {
+        return `GitHub named ${subject} as the parent of #${key} but omitted that sub-issue after a refresh.`
+      }
+    }
+  }
+  return undefined
 }
 
 /** Remember the issue whose metadata and repository the reader must use for this item. */
@@ -132,10 +146,10 @@ function listedItem(
 }
 
 /**
- * A count mismatch rechecks selection once and reads the list without the cache. An issue no
+ * A disagreement about the count or children rechecks selection once and reads the list without the cache. An issue no
  * longer selected drops out. A closed sub-issue of another repository is left out, since its
  * number would name another issue here.
- * @throws {HttpRequestError} When a request fails, a reply is malformed or counts still disagree.
+ * @throws {HttpRequestError} When a request fails, a reply is malformed or listings still disagree.
  */
 async function itemWithParts(
   api: GithubApi,
@@ -143,24 +157,30 @@ async function itemWithParts(
   { filter, listedIssues }: { filter: IssueFilter; listedIssues: WeakMap<WorkItem, RepliedIssue> },
   signal: AbortSignal | undefined,
 ): Promise<WorkItem | undefined> {
-  if (!selected.subIssues) {
+  if (!selected.subIssues && selected.listedChildren === undefined) {
     return listedItem(selected, listedIssues)
   }
   const subject = `the sub-issues of issue ${selected.key}`
   const path = `/issues/${selected.key}/sub_issues`
   const readList = api.listCached ?? api.list
   let issue = selected
-  let listing = repliedSubIssues(await readList(path, {}, subject, signal), subject)
-  if (inconsistentCount(listing, selected.subIssues)) {
+  let listing: SubIssueListing | undefined
+  if (selected.subIssues) {
+    listing = repliedSubIssues(await readList(path, {}, subject, signal), subject)
+  }
+  if (listing === undefined || listingProblem(listing, issue, selected) !== undefined) {
     const refreshed = await namedSelection(api, filter, signal, selected.key)
     if (refreshed === undefined) {
       return undefined
     }
     issue = refreshed
-    const total = refreshed.subIssues ?? selected.subIssues
     listing = repliedSubIssues(await api.list(path, {}, subject, signal), subject)
-    if (inconsistentCount(listing, total)) {
-      throw inconsistentListing(listing, total, `issue #${issue.key}`)
+    const problem = listingProblem(listing, issue, selected)
+    if (problem !== undefined) {
+      throw new ItemRetrievalError(
+        "GitHub",
+        `${problem} Check that the configured GitHub credential can see every sub-issue, then retry intake.`,
+      )
     }
   }
   const refusal = partsRefusal(issue, listing)
@@ -177,9 +197,30 @@ async function itemWithParts(
  * The issues of `selected` that are no sub-issue of another of them. A selected sub-issue of a
  * selected issue is a part of that issue's item, never an item of its own beside it.
  */
-function withoutSelectedSubIssues(selected: readonly RepliedIssue[]): RepliedIssue[] {
+function withoutSelectedSubIssues(
+  selected: readonly RepliedIssue[],
+  listed: readonly RepliedIssue[],
+): RepliedIssue[] {
+  const children = new Map<string, Set<string>>()
+  for (const { parent, key } of listed) {
+    if (parent !== undefined) {
+      const keys = children.get(parent) ?? new Set<string>()
+      keys.add(key)
+      children.set(parent, keys)
+    }
+  }
   const addresses = new Set(selected.flatMap((issue) => issue.address ?? []))
-  return selected.filter((issue) => issue.parent === undefined || !addresses.has(issue.parent))
+  return selected
+    .filter((issue) => issue.parent === undefined || !addresses.has(issue.parent))
+    .map((issue) => {
+      if (issue.address !== undefined) {
+        const listedChildren = children.get(issue.address)
+        if (listedChildren !== undefined) {
+          return { ...issue, listedChildren }
+        }
+      }
+      return issue
+    })
 }
 
 /** The parent of a sub-issue in this repository, given as a key for the configured API. */

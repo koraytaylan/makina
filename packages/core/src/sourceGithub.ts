@@ -191,6 +191,7 @@ async function listedSelection(
   const listed = items.flatMap((value) => repliedIssue(value, LISTING) ?? [])
   const candidates = withoutSelectedSubIssues(
     listed.filter((issue) => issueSelected(filter, issue.facts)),
+    listed,
   )
   if (!partial) {
     return candidates
