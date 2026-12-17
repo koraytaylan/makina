@@ -11,6 +11,7 @@ import {
   GIT_INDEX_FILE_KEY,
   GIT_NO_REPLACE_OBJECTS_KEY,
   GIT_OPTIONAL_LOCKS_KEY,
+  LC_ALL_KEY,
 } from "./externalKeys.ts"
 import { PRIVATE_DIRECTORY_MODE, PRIVATE_FILE_MODE } from "./fsPath.ts"
 import {
@@ -83,8 +84,15 @@ const gitEnvironment = (environment: HostEnvironment = hostEnvironment()): NodeJ
 })
 
 /** The environment of one Git invocation, with its private index if it has one. */
-function invocationEnvironment({ indexFile, committedParents }: GitOptions): NodeJS.ProcessEnv {
+function invocationEnvironment({
+  indexFile,
+  committedParents,
+  cLocale,
+}: GitOptions): NodeJS.ProcessEnv {
   const environment = gitEnvironment()
+  if (cLocale) {
+    environment[LC_ALL_KEY] = "C"
+  }
   if (indexFile !== undefined) {
     environment[GIT_INDEX_FILE_KEY] = indexFile
   }
@@ -97,6 +105,8 @@ function invocationEnvironment({ indexFile, committedParents }: GitOptions): Nod
 
 /** Optional per-invocation Git process inputs. */
 interface GitOptions {
+  /** Use Git's untranslated diagnostics when the caller distinguishes exact outcomes. */
+  cLocale?: boolean
   /** Judge ancestry by the stored commits, ignoring local grafts and replacement refs. */
   committedParents?: boolean
   /** Text written to Git's standard input, which is then closed. */

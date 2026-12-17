@@ -12,6 +12,7 @@ import {
 } from "../src/dashboardRun.ts"
 import type { DashboardPlan } from "../src/dashboardTypes.ts"
 import { gitOk } from "../src/git.ts"
+import { GIT_ENTRY } from "../src/gitDirectoryNames.ts"
 import { withDashboardState } from "./dashboardFixtures.ts"
 import { scratchDirectories } from "./execution.ts"
 
@@ -45,6 +46,26 @@ test("resolves TUI locations to the checkout root and keeps other directories", 
     const outside = join(root, "outside")
     await mkdir(outside)
     expect(await checkoutRoot(outside)).toBe(outside)
+  }))
+
+test("strict checkout discovery keeps plain and internal Git directories but rejects damaged metadata", () =>
+  withDashboardState(scratch, "strict-root", async ({ root }) => {
+    const repo = join(root, "repo")
+    const outside = join(root, "outside")
+    const broken = join(root, "broken")
+    await Promise.all([
+      mkdir(repo),
+      mkdir(outside),
+      mkdir(join(broken, GIT_ENTRY), { recursive: true }),
+    ])
+    await gitOk(repo, ["init", "-q", "-b", "main"])
+    const options = { strict: true }
+    expect(await checkoutRoot(outside, options)).toBe(outside)
+    const internal = join(repo, GIT_ENTRY)
+    expect(await checkoutRoot(internal, options)).toBe(internal)
+    await expect(checkoutRoot(broken, options)).rejects.toThrow("git rev-parse")
+    await writeFile(join(internal, "config"), "[unclosed\n")
+    await expect(checkoutRoot(repo, options)).rejects.toThrow("git rev-parse")
   }))
 
 test("a run's reason prefers the lock error, then stop, failure and checkpoint-read causes", () => {

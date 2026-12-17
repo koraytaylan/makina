@@ -1,7 +1,9 @@
 import { posix } from "node:path"
 import { asRefusal } from "./errorMessage.ts"
 import { git, gitOk } from "./git.ts"
-import { exitFailure, type GitOptions } from "./gitProcess.ts"
+import { nearestGitEntry } from "./gitDirectoryGuard.ts"
+import { GIT_ENTRY } from "./gitDirectoryNames.ts"
+import { exitFailure, type GitOptions, type RunResult } from "./gitProcess.ts"
 import { statusClean } from "./gitStatus.ts"
 
 /** The `--git-common-dir` query every common-directory read shares, so one query serves each caller. */
@@ -47,16 +49,48 @@ async function headAndBranch(cwd: string): Promise<{ head: string; branch: strin
 const currentBranch = (cwd: string) =>
   gitOk(cwd, ["branch", "--show-current"]).then((out) => out.trim())
 
+interface RepositoryRootOptions {
+  /** Propagate an inconclusive lookup, such as a broken repository configuration. */
+  strict?: boolean
+  timeoutMs?: number
+}
+
+/** Git uses the same fatal exit for failed discovery and other errors. */
+const GIT_FATAL_EXIT = 128
+const NO_REPOSITORY = `fatal: not a git repository (or any of the parent directories): ${GIT_ENTRY}`
+const NO_WORK_TREE = "fatal: this operation must be run in a work tree"
+const FILESYSTEM_BOUNDARY =
+  /^fatal: not a git repository \(or any parent up to mount point \/[^\n]*\)\nStopping at filesystem boundary \(GIT_DISCOVERY_ACROSS_FILESYSTEM not set\)\.$/u
+
+/** The root probe has no distinct absence exit. Require its exact diagnostic and, for an exhausted ancestor search, no Git entry. */
+async function noRepositoryWorkTree(cwd: string, result: RunResult): Promise<boolean> {
+  if (result.code !== GIT_FATAL_EXIT || result.stdout !== "") {
+    return false
+  }
+  const diagnostic = result.stderr.trimEnd()
+  if (diagnostic === NO_WORK_TREE || FILESYSTEM_BOUNDARY.test(diagnostic)) {
+    return true
+  }
+  return diagnostic === NO_REPOSITORY && (await nearestGitEntry(cwd)) === undefined
+}
+
 /**
  * The checkout root containing `cwd`, or undefined outside a work tree (including
- * inside a `.git` directory or a bare repository), in one Git invocation.
- * @throws {Error} When Git itself cannot run in `cwd`.
+ * inside a `.git` directory or a bare repository).
+ * @throws {Error} When Git itself cannot run in `cwd`, or when strict discovery fails to resolve it.
  */
-async function tryRepositoryRoot(cwd: string): Promise<string | undefined> {
-  const result = await git(cwd, ["rev-parse", "--show-toplevel"])
+async function tryRepositoryRoot(
+  cwd: string,
+  options: RepositoryRootOptions = {},
+): Promise<string | undefined> {
+  const args = ["rev-parse", "--show-toplevel"]
+  const result = await git(cwd, args, { cLocale: options.strict, timeoutMs: options.timeoutMs })
   const root = result.stdout.trim()
   if (result.code === 0 && root !== "") {
     return root
+  }
+  if (options.strict && !(await noRepositoryWorkTree(cwd, result))) {
+    throw exitFailure(args, cwd, result)
   }
   return undefined
 }
@@ -353,6 +387,7 @@ async function checkoutAt(
   return statusClean(dir)
 }
 
+export type { RepositoryRootOptions }
 export {
   BRANCH_REF_PREFIX,
   branchExists,

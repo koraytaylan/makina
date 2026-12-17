@@ -20,6 +20,9 @@ const REFRESH_INTERVAL_MS = 1000
 /** How often the footer polls while no run or active work block is present. */
 const IDLE_REFRESH_INTERVAL_MS = 5000
 
+/** Time allowed for Git to resolve the session's checkout before the footer retries. */
+const CHECKOUT_LOOKUP_TIMEOUT_MS = 5000
+
 function isActiveNowView(view: NowView | undefined): boolean {
   if (view === undefined || !Array.isArray(view.blocks)) {
     return false
@@ -68,14 +71,14 @@ interface FooterPublish {
 /**
  * Starts the poll for `sessionId` over the checkout holding `directory` and returns the function
  * that stops it. Run state lives under the checkout root even when the session opened a
- * subdirectory; the root is resolved once, keeping the raw path outside a repository.
+ * subdirectory; a resolved root is kept, and an unreadable lookup is retried.
  */
 function startFooterPoll(directory: string, sessionId: string, publish: FooterPublish): () => void {
   let disposed = false
   let loading = false
   let runActive = true
   let lastActiveWork = false
-  let root: Promise<string> | undefined
+  let root: string | undefined
   const looking = workLook()
   const scheduler = createAdaptiveSchedule(() => ignoreRejection(refresh()))
   const lookAtWork = async (rootPath: string) => {
@@ -114,14 +117,18 @@ function startFooterPoll(directory: string, sessionId: string, publish: FooterPu
     }
     loading = true
     try {
-      root ??= checkoutRoot(directory).catch(() => directory)
-      const rootPath = await root
-      await publishProgress(rootPath)
-      await lookAtWork(rootPath)
+      root ??= await checkoutRoot(directory, {
+        strict: true,
+        timeoutMs: CHECKOUT_LOOKUP_TIMEOUT_MS,
+      })
+      if (!disposed) {
+        await publishProgress(root)
+        await lookAtWork(root)
+      }
     } catch (error) {
       runActive = true
       if (!disposed) {
-        publish.progress(undefined, plainFailureCause(error))
+        publish.progress(undefined, `checkout lookup failed (${plainFailureCause(error)})`)
       }
     } finally {
       loading = false

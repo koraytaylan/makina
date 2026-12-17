@@ -34,7 +34,7 @@ import type {
 } from "./dashboardTypes.ts"
 import { draftsDir } from "./drafts.ts"
 import { DEPENDS_ON_KEY } from "./externalKeys.ts"
-import { tryRepositoryRoot } from "./gitRepository.ts"
+import { type RepositoryRootOptions, tryRepositoryRoot } from "./gitRepository.ts"
 import { checkpointFailureText } from "./invalidCheckpointError.ts"
 import { planTitlePattern, trailingPeriodPattern } from "./patterns.ts"
 import { parsePlanText } from "./planDocument.ts"
@@ -50,8 +50,8 @@ import { blockersOf, type PlanDependencyState, planDependencyStates } from "./st
 import { type RollupBoard, readRollupBoard } from "./statusRollup.ts"
 
 /** Resolve a TUI location to the checkout root that owns `.makina` state; other paths are kept. */
-async function checkoutRoot(directory: string): Promise<string> {
-  return (await tryRepositoryRoot(directory)) ?? directory
+async function checkoutRoot(directory: string, options?: RepositoryRootOptions): Promise<string> {
+  return (await tryRepositoryRoot(directory, options)) ?? directory
 }
 
 /** The directory a plan's documents are read from: its planning branch's checkout, a staged draft or the plans. */

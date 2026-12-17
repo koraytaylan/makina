@@ -150,7 +150,10 @@ test("the repository root is found from a nested directory and refused outside a
   expect(await repositoryRoot(nested)).toBe(canonical)
   const outside = await scratchDirectory()
   const directories = [outside, join(root, ".git")]
-  expect(await Promise.all(directories.map(tryRepositoryRoot))).toEqual([undefined, undefined])
+  expect(await Promise.all(directories.map((directory) => tryRepositoryRoot(directory)))).toEqual([
+    undefined,
+    undefined,
+  ])
   await Promise.all(
     directories.map((directory) =>
       expect(repositoryRoot(directory)).rejects.toThrow(

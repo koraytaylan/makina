@@ -63,6 +63,35 @@ async function pollAfterThrottle(harness: ReturnType<typeof footerHarness>): Pro
   await setup?.renderOnce()
 }
 
+test("reports an unresolved checkout as unreadable and retries before reading its progress", async () => {
+  const nested = "repo/packages/app"
+  const harness = footerHarness(() => nested)
+  harness.resolveRoot
+    .mockRejectedValueOnce(Object.assign(new Error("unreadable checkout"), { code: "EACCES" }))
+    .mockResolvedValue("repo")
+  setup = await testRender(
+    () => <FactoryProgress context={harness.context} sessionId={FOOTER_SESSION} />,
+    {
+      width: 80,
+      height: 3,
+    },
+  )
+  await setup.renderOnce()
+  expect(setup.captureCharFrame()).toContain("run state unreadable: checkout lookup")
+  expect(setup.captureCharFrame()).toContain("permission was denied")
+  expect(harness.load).not.toHaveBeenCalled()
+  expect(harness.work).not.toHaveBeenCalled()
+  expect(harness.resolveRoot).toHaveBeenCalledTimes(1)
+
+  harness.tick()
+  await setup.renderOnce()
+  expect(harness.resolveRoot).toHaveBeenCalledTimes(2)
+  expect(harness.load).toHaveBeenCalledWith("repo", FOOTER_SESSION)
+  expect(harness.work.mock.calls[0]?.[0]).toBe("repo")
+  expect(setup.captureCharFrame()).toContain("3/8")
+  expect(setup.captureCharFrame()).not.toContain("unreadable")
+})
+
 test("with no run live the footer shows the view's band line where the bar would be", async () => {
   const harness = bandHarness()
   const footer = await mountFooter(harness)

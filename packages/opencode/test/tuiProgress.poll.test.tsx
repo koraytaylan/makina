@@ -174,7 +174,7 @@ test("reads run state from the checkout root when the session opened a subdirect
     height: 3,
   })
   await setup.renderOnce()
-  expect(harness.resolveRoot).toHaveBeenCalledWith("repo/packages/app")
+  expect(harness.resolveRoot.mock.calls[0]?.[0]).toBe("repo/packages/app")
   expect(harness.load).toHaveBeenLastCalledWith("repo", "first")
   harness.tick()
   await setup.renderOnce()

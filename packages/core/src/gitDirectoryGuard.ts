@@ -85,4 +85,4 @@ async function inLinkedCheckout(cwd: string): Promise<boolean> {
   }
 }
 
-export { inLinkedCheckout, refuseRedirectedGitDirectory }
+export { inLinkedCheckout, nearestGitEntry, refuseRedirectedGitDirectory }
