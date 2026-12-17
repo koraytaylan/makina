@@ -24,12 +24,14 @@ import { batch, createSignal, onCleanup } from "solid-js"
 import { orderedReload } from "./orderedReload.ts"
 import { stageDetail } from "./runStageNotes.ts"
 import { sidebarTaskStatus } from "./taskStageDraw.ts"
+import type { DetailTabs } from "./tuiDetailTabs.ts"
 import {
   createCachedRootResolver,
   SIDEBAR_IDLE_REFRESH_INTERVAL_MS,
   SIDEBAR_REFRESH_INTERVAL_MS,
   scheduleAdaptiveSidebarPoll,
-  watchSessionSwitch,
+  sidebarLocation,
+  watchSidebarLocation,
 } from "./tuiSidebarPoll.ts"
 
 /**
@@ -67,12 +69,18 @@ function taskDetailKey(ref: TaskDetailRef): string {
 /** A task's full log as it was read, or why it could not be read. */
 type TaskLogRead = { readonly lines: readonly TaskLogLine[] } | { readonly error: string }
 
+interface SidebarOrigin {
+  readonly sessionId: string
+  readonly root: string
+}
+
 /**
  * What one poll read: the Now view, the plans and stage records it was built from (a detail tab reads
  * its task from them), when they were read (the clock every stage time is measured against) and the
  * full logs of the open detail tabs.
  */
 interface LiveSnapshot {
+  readonly origin: SidebarOrigin
   readonly view: NowView
   readonly plans: readonly DashboardPlan[]
   readonly records: ReadonlyMap<string, StageRecord | undefined>
@@ -256,22 +264,22 @@ function hasLiveClockBlock(view: NowView): boolean {
 }
 
 function sameIdleSnapshot(left: LiveSnapshot, right: LiveSnapshot): boolean {
+  const { at: _leftClock, ...leftContent } = left
+  const { at: _rightClock, ...rightContent } = right
   return (
     !(hasLiveClockBlock(left.view) || hasLiveClockBlock(right.view)) &&
-    isDeepStrictEqual(
-      { view: left.view, plans: left.plans, records: left.records, logs: left.logs },
-      { view: right.view, plans: right.plans, records: right.records, logs: right.logs },
-    )
+    isDeepStrictEqual(leftContent, rightContent)
   )
 }
 
-/** The Now view of `root`, the records it was built from and the full logs of the open detail tabs. */
+/** The Now view of a session's checkout, the records it was built from and the open detail logs. */
 async function liveSnapshot(
-  root: string,
+  origin: SidebarOrigin,
   detailTabs: readonly TaskDetailRef[],
   planPoll: DashboardPlanPoll,
   logCache?: Map<string, CachedTaskLog>,
 ): Promise<LiveSnapshot> {
+  const { root } = origin
   const [inputs, logs] = await Promise.all([
     loadNowViewInputs(root, {
       planPoll,
@@ -283,6 +291,7 @@ async function liveSnapshot(
   ])
   const at = Date.now()
   return {
+    origin,
     view: nowView(inputs, at),
     plans: inputs.plans,
     records: new Map(inputs.runs.map((run) => [run.slug, run.record])),
@@ -307,24 +316,21 @@ function watchTracker(resolve: () => Promise<string>, reload: () => Promise<void
   )
 }
 
-function useLiveView(
-  context: TuiContext,
-  sessionId: string | (() => string),
-  detailTabs: () => readonly TaskDetailRef[] = () => [],
-) {
+function useSnapshotSignals() {
   const [snapshot, setSnapshot] = createSignal<LiveSnapshot>()
   const [frame, setFrame] = createSignal(0)
   const [error, setError] = createSignal("")
   const [loaded, setLoaded] = createSignal(false)
-  let planPoll: DashboardPlanPoll = {}
-  const logCache = new Map<string, CachedTaskLog>()
-  const roots = createCachedRootResolver(context, sessionId)
-  const reload = orderedReload({
-    load: () => {
-      const poll = planPoll
-      return roots.resolve().then((root) => liveSnapshot(root, detailTabs(), poll, logCache))
+  return {
+    snapshot,
+    frame,
+    error,
+    reset: () => {
+      setSnapshot(undefined)
+      setError("")
+      setLoaded(false)
     },
-    publish: (next) => {
+    publish: (next: LiveSnapshot) => {
       batch(() => {
         const prev = snapshot()
         if (prev === undefined || !sameIdleSnapshot(prev, next)) {
@@ -334,7 +340,7 @@ function useLiveView(
         setLoaded(true)
       })
     },
-    fail: (cause) => {
+    fail: (cause: unknown) => {
       batch(() => {
         setError(errorMessage(cause))
         setLoaded(true)
@@ -346,34 +352,78 @@ function useLiveView(
         setFrame((value) => value + 1)
       }
     },
-  })
-  watchTracker(roots.resolve, reload)
-  const pollDelay = (): number => {
-    const current = snapshot()
-    if (!loaded() || error() !== "" || (current !== undefined && hasLiveClockBlock(current.view))) {
-      return SIDEBAR_REFRESH_INTERVAL_MS
-    }
-    return SIDEBAR_IDLE_REFRESH_INTERVAL_MS
+    pollDelay: () => {
+      const current = snapshot()
+      if (
+        !loaded() ||
+        error() !== "" ||
+        (current !== undefined && hasLiveClockBlock(current.view))
+      ) {
+        return SIDEBAR_REFRESH_INTERVAL_MS
+      }
+      return SIDEBAR_IDLE_REFRESH_INTERVAL_MS
+    },
   }
-  const { poke } = scheduleAdaptiveSidebarPoll(
-    pollDelay,
-    () => reload({ poll: true }),
-    () => reload(),
-  )
-  watchSessionSwitch(sessionId, () => {
-    reload.invalidate()
+}
+
+function useLiveView(context: TuiContext, sessionId: () => string, detail: DetailTabs) {
+  const view = useSnapshotSignals()
+  let planPoll: DashboardPlanPoll = {}
+  let logCache = new Map<string, CachedTaskLog>()
+  const roots = createCachedRootResolver()
+  const location = () => sidebarLocation(context, sessionId())
+  let currentLocation = location()
+  const read = orderedReload({
+    load: () => {
+      const { sessionId: id, directory } = currentLocation
+      const [tabs, poll, logs] = [detail.refs(), planPoll, logCache]
+      return roots
+        .resolve(directory)
+        .then((root) => liveSnapshot({ sessionId: id, root }, tabs, poll, logs))
+    },
+    publish: (next) => {
+      if (!refreshMoved(location())) {
+        view.publish(next)
+      }
+    },
+    fail: (cause) => {
+      if (!refreshMoved(location())) {
+        view.fail(cause)
+      }
+    },
+    settled: view.settled,
+  })
+  const refreshMoved = (next: typeof currentLocation): Promise<void> | undefined => {
+    if (
+      next.sessionId === currentLocation.sessionId &&
+      next.directory === currentLocation.directory
+    ) {
+      return undefined
+    }
+    currentLocation = next
+    read.invalidate()
     roots.reset()
     planPoll = {}
-    logCache.clear()
+    logCache = new Map()
     batch(() => {
-      setSnapshot(undefined)
-      setError("")
-      setLoaded(false)
+      detail.reset()
+      view.reset()
     })
-    poke()
-    ignoreRejection(reload())
-  })
-  return { snapshot, frame, error, loaded, reload: () => triggerReload(reload, poke) }
+    return triggerReload(read, poke)
+  }
+  const reload = (options?: { poll?: boolean }) => refreshMoved(location()) ?? read(options)
+  watchTracker(() => roots.resolve(location().directory), reload)
+  const { poke } = scheduleAdaptiveSidebarPoll(view.pollDelay, () => reload({ poll: true }), reload)
+  watchSidebarLocation(location, refreshMoved)
+  return {
+    snapshot: view.snapshot,
+    frame: view.frame,
+    error: view.error,
+    reload: () => {
+      roots.reset()
+      return triggerReload(reload, poke)
+    },
+  }
 }
 
 function triggerReload(reload: () => Promise<void>, poke: () => void): Promise<void> {
@@ -382,5 +432,5 @@ function triggerReload(reload: () => Promise<void>, poke: () => void): Promise<v
   return next
 }
 
-export type { LiveSnapshot, TaskDetailEntry, TaskDetailRef, TaskLogRead }
+export type { LiveSnapshot, SidebarOrigin, TaskDetailEntry, TaskDetailRef, TaskLogRead }
 export { detailEntry, OVERVIEW_TAB, TRACKER_LOOK_FRESH_MS, taskDetailKey, useLiveView }

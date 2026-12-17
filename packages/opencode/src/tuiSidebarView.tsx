@@ -16,7 +16,7 @@ import type { Drawing } from "./nowDrawText.ts"
 import { isNarrow, RUN_VIEW_PADDING, runViewContentWidth } from "./runViewLayout.ts"
 import type { SidebarPalette } from "./taskStageDraw.ts"
 import { type DetailTabs, useDetailTabs } from "./tuiDetailTabs.ts"
-import { pressNowAction, releaseSeenActions, scopeOf } from "./tuiNowActions.ts"
+import { pressNowAction, releaseSeenActions } from "./tuiNowActions.ts"
 import { NowPanel } from "./tuiNowPanel.tsx"
 import type { ListProps } from "./tuiNowTypes.ts"
 import { sidebarPalette } from "./tuiPalette.ts"
@@ -24,11 +24,11 @@ import {
   detailEntry,
   type LiveSnapshot,
   OVERVIEW_TAB,
+  type SidebarOrigin,
   type TaskDetailRef,
   taskDetailKey,
   useLiveView,
 } from "./tuiSidebarLive.ts"
-import { watchSessionSwitch } from "./tuiSidebarPoll.ts"
 import { RunTabStrip, TaskDetailView } from "./tuiTaskDetail.tsx"
 
 /** Collects interactive actions from sections in panel display order. */
@@ -159,13 +159,15 @@ function useSidebarActions(options: {
   const actions = createMemo(() => viewActions(options.snapshot()?.view))
   const tabKeys = createMemo(() => [OVERVIEW_TAB, ...options.detail.tabs().map((tab) => tab.key)])
   const onAct = (action: NowAction) => {
-    if (action.kind === "log") {
-      if (action.plan !== undefined && action.task !== undefined) {
+    let origin: SidebarOrigin | undefined
+    if (actions().includes(action)) {
+      if (action.kind === "log" && action.plan !== undefined && action.task !== undefined) {
         options.openDetail({ plan: action.plan, task: action.task })
+        return
       }
-      return
+      origin = options.snapshot()?.origin
     }
-    ignoreRejection(pressNowAction(options.context, action).then(() => options.reload()))
+    ignoreRejection(pressNowAction(options.context, action, origin).then(() => options.reload()))
   }
   createEffect(() => {
     const total = actions().length
@@ -197,15 +199,7 @@ function useSidebarActions(options: {
 function RunSidebarView(props: { context: TuiContext; sessionID: string; focused?: boolean }) {
   const { context } = props
   const detail = useDetailTabs()
-  watchSessionSwitch(
-    () => props.sessionID,
-    () => detail.reset(),
-  )
-  const { snapshot, frame, error, reload } = useLiveView(
-    context,
-    () => props.sessionID,
-    detail.refs,
-  )
+  const { snapshot, frame, error, reload } = useLiveView(context, () => props.sessionID, detail)
   const [measured, setMeasured] = createSignal(0)
   const drawing = createMemo<Drawing>(() => {
     const width = runViewContentWidth(measured())
@@ -225,9 +219,9 @@ function RunSidebarView(props: { context: TuiContext; sessionID: string; focused
   })
   // An action pressed stays held until a poll no longer offers it: that is when its effect shows.
   createEffect(() => {
-    const view = snapshot()?.view
-    if (view !== undefined) {
-      releaseSeenActions(scopeOf(context, props.sessionID), view)
+    const current = snapshot()
+    if (current !== undefined) {
+      releaseSeenActions(current.origin.root, current.view)
     }
   })
   return (

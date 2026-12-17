@@ -539,15 +539,15 @@ test(
   "OpenCode panel stops directly during a turn, Claude Code records its named stop command",
   async () => {
     const open = await hostFor(OPENCODE, true)
-    const panel = actionHost(open.root, { running: true })
+    const sessionId = "sidebar"
+    const panel = actionHost(open.root, { running: true, session: sessionId })
     const release = await acquireLock(open.root, PLAN_SLUG)
     try {
-      await pressNowAction(panel.context, {
-        kind: "stop",
-        label: "stop",
-        primary: true,
-        plan: PLAN_SLUG,
-      })
+      await pressNowAction(
+        panel.context,
+        { kind: "stop", label: "stop", primary: true, plan: PLAN_SLUG },
+        { sessionId, root: open.root },
+      )
       expect(panel.sent).toEqual([])
       expect(await stopRequestReason(open.root, PLAN_SLUG)).toBe(
         "stop requested from the dashboard",

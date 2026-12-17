@@ -119,6 +119,7 @@ test("detailEntry maps settled run executions without stage cards to done instea
     const settled = plan("0001-settled", { execution })
     const entry = detailEntry(
       {
+        origin: { sessionId: "sidebar", root: "repo" },
         view: nowView(inputs({ plans: [settled] }), NOW),
         plans: [settled],
         records: new Map(),

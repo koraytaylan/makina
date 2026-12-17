@@ -15,34 +15,48 @@ const SIDEBAR_REFRESH_INTERVAL_MS = 2000
 /** How often the sidebar polls while cleanly idle with no live clock blocks. */
 const SIDEBAR_IDLE_REFRESH_INTERVAL_MS = 10_000
 
-/** Resolves a static or reactive session identifier. */
-function resolveSessionId(sessionId: string | (() => string)): string {
-  if (typeof sessionId === "function") {
-    return sessionId()
-  }
-  return sessionId
+interface SidebarLocation {
+  readonly sessionId: string
+  readonly directory: string
+}
+
+function sidebarLocation(context: TuiContext, sessionId: string): SidebarLocation {
+  const directory =
+    context.data.session.get(sessionId)?.location.directory ?? invokingLocation(context).directory
+  return { sessionId, directory }
+}
+
+/** Follow reactive host location changes without subscribing to any of the refresh's reads. */
+function watchSidebarLocation(
+  location: () => SidebarLocation,
+  refreshMoved: (next: SidebarLocation) => Promise<void> | undefined,
+): void {
+  createEffect(() => {
+    const next = location()
+    const refresh = untrack(() => refreshMoved(next))
+    if (refresh !== undefined) {
+      ignoreRejection(refresh)
+    }
+  })
 }
 
 /**
  * Caches `checkoutRoot(dir)` per session directory and exposes `reset()` when switching
  * sessions.
  */
-function createCachedRootResolver(context: TuiContext, sessionId: string | (() => string)) {
+function createCachedRootResolver() {
   let cachedDir: string | undefined
   let cachedRoot: Promise<string> | undefined
-  const location = () =>
-    context.data.session.get(resolveSessionId(sessionId))?.location.directory ??
-    invokingLocation(context).directory
-  const resolve = (): Promise<string> => {
-    const dir = location()
+  const resolve = (dir: string): Promise<string> => {
     if (cachedRoot === undefined || dir !== cachedDir) {
       cachedDir = dir
-      cachedRoot = checkoutRoot(dir).catch((cause: unknown) => {
-        if (cachedDir === dir) {
+      const pending = checkoutRoot(dir).catch((cause: unknown) => {
+        if (cachedRoot === pending) {
           cachedRoot = undefined
         }
         throw cause
       })
+      cachedRoot = pending
     }
     return cachedRoot
   }
@@ -90,24 +104,11 @@ function scheduleAdaptiveSidebarPoll(
   return { poke: scheduleNext }
 }
 
-/** Resets held state and forces an immediate reload whenever `sessionId` changes after mount. */
-function watchSessionSwitch(sessionId: string | (() => string), onSwitch: () => void): void {
-  let previousSession = resolveSessionId(sessionId)
-  createEffect(() => {
-    const nextSession = resolveSessionId(sessionId)
-    if (nextSession === previousSession) {
-      return
-    }
-    previousSession = nextSession
-    untrack(onSwitch)
-  })
-}
-
 export {
   createCachedRootResolver,
-  resolveSessionId,
   SIDEBAR_IDLE_REFRESH_INTERVAL_MS,
   SIDEBAR_REFRESH_INTERVAL_MS,
   scheduleAdaptiveSidebarPoll,
-  watchSessionSwitch,
+  sidebarLocation,
+  watchSidebarLocation,
 }

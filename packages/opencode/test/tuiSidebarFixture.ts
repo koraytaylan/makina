@@ -172,13 +172,14 @@ function locate(frame: string, needle: string): { x: number; y: number } {
 /** What a person does at the dialogs a press on an action opens, and what the host says of the session. */
 interface ActionPerson {
   /** The answer to a confirmation: true confirms, false cancels, undefined dismisses it. */
-  confirm: boolean | undefined
+  confirm: boolean | Promise<boolean> | undefined
   /** The title of the option a selection picks; undefined dismisses it. */
   pick: string | undefined
   /** Whether the panel's session is running a turn. */
   running: boolean
   /** The session the panel belongs to; undefined when no panel is open. */
   session: string | undefined
+  directory: string
   /** What sending a command does: rejects with this when set. */
   sendError: Error | undefined
 }
@@ -233,6 +234,7 @@ function actionHost(root: string, person: Partial<ActionPerson> = {}) {
     pick: undefined,
     running: false,
     session: "sidebar",
+    directory: root,
     sendError: undefined,
     ...person,
   }
@@ -260,7 +262,10 @@ function actionHost(root: string, person: Partial<ActionPerson> = {}) {
     },
     data: {
       ...base.data,
-      session: { get: () => undefined, status: () => sessionStatus(answers) },
+      session: {
+        get: () => ({ location: { directory: answers.directory } }),
+        status: () => sessionStatus(answers),
+      },
     },
     ui: {
       toast: { show: (toast: ToastInput) => toasts.push(toast) },

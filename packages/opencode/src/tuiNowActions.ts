@@ -1,7 +1,7 @@
 /**
- * What a press on an action line of the run panel does. The action's confirmation comes first (one
- * confirming choice a confirm dialog, two a selection), then a stop writes the dashboard marker directly or the command is sent to the session the
- * panel belongs to as if the person had typed it there, and a toast says so. An action is pressed once
+ * What a press on an action line of the run panel does. A command checks its snapshot's checkout and
+ * session before asking for confirmation and again before dispatch. A stop writes the dashboard
+ * marker directly, and other commands go to the session as if typed there. An action is pressed once
  * at a time: a press is held from the moment it is made until the panel's poll no longer shows the
  * action (its effect is observable) or its grace window passes outside a running queue, and a press on a held action sends
  * nothing and says why. `plans` opens the dashboard on the plan the action names.
@@ -20,8 +20,9 @@ import {
 } from "@makina/core/nowAction.ts"
 import type { NowAction, NowView } from "@makina/core/nowViewTypes.ts"
 import type { Context as TuiContext } from "@opencode/plugin/tui/plugin"
-import { invokingLocation, READABLE_TOAST_DURATION_MS, stopDashboardPlan } from "./tuiCommand.ts"
+import { READABLE_TOAST_DURATION_MS, stopDashboardPlan } from "./tuiCommand.ts"
 import { askDashboardToSelect, DASHBOARD_OPEN_COMMAND_ID } from "./tuiDashboardFocus.ts"
+import type { SidebarOrigin } from "./tuiSidebarLive.ts"
 
 /** Registry name of the actions pressed on the run panel and not yet seen to take effect, shared by every reloaded instance. */
 const NOW_ACTION_HOLDS_REGISTRY = "now-action-holds"
@@ -48,15 +49,6 @@ interface ActionHold {
 /** The held presses, keyed by checkout and action. */
 function actionHolds(): Map<string, ActionHold> {
   return reloadSafeRegistry(NOW_ACTION_HOLDS_REGISTRY, () => new Map<string, ActionHold>())
-}
-
-/** The checkout directory the actions of the panel of `sessionId` belong to. */
-function scopeOf(context: TuiContext, sessionId: string | undefined): string {
-  let known: string | undefined
-  if (sessionId !== undefined) {
-    known = context.data.session.get(sessionId)?.location.directory
-  }
-  return known ?? invokingLocation(context).directory
 }
 
 /** What identifies an action within one checkout: its kind and what it names. */
@@ -193,10 +185,8 @@ async function chosenStep(
 }
 
 /** Open the dashboard, on `action`'s plan when it names one the dashboard knows. */
-async function openDashboard(context: TuiContext, action: NowAction): Promise<void> {
+function openDashboard(context: TuiContext, action: NowAction, root: string): void {
   if (action.plan !== undefined) {
-    const scope = scopeOf(context, context.ui.panel.current()?.sessionID)
-    const root = await checkoutRoot(scope).catch(() => scope)
     askDashboardToSelect(context, action.plan, root)
   }
   context.keymap.dispatch(DASHBOARD_OPEN_COMMAND_ID)
@@ -219,26 +209,82 @@ function showHeld(context: TuiContext, action: NowAction, hold: ActionHold): voi
   tell(context, `${action.label} is waiting for your answer.`, "info")
 }
 
+/** The session directory whose fresh checkout lookup agrees with the displayed snapshot. */
+async function verifiedDirectory(
+  context: TuiContext,
+  origin: SidebarOrigin,
+): Promise<string | undefined> {
+  const directory = context.data.session.get(origin.sessionId)?.location.directory
+  if (
+    directory !== undefined &&
+    (await checkoutRoot(directory).catch(() => undefined)) === origin.root
+  ) {
+    return directory
+  }
+}
+
+/** Re-read the host location after the asynchronous checkout lookup, just before acting. */
+function atVerifiedLocation(
+  context: TuiContext,
+  origin: SidebarOrigin,
+  directory: string | undefined,
+): boolean {
+  return (
+    directory !== undefined &&
+    context.ui.panel.current()?.sessionID === origin.sessionId &&
+    context.data.session.get(origin.sessionId)?.location.directory === directory
+  )
+}
+
+function showStale(context: TuiContext, action: NowAction): void {
+  const subject = action.target ?? action.plan ?? action.item ?? "this checkout"
+  tell(
+    context,
+    `The “${action.label}” action for ${subject} was refused because the session or checkout changed or could not be verified. Try again once the run panel refreshes.`,
+    "error",
+    REFUSED_TITLE,
+  )
+}
+
 /**
- * Confirm a panel action, then request a stop directly or send the command to its session. A
- * press with no session, on a held action or on one that is cancelled sends nothing; a send that fails
- * is reported and releases the press at once.
+ * Run an action only for the session and checkout that supplied it. The caller refreshes the panel
+ * after the press, so an action refused on stale origin can be chosen again from the newly read view.
  */
-async function pressNowAction(context: TuiContext, action: NowAction): Promise<void> {
-  if (action.kind === "plans") {
-    await openDashboard(context, action)
-    return
-  }
-  const steps = actionSteps(action)
-  if (steps === undefined) {
-    return
-  }
+async function pressNowAction(
+  context: TuiContext,
+  action: NowAction,
+  origin: SidebarOrigin | undefined,
+): Promise<void> {
   const sessionId = context.ui.panel.current()?.sessionID
   if (sessionId === undefined) {
     tell(context, NO_SESSION_MESSAGE, "error", REFUSED_TITLE)
     return
   }
-  const scope = scopeOf(context, sessionId)
+  if (
+    origin === undefined ||
+    sessionId !== origin.sessionId ||
+    !atVerifiedLocation(context, origin, await verifiedDirectory(context, origin))
+  ) {
+    showStale(context, action)
+    return
+  }
+  if (action.kind === "plans") {
+    openDashboard(context, action, origin.root)
+  } else {
+    const steps = actionSteps(action)
+    if (steps !== undefined) {
+      await confirmAction(context, action, origin, steps)
+    }
+  }
+}
+
+async function confirmAction(
+  context: TuiContext,
+  action: NowAction,
+  origin: SidebarOrigin,
+  steps: NonNullable<ReturnType<typeof actionSteps>>,
+): Promise<void> {
+  const { sessionId, root: scope } = origin
   const key = actionKey(scope, action)
   const holds = actionHolds()
   const held = holds.get(key)
@@ -256,9 +302,13 @@ async function pressNowAction(context: TuiContext, action: NowAction): Promise<v
       showCancelled(context, action.label)
       return
     }
+    if (!atVerifiedLocation(context, origin, await verifiedDirectory(context, origin))) {
+      holds.delete(key)
+      showStale(context, action)
+      return
+    }
     if (action.kind === "stop") {
-      const root = await checkoutRoot(scope)
-      if (!(await stopDashboardPlan(context, root, choice.args))) {
+      if (!(await stopDashboardPlan(context, scope, choice.args))) {
         holds.delete(key)
         return
       }
@@ -303,7 +353,6 @@ export {
   pressNowAction,
   REFUSED_TITLE,
   releaseSeenActions,
-  scopeOf,
   sendCommandToSession,
   showCancelled,
   tell,
