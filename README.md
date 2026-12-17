@@ -1075,6 +1075,11 @@ focuses its workstream and task rows, where ↑/↓ navigates, →/← expands/c
 workstreams, and → on a task opens its packet (← returns to the timeline).
 From a task row, ← collapses and selects its workstream; another ← returns to
 the sidebar (ungrouped tasks return directly); Escape or q closes the dashboard.
+Select a failed task and press t to confirm a retry. The dashboard sends
+`/makina-retry-task` to OpenCode. The session reports whether the live run took
+the task back, the plan resumed, or the server refused the retry. Another t
+for that task waits until its checkpoint changes or two minutes pass and
+any session that queued the command is idle.
 i runs or resumes the selected plan, s asks for confirmation and then stops that
 plan's run immediately, r refreshes, and Tab switches between the sidebar and
 details panes. Another i while that plan's run request is still being admitted

@@ -17,7 +17,6 @@ import type {
   MakinaDashboardProps,
   PlanTimeline,
 } from "./tuiDashboardModel.tsx"
-import { retryDashboardTask } from "./tuiDashboardRetry.ts"
 import { requestDashboardStop, startDashboardRun } from "./tuiDashboardRun.tsx"
 import type { DashboardSelection } from "./tuiDashboardSelection.tsx"
 import {
@@ -150,7 +149,7 @@ function dashboardActions(
     startOrResume: (plan: DashboardPlan) => startDashboardRun({ props, plan, reload }),
     stop: (plan: DashboardPlan) => requestDashboardStop({ props, plan, reload }),
     retryTask: (plan: DashboardPlan, task: DashboardTask) =>
-      retryDashboardTask({ props, plan, task, reload }),
+      startDashboardRun({ props, plan, reload, retryTask: task.id }),
   }
 }
 

@@ -1,9 +1,11 @@
-import { afterEach, expect, mock, spyOn, test } from "bun:test"
+import { afterEach, expect, mock, test } from "bun:test"
 import { saveCheckpoint, taskState } from "@makina/core/checkpoint.ts"
 import { acquireLock } from "@makina/core/checkpointLock.ts"
-import { type LiveTaskRetryOutcome, registerLiveTaskRetry } from "@makina/core/liveTaskRetry.ts"
-import { forEachSequentially } from "@makina/core/sequential.ts"
+import { RETRY_TASK_COMMAND_NAME } from "@makina/core/commandText.ts"
+import { SESSION_ID_FIELD } from "@makina/core/externalKeys.ts"
+import { registerLiveTaskRetry, retryLiveTask } from "@makina/core/liveTaskRetry.ts"
 import { MAX_RETRIES_PER_FAILURE, recordRetry } from "@makina/core/taskRetryHistory.ts"
+import { requestTaskRetry } from "@makina/core/taskRetryRequest.ts"
 import { baseCheckpoint } from "@makina/core/test/checkpointFixtures.ts"
 import { READABLE_TOAST_DURATION_MS } from "../src/tuiCommand.ts"
 import {
@@ -18,29 +20,6 @@ import {
 import { recordingRunServices, servePlans, settle, settleUntil } from "./tuiDashboardHelpers1.tsx"
 
 afterEach(disposeDashboardHarness)
-
-/** The live run retry module, whose retry the cancelled confirmation must never reach. */
-const liveTaskRetryModule = await import("@makina/core/liveTaskRetry.ts")
-
-const cleanups: (() => void | Promise<void>)[] = []
-
-afterEach(() =>
-  forEachSequentially(cleanups.splice(0).reverse(), async (cleanup) => {
-    await cleanup()
-  }),
-)
-
-/** Registers a live run's retry answering `outcome` for the fixture plan; returns what it was asked. */
-async function liveRun(outcome: LiveTaskRetryOutcome): Promise<string[]> {
-  const asked: string[] = []
-  cleanups.push(
-    await registerLiveTaskRetry(root, SLUG, (taskId) => {
-      asked.push(taskId)
-      return Promise.resolve(outcome)
-    }),
-  )
-  return asked
-}
 
 /** Selects the fixture plan's first task row: expand the plan, its tasks branch and its group. */
 async function selectFirstTask(harness: Awaited<ReturnType<typeof renderDashboard>>) {
@@ -99,64 +78,77 @@ test("the retry-task key is disabled when the selected failed task spent its ret
   expect(harness.enabled("retry-task")).toBe(false)
 })
 
-test("a confirmed retry on a failed task asks its live run first and toasts the outcome", async () => {
+test("a confirmed retry reaches the server's live task pool with no pool in the dashboard", async () => {
   await fixture([packet("a", "Ash", "failed")])
-  const asked = await liveRun("retried")
-  const harness = await renderDashboard()
-  const services = recordingRunServices(harness)
-  Object.assign(harness.context.ui, { dialog: { confirm: () => Promise.resolve(true) } })
-  await selectFirstTask(harness)
-  harness.run("retry-task")
-  await settleUntil(() => services.toasts.length > 0)
-  expect(asked).toEqual(["a"])
-  expect(services.toasts).toEqual([
-    expect.objectContaining({
-      title: "Task retry requested",
-      message: `Retrying a of ${SLUG} in its live run with a fresh budget.`,
-      variant: "success",
-      duration: READABLE_TOAST_DURATION_MS,
-    }),
-  ])
-  expect(services.sent).toEqual([])
-})
-
-test("a retry its live run refuses toasts that refusal and resumes nothing", async () => {
-  await fixture([packet("a", "Ash", "failed")])
-  await liveRun({ refused: "refused: the host left the checkout as it found it" })
-  const harness = await renderDashboard()
-  const services = recordingRunServices(harness)
-  Object.assign(harness.context.ui, { dialog: { confirm: () => Promise.resolve(true) } })
-  await selectFirstTask(harness)
-  harness.run("retry-task")
-  await settleUntil(() => services.toasts.length > 0 || services.sent.length > 0)
-  expect(services.toasts).toEqual([
-    expect.objectContaining({
-      title: "Could not retry task",
-      message: `Task a of ${SLUG} was not retried: the host left the checkout as it found it`,
-      variant: "error",
-      duration: READABLE_TOAST_DURATION_MS,
-    }),
-  ])
-  expect(services.sent).toEqual([])
+  await saveCheckpoint(root, baseCheckpoint(root, { slug: SLUG, phase: "running" }))
+  const release = await acquireLock(root, SLUG)
+  try {
+    const harness = await renderDashboard()
+    const services = recordingRunServices(harness)
+    Object.assign(harness.context.data.session, {
+      get: (id: string) => {
+        if (id === "dashboard") {
+          return { location: { directory: root } }
+        }
+      },
+    })
+    Object.assign(harness.context.ui, { dialog: { confirm: () => Promise.resolve(true) } })
+    const retried: string[] = []
+    const notices: string[] = []
+    const command = mock<typeof harness.context.client.session.command>(async ({ name, text }) => {
+      const [slug, task] = text.split(" ")
+      if (name !== RETRY_TASK_COMMAND_NAME || slug !== SLUG || task === undefined) {
+        throw new Error(`Unexpected host command ${name} ${text}`)
+      }
+      // Only the command handler has the pool. The TUI can see the live lock it holds.
+      const unregister = await registerLiveTaskRetry(root, slug, (id) => {
+        retried.push(id)
+        return Promise.resolve("retried")
+      })
+      try {
+        notices.push((await requestTaskRetry(root, slug, task)).text)
+      } finally {
+        unregister()
+      }
+      return undefined as never
+    })
+    Object.assign(harness.context.client.session, { command })
+    await selectFirstTask(harness)
+    expect(await retryLiveTask(root, SLUG, "a")).toBe("not-live")
+    harness.run("retry-task")
+    await settleUntil(() => services.toasts.length > 0)
+    expect(retried).toEqual(["a"])
+    expect(notices).toEqual([`Retrying a of ${SLUG} in its live run with a fresh budget.`])
+    expect(services.created).not.toHaveBeenCalled()
+    expect(command.mock.calls[0]?.[0]).toEqual({
+      [SESSION_ID_FIELD]: "dashboard",
+      name: RETRY_TASK_COMMAND_NAME,
+      text: `${SLUG} a`,
+      delivery: "steer",
+    })
+    expect(services.toasts[0]?.message).toContain(`Sent /${RETRY_TASK_COMMAND_NAME} ${SLUG} a`)
+    harness.run("retry-task")
+    await settleUntil(() => services.toasts.length === 2)
+    expect(command).toHaveBeenCalledTimes(1)
+    expect(services.toasts[1]?.message).toContain("already")
+  } finally {
+    await release()
+  }
 })
 
 test("a cancelled retry confirmation runs nothing", async () => {
   await fixture([packet("a", "Ash", "failed")])
-  const asked = await liveRun("retried")
   const harness = await renderDashboard()
   const services = recordingRunServices(harness)
   const answer = Promise.withResolvers<boolean>()
   const confirm = mock(() => answer.promise)
   Object.assign(harness.context.ui, { dialog: { confirm } })
-  const retry = spyOn(liveTaskRetryModule, "retryLiveTask")
   await selectFirstTask(harness)
   harness.run("retry-task")
   expect(confirm).toHaveBeenCalledTimes(1)
   answer.resolve(false)
-  // A confirmed retry asks the live run the moment its confirmation settles; a cancelled one never does.
-  await answer.promise
-  expect(retry).not.toHaveBeenCalled()
-  expect(asked).toEqual([])
+  await settle()
+  expect(services.created).not.toHaveBeenCalled()
   expect(services.toasts).toEqual([])
   expect(services.sent).toEqual([])
 })
@@ -170,32 +162,6 @@ test("a failed task with no live run sends the selected retry to the run session
   harness.run("retry-task")
   await settleUntil(() => services.sent.length > 0)
   expect(services.sent).toEqual([
-    expect.objectContaining({ name: "makina-retry-task", text: `${SLUG} a` }),
+    expect.objectContaining({ name: RETRY_TASK_COMMAND_NAME, text: `${SLUG} a` }),
   ])
-})
-
-test("a live run that can no longer take a task back is refused", async () => {
-  await fixture([packet("a", "Ash", "failed")])
-  const asked = await liveRun("not-live")
-  const harness = await renderDashboard()
-  const services = recordingRunServices(harness)
-  Object.assign(harness.context.ui, { dialog: { confirm: () => Promise.resolve(true) } })
-  const release = await acquireLock(root, SLUG)
-  try {
-    await selectFirstTask(harness)
-    harness.run("retry-task")
-    await settleUntil(() => services.toasts.length > 0)
-    expect(asked).toEqual(["a"])
-    expect(services.toasts).toEqual([
-      expect.objectContaining({
-        title: "Could not retry task",
-        message: `The run of ${SLUG} is stopping or past its task stage; retry a once it has ended.`,
-        variant: "error",
-        duration: READABLE_TOAST_DURATION_MS,
-      }),
-    ])
-    expect(services.sent).toEqual([])
-  } finally {
-    await release()
-  }
 })
