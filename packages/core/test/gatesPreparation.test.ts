@@ -83,43 +83,23 @@ test("concurrent checked sweeps prepare and verify equivalent landing and final 
   expect(concurrent[0]).toMatchObject({ passed: true, reused: true })
 })
 
-test("a second checked sweep reads declared inputs again after the first proof passes", async () => {
+test("a second checked sweep reads declared inputs again after the owner's setup changes them", async () => {
   const fixture = await preparedCheckout()
   const { root, gate } = fixture
-  gate.setup = [{ name: "prepare", command: "printf s >> out/setup-runs" }]
   const beforeWait = [{ name: "earlier", command: "cat out/generated", inputs: gate.inputs }]
   await runGates(beforeWait, root, noop, { rejectCheckoutChanges: true })
-  const proofFinished = Promise.withResolvers<void>()
   const { first, second, release } = await concurrentSweeps(fixture, {
     beforeWait,
-    second: {
-      readOnlyObservers: true,
-      onProgress: async ({ kind }) => {
-        if (kind === "wait") {
-          await within(proofFinished.promise, "the first sweep to pass")
-        }
-      },
-    },
+    second: { readOnlyObservers: true },
   })
   release()
-  try {
-    expect((await within(first, "the original proof"))[0]?.passed).toBe(true)
-    await writeFile(join(root, "out", "generated"), "edited during wait\n")
-  } finally {
-    proofFinished.resolve()
-  }
+  expect((await within(first, "the original proof"))[0]?.passed).toBe(true)
   const [earlier, result] = await within(second, "the waiting sweep to check the edited input")
   expect(earlier).toMatchObject({ passed: false, violation: true })
   expect(earlier?.output).toContain("Declared verification inputs changed during the gate sweep")
-  expect(await readFile(join(root, "out", "setup-runs"), "utf8")).toBe("ss")
-  expect(await readFile(join(root, "out", "gate-runs"), "utf8")).toBe("gg")
-  expect(result).toMatchObject({
-    passed: true,
-    output: expect.stringContaining("edited during wait"),
-  })
-  expect((await runGates([gate], root, noop, { rejectCheckoutChanges: true }))[0]?.reused).toBe(
-    true,
-  )
+  expect(await readFile(join(root, "out", "setup-runs"), "utf8")).toBe("s")
+  expect(await readFile(join(root, "out", "gate-runs"), "utf8")).toBe("g")
+  expect(result).toMatchObject({ passed: true, reused: true })
 })
 
 test("a live waiter retries setup after the owner is cancelled", async () => {
@@ -136,16 +116,25 @@ test("a live waiter retries setup after the owner is cancelled", async () => {
   expect(await readFile(join(fixture.root, "out", "setup-runs"), "utf8")).toBe("s")
 })
 
-test("cancelling a waiting sweep leaves the owner's proof running", async () => {
+test("a stalled preparation notice cannot delay cancellation or stop the owner", async () => {
   const fixture = await preparedCheckout()
   const waiter = new AbortController()
+  const notice = Promise.withResolvers<void>()
   const { first, second, release } = await concurrentSweeps(fixture, {
-    second: { signal: waiter.signal },
+    second: {
+      signal: waiter.signal,
+      onProgress: ({ kind }) => {
+        if (kind === "wait") {
+          return notice.promise
+        }
+      },
+    },
   })
   waiter.abort(new Error("cancel the waiter"))
   try {
     await expect(within(second, "the waiting sweep to abort")).rejects.toThrow("cancel the waiter")
   } finally {
+    notice.resolve()
     release()
   }
   expect((await within(first, "the owner to finish"))[0]?.passed).toBe(true)

@@ -1,6 +1,7 @@
 /** Process-wide bound role catalogs, proof caches and in-flight verification. */
 import { gateExecutionIdentity } from "./gateFingerprint.ts"
 import type { GateProgress, GateResult } from "./gateResult.ts"
+import { reportGateWait } from "./gateSlots.ts"
 import { reloadSafeRegistry } from "./hostRegistry.ts"
 import { gateEnvironment } from "./proofDigest.ts"
 import { DEFAULT_GATE_TIMEOUT_MS } from "./runShell.ts"
@@ -116,7 +117,7 @@ async function coordinatedPreparation(
     signal?.throwIfAborted()
     const running = pending.get(key)
     if (running) {
-      await onWait()
+      reportGateWait(onWait)
       const proof = await settledProof(running, signal)
       signal?.throwIfAborted()
       if (proof?.result.violation) {
