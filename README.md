@@ -3140,7 +3140,8 @@ that applies:
 
 1. **Waits for a run already under way** that it did not start, such as a run
    a plugin load resumed or one you started yourself. When the watch sees a
-   plan running, even in another process, it counts that plan as tried. If
+   plan running or sees automatic repair of a failed run, even in another
+   process, it counts that plan as tried. If
    the run stops or fails, the watch leaves it for you, even after a reload.
    It still waits for each new run you start for the same plan.
 2. **Looks at every plan in review**, oldest plan first, as

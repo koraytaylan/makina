@@ -7,7 +7,7 @@
 
 import { awaitUnderwayRun, plansForPass, underwayReason } from "./autoModeUnderway.ts"
 import { doublingBackoffMs, MAX_TRACKER_RETRY_MS } from "./backoff.ts"
-import { admissionIsLive } from "./checkpointLock.ts"
+import { admissionIsLive, selfRepairIsLive } from "./checkpointLock.ts"
 import { ACTIVE_RUN_PHASES } from "./checkpointTypes.ts"
 import { IMPLEMENT_COMMAND_NAME } from "./commandText.ts"
 import { compareCodeUnits } from "./compare.ts"
@@ -131,14 +131,26 @@ async function readPlans(watch: WatchSession): Promise<DashboardPlan[]> {
   const { root, planPoll, attempted } = watch
   const plans = await named("read the plans", () => loadDashboardPlans(root, "schedule", planPoll))
   const active = plans.filter(
-    (plan) =>
-      !attempted.has(plan.slug) &&
-      executionRunsTasks(plan.execution) &&
-      plan.checkpoint !== undefined &&
-      ACTIVE_RUN_PHASES.has(plan.checkpoint.phase),
+    ({ slug, execution }) =>
+      !attempted.has(slug) &&
+      (executionRunsTasks(execution) || execution === RUN_STATE_LABELS.repairing),
   )
-  await forEachSequentially(active, async ({ slug }) => {
-    if (!(await admissionIsLive(root, slug))) {
+  await forEachSequentially(active, async ({ slug, checkpoint, execution }) => {
+    // A stop marker masks which lock is live. A refused start alone is not a run.
+    if (checkpoint?.phase === "failed") {
+      if (
+        execution === RUN_STATE_LABELS.repairing ||
+        (execution === RUN_STATE_LABELS.stopping &&
+          (await selfRepairIsLive(root, slug, { requireOwner: true })))
+      ) {
+        await recordAttempt(watch, slug)
+      }
+    } else if (
+      checkpoint !== undefined &&
+      executionRunsTasks(execution) &&
+      ACTIVE_RUN_PHASES.has(checkpoint.phase) &&
+      !(await admissionIsLive(root, slug))
+    ) {
       await recordAttempt(watch, slug)
     }
   })
