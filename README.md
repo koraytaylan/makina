@@ -3627,8 +3627,13 @@ also appended to `~/.local/state/makina/diagnostics.log`.
 - each tool call, command and started workflow with what came back, and each
   failure with its stack trace and causes;
 - task stages, each report about an agent at work in a task (a role session or
-  a gate: queued, running, then how it ended), notices, saved checkpoints and
-  role starts and ends;
+  a gate: queued, running, then how it ended), notices, checkpoints and
+  role starts and ends. Each phase starts with a full `checkpoint` event.
+  Between snapshots, `checkpoint.delta` contains the current run fields in
+  `run` and only new or changed entries in `tasks`. Replace those task entries
+  to reconstruct the next snapshot. After at most 64 changes the journal
+  writes another full snapshot. The separate checkpoint used to resume a
+  run stays complete on every save;
 - elapsed milliseconds and stage for checkout scans (`checkout.snapshot`),
   elapsed milliseconds for declared input
   reads (`proof.inputs`) and gate sweeps (`gate.sweep`), including how many

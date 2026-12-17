@@ -5,6 +5,7 @@
  */
 import { appendFileSync, mkdirSync, rmSync } from "node:fs"
 import { dirname, join } from "node:path"
+import type { Checkpoint } from "./checkpointTypes.ts"
 import { excerpt } from "./excerpt.ts"
 import { PRIVATE_DIRECTORY_MODE, PRIVATE_FILE_MODE } from "./fsPath.ts"
 import { hostEnvironment } from "./hostEnvironment.ts"
@@ -30,7 +31,16 @@ interface Segment {
   bytes: number
 }
 
+/** Task fingerprints belong only to the live checkpoint that produced this journal stream. */
+interface CheckpointSnapshot {
+  phase: Checkpoint["phase"]
+  segment: number
+  deltas: number
+  tasks: Map<string, string>
+}
+
 interface Journal {
+  checkpoints?: WeakMap<Checkpoint, CheckpointSnapshot>
   readonly directory: string
   /** What the journal's first entry states about the process and the checkout. */
   readonly facts: Readonly<Record<string, unknown>>

@@ -25,9 +25,11 @@ import { requestStop } from "../src/checkpointStop.ts"
 import { DEVELOPER_FAILURE_STAGES } from "../src/checkpointTypes.ts"
 import { PERMISSION_MODULUS, PRIVATE_DIRECTORY_MODE, PRIVATE_FILE_MODE } from "../src/fsPath.ts"
 import { InvalidCheckpointError } from "../src/invalidCheckpointError.ts"
+import { journalCheckpoint, MAX_CHECKPOINT_DELTAS, withJournal } from "../src/journal.ts"
 import { forEachSequentially } from "../src/sequential.ts"
 import { baseCheckpoint, NONEXISTENT_PID, OLD_LOCK_TIME } from "./checkpointFixtures.ts"
 import { scratchDirectories } from "./execution.ts"
+import { journalOfType, testJournal } from "./journalFixture.ts"
 
 const scratch = scratchDirectories("makina-checkpoint-")
 let root = ""
@@ -239,4 +241,50 @@ test("an invalid checkpoint rejects with its own error class, and an unreadable 
   const unreadable = await loadCheckpoint(root, checkpoint.slug).catch((error: unknown) => error)
   expect(unreadable).toBeInstanceOf(Error)
   expect(unreadable).not.toBeInstanceOf(InvalidCheckpointError)
+})
+
+test("checkpoint journal records changed tasks between full phases while durable saves stay complete", async () => {
+  root = await scratch()
+  const journal = await testJournal()
+  const checkpoint = baseCheckpoint(root, { phase: "running" })
+  const save = () => withJournal(journal, () => saveCheckpoint(root, checkpoint))
+  const first = taskState(checkpoint, "a")
+  first.update = "one"
+  taskState(checkpoint, "b")
+  await save()
+  first.update = "two"
+  await save()
+  expect((await loadCheckpoint(root, checkpoint.slug))?.tasks).toEqual(checkpoint.tasks)
+  const changes = await journalOfType(journal.directory, "checkpoint.delta")
+  expect(changes).toHaveLength(1)
+  expect(changes[0]?.tasks).toEqual({ a: first })
+  checkpoint.phase = "stopped"
+  await save()
+  const full = await journalOfType(journal.directory, "checkpoint")
+  expect(full).toHaveLength(2)
+  expect(full[0]?.checkpoint).toMatchObject({ tasks: { a: { update: "one" } } })
+  expect(full[1]?.checkpoint).toEqual(checkpoint)
+})
+
+test("the journal renews its checkpoint after a bounded run of changes and after task removal", async () => {
+  const journal = await testJournal()
+  const checkpoint = baseCheckpoint(await scratch(), { phase: "running" })
+  const task = taskState(checkpoint, "a")
+  withJournal(journal, () => {
+    journalCheckpoint(checkpoint)
+    for (let i = 0; i <= MAX_CHECKPOINT_DELTAS; i += 1) {
+      task.gateAttempts += 1
+      journalCheckpoint(checkpoint)
+    }
+    checkpoint.tasks = {}
+    journalCheckpoint(checkpoint)
+  })
+  expect(await journalOfType(journal.directory, "checkpoint.delta")).toHaveLength(
+    MAX_CHECKPOINT_DELTAS,
+  )
+  expect(await journalOfType(journal.directory, "checkpoint")).toMatchObject([
+    { checkpoint: { tasks: { a: { gateAttempts: 0 } } } },
+    { checkpoint: { tasks: { a: task } } },
+    { checkpoint },
+  ])
 })

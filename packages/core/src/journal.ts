@@ -7,6 +7,7 @@
 import { AsyncLocalStorage } from "node:async_hooks"
 import { mkdir } from "node:fs/promises"
 import { dirname, join } from "node:path"
+import type { Checkpoint } from "./checkpointTypes.ts"
 import { shownCause } from "./errorMessage.ts"
 import { readStateFileTail } from "./fsBoundedRead.ts"
 import { PRIVATE_DIRECTORY_MODE, PRIVATE_FILE_MODE, writeFileAtomic } from "./fsPath.ts"
@@ -93,6 +94,53 @@ function journalEvent(type: string, fields: Readonly<Record<string, unknown>> = 
   if (journal !== undefined) {
     writeEntry(journal, EVENTS_STREAM, { type, ...fields })
   }
+}
+
+/** Bound the number of changes to replay to reconstruct a diagnostic snapshot. */
+const MAX_CHECKPOINT_DELTAS = 64
+
+/** Keep the whole run record, replacing only changed tasks between full snapshots.
+ * A lost write, a phase change, a new segment or task removal starts a new baseline.
+ * Recovery always reads the separate, complete durable checkpoint.
+ */
+function journalCheckpoint(checkpoint: Checkpoint): void {
+  const journal = currentJournal()
+  if (!journal) {
+    return
+  }
+  journal.checkpoints ??= new WeakMap()
+  const previous = journal.checkpoints.get(checkpoint)
+  const { tasks, ...run } = checkpoint
+  const fingerprints = new Map(
+    Object.entries(tasks).map(([id, task]) => [id, sha256Hex(JSON.stringify(task))]),
+  )
+  let deltas = 0
+  if (
+    previous &&
+    previous.phase === run.phase &&
+    previous.deltas < MAX_CHECKPOINT_DELTAS &&
+    previous.segment === journal.streams.get(EVENTS_STREAM)?.number &&
+    [...previous.tasks.keys()].every((id) => fingerprints.has(id))
+  ) {
+    const changed = Object.entries(tasks).filter(
+      ([id]) => fingerprints.get(id) !== previous.tasks.get(id),
+    )
+    deltas = previous.deltas + 1
+    journalEvent("checkpoint.delta", { plan: run.slug, run, tasks: Object.fromEntries(changed) })
+  } else {
+    journalEvent("checkpoint", { plan: run.slug, checkpoint })
+  }
+  const segment = journal.streams.get(EVENTS_STREAM)
+  if (journal.lost || !segment) {
+    journal.checkpoints.delete(checkpoint)
+    return
+  }
+  journal.checkpoints.set(checkpoint, {
+    phase: run.phase,
+    segment: segment.number,
+    deltas,
+    tasks: fingerprints,
+  })
 }
 
 /** Elapsed milliseconds since a monotonic start, separate from the event’s wall clock. */
@@ -210,6 +258,7 @@ function reportedFailure(error: unknown): string {
 export {
   createJournal,
   currentJournal,
+  journalCheckpoint,
   journalEvent,
   journalFailure,
   journalPointer,
@@ -217,6 +266,7 @@ export {
   journalSessionRecord,
   journalTiming,
   journalTranscript,
+  MAX_CHECKPOINT_DELTAS,
   registerJournal,
   reportedFailure,
   unregisterJournal,
