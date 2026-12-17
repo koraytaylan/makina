@@ -135,7 +135,7 @@ function validCheckpoint(value: unknown, slug: string): value is Checkpoint {
   )
 }
 
-function validCheckpointFinding(value: unknown): boolean {
+function validCheckpointFinding(value: unknown): value is Record<string, unknown> {
   if (!isPlainRecord(value)) {
     return false
   }
@@ -144,8 +144,20 @@ function validCheckpointFinding(value: unknown): boolean {
     typeof record.title === "string" &&
     record.title.trim() !== "" &&
     (record.severity === undefined || memberOf(SEVERITY_SET, record.severity)) &&
-    ["file", "note", "fix"].every((key) => isOptionalString(record[key])) &&
+    ["file", "note", "fix", "restates"].every((key) => isOptionalString(record[key])) &&
     (record.planRecord === undefined || record.planRecord === true)
+  )
+}
+
+function validReviewReport(value: unknown): boolean {
+  return validCheckpointFinding(value) && value.additionalReports === undefined
+}
+
+function validLedgerFinding(value: unknown): boolean {
+  return (
+    validCheckpointFinding(value) &&
+    (value.additionalReports === undefined ||
+      (Array.isArray(value.additionalReports) && value.additionalReports.every(validReviewReport)))
   )
 }
 
@@ -160,7 +172,7 @@ function validReviewRound(value: unknown): boolean {
         verdict.verdict === "ACCEPT" ||
         verdict.verdict === "REJECT") &&
       Array.isArray(verdict.findings) &&
-      verdict.findings.every(validCheckpointFinding) &&
+      verdict.findings.every(validReviewReport) &&
       (verdict.resolved === undefined ||
         (Array.isArray(verdict.resolved) &&
           verdict.resolved.every((id) => typeof id === "string"))),
@@ -190,7 +202,7 @@ function validTaskCheckpoint(value: unknown): boolean {
         record.retryFailures.every((fingerprint) => typeof fingerprint === "string"))) &&
     (record.reviewRound === undefined || validReviewRound(record.reviewRound)) &&
     (record.reviewLedger === undefined ||
-      (Array.isArray(record.reviewLedger) && record.reviewLedger.every(validCheckpointFinding))) &&
+      (Array.isArray(record.reviewLedger) && record.reviewLedger.every(validLedgerFinding))) &&
     optionalCount(record.reviewRecoveries) &&
     optionalCount(record.minorCorrections) &&
     optionalOid(record.reviewRejectedHead) &&

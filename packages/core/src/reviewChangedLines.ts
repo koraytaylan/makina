@@ -1,7 +1,9 @@
 /** The lines a task changed since its rejected review snapshot, and whether a finding cites them. */
+import type { LedgerFinding } from "./checkpointTypes.ts"
 import { errorMessage } from "./errorMessage.ts"
 import type { TaskRunContext } from "./factoryTypes.ts"
 import { changesSinceRejection } from "./reviewDiff.ts"
+import { classReports } from "./taskReviewScopes.ts"
 import type { Finding } from "./types.ts"
 import { type DiffHunk, diffFiles, diffFileText, wholeFileChanges } from "./unifiedDiff.ts"
 import { findingLines, findingPath } from "./verdict.ts"
@@ -14,6 +16,9 @@ const UNNAMED_FILE = ""
 
 /** The range of a file changed as a whole: every line it has or had. */
 const WHOLE_FILE: [number, number] = [0, Number.MAX_SAFE_INTEGER]
+
+/** Changes a Git header can record alongside textual hunks. */
+const FILE_METADATA = /^(?:old mode|rename from|copy from) /u
 
 /** The task's changes since its rejected snapshot: the diff and the new-side lines it touches. */
 interface LaterChanges {
@@ -121,10 +126,11 @@ interface ScopeSite {
 function touchedScopes<T extends { ranges: ScopeSite[] }>(
   scopes: readonly T[],
   changed: ChangedLines,
-  ledger: readonly Finding[],
+  ledger: readonly LedgerFinding[],
 ): T[] {
+  const reports = ledger.flatMap(classReports)
   return scopes.filter((scope) =>
-    scope.ranges.some((range) => rangeTouched(range, changed, ledger)),
+    scope.ranges.some((range) => rangeTouched(range, changed, reports)),
   )
 }
 
@@ -148,24 +154,22 @@ function rangeTouched(
   return [...changed].some(([path, hunks]) => hunks.some((lines) => rangeHolds(range, path, lines)))
 }
 
-/** The scopes, by index, whose ranges hold lines of `hunk`; every scope when none does, or the hunk's file is unnamed. */
+/** The scopes, by index, whose ranges hold lines of `hunk`. An unnamed file has no matching range. */
 function hunkScopes(
   scopes: readonly { ranges: ScopeSite[] }[],
   path: string | undefined,
   hunk: DiffHunk,
 ): number[] {
-  const all = scopes.map((_scope, index) => index)
   if (path === undefined) {
-    return all
+    return []
   }
   const lines = hunkRange(hunk)
-  const holders = all.filter((index) =>
-    (scopes[index]?.ranges ?? []).some((range) => rangeHolds(range, path, lines)),
-  )
-  if (holders.length === 0) {
-    return all
-  }
-  return holders
+  return scopes.flatMap(({ ranges }, index) => {
+    if (ranges.some((range) => rangeHolds(range, path, lines))) {
+      return [index]
+    }
+    return []
+  })
 }
 
 /**
@@ -178,9 +182,10 @@ function changesByScope(diff: string, scopes: readonly { ranges: ScopeSite[] }[]
   return scopes.map((_scope, index) =>
     files
       .flatMap((file) => {
-        const shown = file.hunks.filter((hunk) =>
-          hunkScopes(scopes, file.path, hunk).includes(index),
-        )
+        const shown = file.hunks.filter((hunk) => {
+          const holders = hunkScopes(scopes, file.path, hunk)
+          return holders.length === 0 || holders.includes(index)
+        })
         if (shown.length === 0 && file.hunks.length > 0) {
           return []
         }
@@ -214,24 +219,43 @@ function atChangedCode(finding: Finding, changed: ChangedLines): boolean {
   )
 }
 
-/** Whether any scope range in `scopes` covers the file cited by `finding`. */
+/** Whether the scopes cover every report of a class, including reports from later scopes. */
 function scopeCoversFinding<T extends { ranges: ScopeSite[] }>(
   scopes: readonly T[],
-  finding: Finding,
+  finding: LedgerFinding,
 ): boolean {
-  const site = findingSite(finding)
-  if (site === undefined) {
-    return false
-  }
-  return scopes.some((scope) => scope.ranges.some((range) => sameFile(range.file, site.path)))
+  return classReports(finding).every((report) => {
+    const site = findingSite(report)
+    return (
+      site !== undefined &&
+      scopes.some((scope) => scope.ranges.some((range) => sameFile(range.file, site.path)))
+    )
+  })
 }
 
 /** Whether any open ledger entry is fileless or cites a file outside every range in `scopes`. */
 function hasUncoveredLedgerEntry<T extends { ranges: ScopeSite[] }>(
-  ledger: readonly Finding[],
+  ledger: readonly LedgerFinding[],
   scopes: readonly T[],
 ): boolean {
   return ledger.some((entry) => !scopeCoversFinding(scopes, entry))
+}
+
+/** Even a single range needs a reviewer for changes it cannot show, including file metadata. */
+function needsCrossCuttingReview(
+  scopes: readonly { ranges: ScopeSite[] }[],
+  ledger: readonly LedgerFinding[],
+  diff: string,
+): boolean {
+  if (scopes.length >= 2 || hasUncoveredLedgerEntry(ledger, scopes)) {
+    return true
+  }
+  return diffFiles(diff).some(
+    (file) =>
+      file.hunks.length === 0 ||
+      file.header.some((line) => FILE_METADATA.test(line)) ||
+      file.hunks.some((hunk) => hunkScopes(scopes, file.path, hunk).length === 0),
+  )
 }
 
 export {
@@ -242,6 +266,7 @@ export {
   hasUncoveredLedgerEntry,
   type LaterChanges,
   laterChanges,
+  needsCrossCuttingReview,
   scopeCoversFinding,
   touchedScopes,
 }

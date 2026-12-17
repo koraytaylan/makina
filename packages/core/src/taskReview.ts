@@ -2,16 +2,16 @@
 import { saveCheckpoint } from "./checkpoint.ts"
 import { errorMessage } from "./errorMessage.ts"
 import { writeTaskStatus } from "./factoryContext.ts"
-import { blockingFindings, compactFindings } from "./factoryFindings.ts"
+import { blockingFindings } from "./factoryFindings.ts"
 import type { TaskRunContext } from "./factoryTypes.ts"
 import { statusClean } from "./gitStatus.ts"
 import { commitAll } from "./gitTree.ts"
 import { approvedPlanRef, restorePlanRecord } from "./planRecord.ts"
 import {
   type ChangedLines,
-  hasUncoveredLedgerEntry,
   type LaterChanges,
   laterChanges,
+  needsCrossCuttingReview,
   touchedScopes,
 } from "./reviewChangedLines.ts"
 import { ReviewDeliveryError } from "./reviewDeliveryError.ts"
@@ -74,11 +74,9 @@ async function advanceTaskReview(state: TaskDriveState): Promise<TaskProgress> {
     return acceptReviewVerdict(state, review.narrowedScopes, reviewedHead, verdict)
   }
   const { context } = state
+  const ledger = advanceLedger(context.tstate.reviewLedger ?? [], verdict)
+  const evidence = rejectionChecklist(ledger)
   context.tstate.reviewAttempts += 1
-  const ledger = advanceLedger(context.tstate.reviewLedger ?? [], {
-    resolved: verdict.resolved,
-    findings: compactFindings(verdict.findings),
-  })
   context.tstate.reviewLedger = ledger
   context.tstate.reviewRound = undefined
   context.tstate.reviewRejectedHead = reviewedHead
@@ -87,7 +85,6 @@ async function advanceTaskReview(state: TaskDriveState): Promise<TaskProgress> {
     context,
     "recording the rejected checkout state",
   )
-  const evidence = rejectionChecklist(ledger)
   if (implementationRole(context) === "architect" && context.developerSessionId) {
     // The live architect holds the context, and a report-only diagnosis would forbid it to edit.
     state.reviewCorrection = evidence
@@ -247,8 +244,8 @@ function contractOf(work: string): string {
 
 /**
  * The scopes one round judges. A first round judges every scope and the cross-cutting one. A later
- * round judges only the scopes the change since the rejected snapshot touches, and the cross-cutting
- * scope only when two or more of them changed, since it compares scopes with one another.
+ * round judges the ranges changed or cited, with a cross-cutting reviewer for multiple ranges
+ * or material outside those ranges.
  */
 async function selectReviewScopes(
   context: TaskRunContext,
@@ -261,7 +258,7 @@ async function selectReviewScopes(
   }
   const open = context.tstate.reviewLedger ?? []
   const scopes = touchedScopes(allScopes, later.lines, open)
-  const crossCutting = scopes.length >= 2 || hasUncoveredLedgerEntry(open, scopes)
+  const crossCutting = needsCrossCuttingReview(scopes, open, later.diff)
   return {
     scopes,
     crossCutting,

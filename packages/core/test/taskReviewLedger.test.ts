@@ -1,12 +1,14 @@
 import { expect, test } from "bun:test"
-import { hasUncoveredLedgerEntry } from "../src/reviewChangedLines.ts"
+import { hasUncoveredLedgerEntry, touchedScopes } from "../src/reviewChangedLines.ts"
 import {
   advanceLedger,
   CONTRACT_CHANGED_NOTE,
+  MAX_REJECTION_CHECKLIST_BYTES,
   rejectionChecklist,
   reviewLedgerSection,
   uncoveredOpenFindings,
 } from "../src/taskReviewLedger.ts"
+import { classReports } from "../src/taskReviewScopes.ts"
 import { DEFAULT_FINDING_SEVERITY, type Finding } from "../src/types.ts"
 
 /** One defect class as a reviewer reported it. */
@@ -72,7 +74,8 @@ test("several findings restating one entry leave one entry holding every site", 
     ],
   })
   expect(ledger.map((entry) => entry.title)).toEqual(["A in scope one", "B"])
-  expect(ledger[0]?.note).toBe("site one\nsite two")
+  expect(classReports(ledger[0]).map(({ note }) => note)).toEqual(["site one", "site two"])
+  expect(rejectionChecklist(ledger)).toContain("what would close A in scope two")
 })
 
 test("several findings restating one entry leave it with the highest severity any of them gave", () => {
@@ -98,12 +101,46 @@ test("a finding restating several entries replaces the first and closes the othe
   expect(ledger.map((entry) => entry.title)).toEqual(["A and C as one class", "B"])
 })
 
+test("same-title reports keep every restatement, site and fix in the ledger and the fix request", () => {
+  const first = { ...defect("A"), title: "shared", restates: "L1" }
+  const second = { ...defect("B"), title: "shared", restates: "L2", planRecord: true as const }
+  const ledger = advanceLedger([defect("A"), defect("B")], { findings: [first, second] })
+  expect(ledger.map((entry) => entry.title)).toEqual(["shared"])
+  expect(ledger[0]?.additionalReports).toEqual([
+    { ...defect("B"), title: "shared", planRecord: true },
+  ])
+  const checklist = rejectionChecklist(ledger)
+  const section = reviewLedgerSection({ entries: ledger }, { kind: "above" })
+  for (const rendered of [checklist, section]) {
+    for (const title of ["A", "B"]) {
+      expect(rendered).toContain(`docs/development/${title}.md:12`)
+      expect(rendered).toContain(`what would close ${title}`)
+      expect(rendered).toContain(`the evidence of ${title}`)
+    }
+  }
+  const scopes = ["A", "B", "C"].map((name) => ({
+    id: name,
+    ranges: [{ file: `docs/development/${name}.md`, start: 1, end: 20 }],
+    material: [],
+  }))
+  expect(touchedScopes(scopes, new Map(), ledger).map(({ id }) => id)).toEqual(["A", "B"])
+  expect(hasUncoveredLedgerEntry(ledger, scopes.slice(0, 1))).toBe(true)
+  expect(uncoveredOpenFindings(ledger, scopes.slice(0, 1)).uncovered).toEqual(ledger)
+})
+
 test("the fixer's checklist names every class still open", () => {
   const checklist = rejectionChecklist([defect("A"), defect("B")])
   expect(checklist).toContain("fix every site of each defect class")
   expect(checklist).toContain("A")
   expect(checklist).toContain("B")
   expect(checklist).toContain("what would close A")
+})
+
+test("a fix request past its byte bound is refused whole, leaving the full ledger intact", () => {
+  const note = "ç".repeat(MAX_REJECTION_CHECKLIST_BYTES / 2)
+  const ledger = [{ ...defect("A"), note }]
+  expect(() => rejectionChecklist(ledger)).toThrow(`exceeds ${MAX_REJECTION_CHECKLIST_BYTES} bytes`)
+  expect(ledger).toEqual([{ ...defect("A"), note }])
 })
 
 test("the checklist asks for the smallest change at a site, not a rewrite", () => {
@@ -131,7 +168,9 @@ test("a packet's ledger lists every open class under its id, whatever it shows o
 
 test("a ledger raised under an earlier contract revision says so, and only then", () => {
   const moved = reviewLedgerSection({ ...OPEN, contractChanged: true }, { kind: "unmeasured" })
-  expect(moved).toContain(`the evidence of B${CONTRACT_CHANGED_NOTE}\n\n# Changes since`)
+  expect(moved).toContain(
+    `the evidence of B\n  Suggested fix: what would close B${CONTRACT_CHANGED_NOTE}\n\n# Changes since`,
+  )
   expect(moved).toContain("whose reading an amendment names as superseded, is retired")
   expect(reviewLedgerSection(OPEN, { kind: "unmeasured" })).not.toContain(
     CONTRACT_CHANGED_NOTE.trim(),

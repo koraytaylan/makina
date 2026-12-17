@@ -3,6 +3,7 @@ import {
   aggregateScopeFindings,
   CROSS_CUTTING_SCOPE_ID,
   changedRows,
+  classReports,
   MAX_REVIEW_SCOPES,
   MAX_SCOPE_CHANGED_LINES,
   scopeDescription,
@@ -112,8 +113,7 @@ test("the same class reported by two scopes is one class with both its notes", (
     "a citation that does not pin its claim",
     "a bound stated tighter than the test",
   ])
-  expect(classes[0].note).toContain("site one")
-  expect(classes[0].note).toContain("site two")
+  expect(classReports(classes[0]).map(({ note }) => note)).toEqual(["site one", "site two"])
 })
 
 test("a class two scopes rank differently keeps the higher severity, whichever scope reported first", () => {

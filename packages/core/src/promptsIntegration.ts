@@ -66,7 +66,7 @@ ${input.diff}
 ${input.diff}
 \`\`\``
     scopeNote = `# Your scope: what spans scopes
-Judge only the defects that no single range can show: a behaviour stated in two places that gives differing accounts, a claim in one place contradicted by another, and a rule the change breaks across the whole change. Every other defect belongs to the range that holds it, and another reviewer judges that range; do not report it here.`
+Judge every file change outside the line ranges, including mode changes, renames (both names), copies, binary changes and empty files added or removed. Report defects in these changes even when they affect only one file. Also judge defects that span ranges, such as contradictory claims or a rule broken across the whole change. Leave defects confined to a single reviewed line range to its reviewer.`
     receipt = `\n${scopeReceiptInstruction(scope.id, scope.crossCutting)}`
   } else {
     material = `# Changed lines in your scope

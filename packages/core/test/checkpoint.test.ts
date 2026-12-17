@@ -168,6 +168,33 @@ test("a task's update and whether its followers were told persist, and neither i
   await expect(loadCheckpoint(root, checkpoint.slug)).rejects.toThrow("invalid factory checkpoint")
 })
 
+test("a saved defect class keeps its other reports and an invalid report refuses the checkpoint unchanged", async () => {
+  root = await scratch()
+  const checkpoint = baseCheckpoint(root)
+  const task = taskState(checkpoint, "a")
+  const report = { title: "same", file: "b.ts", fix: "replace B" }
+  task.reviewLedger = [{ title: "same", file: "a.ts", additionalReports: [report] }]
+  await saveCheckpoint(root, checkpoint)
+  expect((await loadCheckpoint(root, checkpoint.slug))?.tasks.a.reviewLedger).toEqual(
+    task.reviewLedger,
+  )
+  const file = join(slugDir(root, checkpoint.slug), CHECKPOINT_FILE)
+  await forEachSequentially(
+    [{ fix: 1 }, { restates: 1 }, { additionalReports: [report] }],
+    async (fields) => {
+      const invalid = { ...report, ...fields }
+      const broken = JSON.stringify(checkpoint).replace(JSON.stringify(report), () =>
+        JSON.stringify(invalid),
+      )
+      await writeFile(file, broken)
+      await expect(loadCheckpoint(root, checkpoint.slug)).rejects.toThrow(
+        "invalid factory checkpoint",
+      )
+      expect(await readFile(file, "utf8")).toBe(broken)
+    },
+  )
+})
+
 test("failure history and architect ownership persist, while older task checkpoints remain readable", async () => {
   root = await scratch()
   const checkpoint = baseCheckpoint(root, { phase: "running" })

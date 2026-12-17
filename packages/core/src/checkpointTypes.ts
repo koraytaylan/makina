@@ -104,6 +104,11 @@ export interface LeftCheckoutRecord {
   session?: string
 }
 
+/** A defect class led by its first report, with the class's highest severity and each other report kept intact. */
+export interface LedgerFinding extends Finding {
+  additionalReports?: Finding[]
+}
+
 export interface TaskCheckpoint {
   stage: (typeof TASK_STAGES)[number]
   /** Shared implementation-failure count (legacy field name), including assigned architect corrections. */
@@ -126,11 +131,11 @@ export interface TaskCheckpoint {
   /** The work and approved contract independent review last rejected; survives a retry, and any change to either supersedes it. */
   rejectedWork?: string
   /**
-   * The task review's ledger: every blocking finding of this attempt's rejected rounds, compacted, so a
+   * The task review's ledger: every open defect class of this attempt's rejected rounds, so a
    * later round judges them and raises a new defect class only on what changed since; a class is retired
    * only when the reviewer says it is resolved. Cleared on acceptance; a retry of the failed task keeps it.
    */
-  reviewLedger?: Finding[]
+  reviewLedger?: LedgerFinding[]
   /**
    * The scope verdicts a review round has delivered under one set of inputs, keyed by the scope. A
    * round interrupted by a stop or a resume reuses them when its inputs are unchanged, so only the

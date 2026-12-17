@@ -2,6 +2,7 @@
  * The task review's bounded scopes: the changed content a reviewer judges one range at a time, so a
  * strict contract's defect classes are enumerated completely instead of sampled from a whole diff.
  */
+import type { LedgerFinding } from "./checkpointTypes.ts"
 import { REVIEW_ID_KEY } from "./externalKeys.ts"
 import { higherSeverity } from "./findingSeverity.ts"
 import type { Finding } from "./types.ts"
@@ -164,34 +165,37 @@ function scopeDescription(scope: TaskReviewScope): string {
  * The scopes' findings as one list of defect classes: the same class reported by several scopes is
  * one class, and its sites are all of them, so the fixer closes the class in one pass.
  */
-function aggregateScopeFindings(perScope: readonly (readonly Finding[])[]): Finding[] {
-  const classes: Finding[] = []
+function aggregateScopeFindings(perScope: readonly (readonly Finding[])[]): LedgerFinding[] {
+  const classes = new Map<string, LedgerFinding>()
   for (const findings of perScope) {
     for (const finding of findings) {
-      const known = classes.find((entry) => entry.title === finding.title)
+      const known = classes.get(finding.title)
       if (known === undefined) {
-        classes.push({ ...finding })
+        classes.set(finding.title, { ...finding })
       } else {
         mergeScopeFinding(known, finding)
       }
     }
   }
-  return classes
+  return [...classes.values()]
 }
 
-/** Folds a later scope's report of a class into the class's first report, keeping every site and the higher severity. */
-function mergeScopeFinding(known: Finding, finding: Finding): void {
-  known.severity = higherSeverity(known.severity, finding.severity)
-  const notes = [known.note, finding.note].filter((note) => note !== undefined)
-  if (notes.length > 0) {
-    known.note = notes.join("\n")
+/** Preserve site, fix and note together. Only the class carries the round-local ids it replaces. */
+function mergeScopeFinding(known: LedgerFinding, finding: LedgerFinding): void {
+  const { additionalReports, restates, ...report } = finding
+  known.severity = higherSeverity(known.severity, report.severity)
+  known.additionalReports ??= []
+  known.additionalReports.push(report)
+  for (const other of additionalReports ?? []) {
+    known.additionalReports.push(other)
   }
-  if (known.file === undefined) {
-    known.file = finding.file
+  if (restates !== undefined) {
+    known.restates = [known.restates, restates].filter(Boolean).join(", ")
   }
-  if (known.restates === undefined) {
-    known.restates = finding.restates
-  }
+}
+
+function classReports(entry: LedgerFinding): Finding[] {
+  return [entry, ...(entry.additionalReports ?? [])]
 }
 
 /**
@@ -254,8 +258,10 @@ export {
   aggregateScopeFindings,
   CROSS_CUTTING_SCOPE_ID,
   changedRows,
+  classReports,
   MAX_REVIEW_SCOPES,
   MAX_SCOPE_CHANGED_LINES,
+  mergeScopeFinding,
   scopeDescription,
   scopeMaterial,
   scopeReceipt,

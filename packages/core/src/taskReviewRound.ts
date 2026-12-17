@@ -28,7 +28,6 @@ import { sha256Hex } from "./sha256.ts"
 import { leftCheckoutRefusal, markCheckoutLeft } from "./taskCheckoutLeft.ts"
 import { type LedgerChanges, type OpenLedger, reviewLedgerSection } from "./taskReviewLedger.ts"
 import {
-  aggregateScopeFindings,
   CROSS_CUTTING_SCOPE_ID,
   type ScopeReceipt,
   scopeDescription,
@@ -277,7 +276,7 @@ function judgeScope(request: ScopeReviewRequest): Promise<Verdict | null> {
 
 /** What one review round judged: the scopes that delivered, what they said and found, and what they missed. */
 interface TaskReviewRound {
-  /** The findings the delivered scopes reported, as one list of defect classes. */
+  /** Original findings in scope order, filtered before the ledger groups defect classes. */
   findings: Finding[]
   /** The ledger entries the delivered scopes closed. */
   resolved: string[]
@@ -379,7 +378,7 @@ function collectScopeFindings(
       rejected.push(id)
     }
   })
-  return { findings: aggregateScopeFindings([findings]), resolved, rejected, uncovered }
+  return { findings, resolved, rejected, uncovered }
 }
 
 /**

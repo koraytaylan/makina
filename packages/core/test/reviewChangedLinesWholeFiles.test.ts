@@ -3,10 +3,22 @@ import { chmod, mkdir, rename, writeFile } from "node:fs/promises"
 import { join } from "node:path"
 import { diffOmittingLockfiles } from "../src/gitMerge.ts"
 import { commitAll } from "../src/gitTree.ts"
-import { atChangedCode, changedLinesOf, touchedScopes } from "../src/reviewChangedLines.ts"
+import { taskScopePacket } from "../src/promptsIntegration.ts"
+import {
+  atChangedCode,
+  changedLinesOf,
+  needsCrossCuttingReview,
+  touchedScopes,
+} from "../src/reviewChangedLines.ts"
 import { settleLaterFindings } from "../src/taskReviewLedger.ts"
+import {
+  CROSS_CUTTING_SCOPE_ID,
+  MAX_SCOPE_CHANGED_LINES,
+  taskReviewScopes,
+} from "../src/taskReviewScopes.ts"
 import type { Finding } from "../src/types.ts"
 import { initTestRepository, scratchDirectories } from "./execution.ts"
+import { input } from "./promptsFixture.ts"
 
 const scratch = scratchDirectories("makina-review-changed-whole-")
 
@@ -54,6 +66,34 @@ test("the fixture's change gives no file a hunk", async () => {
   expect(diff).toContain(`rename to ${MOVED_TO}`)
   expect(diff).toContain("new file mode")
   expect(diff).not.toContain("@@")
+})
+
+test("a split review assigns standalone changes without lines even alongside just one later range", async () => {
+  const changes = await hunklessDiff()
+  const count = MAX_SCOPE_CHANGED_LINES + 1
+  const diff = `${changes}\ndiff --git a/text b/text\n--- a/text\n+++ b/text\n@@ -0,0 +1,${count} @@\n${"+added\n".repeat(count)}`
+  const scopes = taskReviewScopes(diff)
+  expect(scopes.length).toBeGreaterThan(1)
+  const ledger = [defect("open", "text:1")]
+  const single = scopes.slice(0, 1)
+  expect(needsCrossCuttingReview(single, ledger, changes)).toBe(true)
+  expect(needsCrossCuttingReview(single, ledger, "")).toBe(false)
+  const hunk = "--- a/text\n+++ b/text\n@@ -1 +1 @@\n-old\n+new"
+  expect(needsCrossCuttingReview(single, ledger, hunk)).toBe(false)
+  expect(needsCrossCuttingReview(single, ledger, `old mode 100644\nnew mode 100755\n${hunk}`)).toBe(
+    true,
+  )
+  expect(needsCrossCuttingReview(single, ledger, hunk.replace("b/text", "b/elsewhere"))).toBe(true)
+  const packet = taskScopePacket(
+    { ...input, root: input.worktree, diff, evidence: "passed" },
+    { id: CROSS_CUTTING_SCOPE_ID, crossCutting: true, description: "", material: "" },
+  )
+  expect(packet).toContain(changes)
+  const [assignment] = packet.split("# Diff under review")
+  expect(assignment).toContain("Judge every file change outside the line ranges")
+  for (const kind of ["mode", "rename", "binary", "empty file"]) {
+    expect(assignment).toContain(kind)
+  }
 })
 
 test.each([

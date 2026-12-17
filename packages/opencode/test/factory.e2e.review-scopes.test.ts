@@ -4,6 +4,7 @@ import { join } from "node:path"
 import { loadCheckpoint } from "@makina/core/checkpoint.ts"
 import { requestStop } from "@makina/core/checkpointStop.ts"
 import { compareCodeUnits } from "@makina/core/compare.ts"
+import { PRIOR_FINDING_NOTE_LIMIT } from "@makina/core/factoryFindings.ts"
 import { noop } from "@makina/core/noop.ts"
 import { REVIEWER_SLOTS } from "@makina/core/taskReviewRound.ts"
 import { CROSS_CUTTING_SCOPE_ID, MAX_SCOPE_CHANGED_LINES } from "@makina/core/taskReviewScopes.ts"
@@ -133,7 +134,20 @@ async function runScopedReview(): Promise<ScopedRun> {
       if (scope === CROSS_CUTTING_SCOPE_ID) {
         return verdictReply("ACCEPT", [], undefined, scope)
       }
-      return verdictReply("REJECT", [scopeFinding(scope)], undefined, scope)
+      return verdictReply(
+        "REJECT",
+        [
+          scopeFinding(scope),
+          {
+            title: "shared class",
+            file: `src/mathmod.ts:${scope.slice(1)}`,
+            fix: `shared fix in ${scope}`,
+            note: `${"x".repeat(PRIOR_FINDING_NOTE_LIMIT)} tail in ${scope}`,
+          },
+        ],
+        undefined,
+        scope,
+      )
     },
   })
   scopedRoots = roots.splice(0)
@@ -164,6 +178,9 @@ test(
     expect(checklist).toBeDefined()
     for (const scope of h.seen.scopes.filter((id) => id !== CROSS_CUTTING_SCOPE_ID)) {
       expect(checklist).toContain(`scope ${scope} has a defect`)
+      expect(checklist).toContain(`shared fix in ${scope}`)
+      expect(checklist).toContain(`tail in ${scope}`)
+      expect(h.packets.later.get("S1")).toContain(`tail in ${scope}`)
     }
     const saved = await loadCheckpoint(h.root, PLAN_SLUG)
     expect(saved?.tasks[TASK]?.reviewLedger).toBeUndefined()
@@ -256,7 +273,7 @@ test(
       expect(later.get(scope)).toContain("None of them touches your scope")
       expect(occurrences(later.get(scope) ?? "", fix)).toBe(0)
       // Every scope still judges every open class.
-      expect(later.get(scope)).toContain("- L3: [major] scope S3 has a defect")
+      expect(later.get(scope)).toContain("- L4: [major] scope S3 has a defect")
     }
     const crossCutting = later.get(CROSS_CUTTING_SCOPE_ID) ?? ""
     expect(crossCutting).toContain("# Changes since the rejected snapshot under review")

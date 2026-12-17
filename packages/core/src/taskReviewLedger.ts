@@ -1,10 +1,14 @@
 /** The task review's convergence: findings reported per defect class and a later round bounded by its ledger. */
-import type { TaskCheckpoint } from "./checkpointTypes.ts"
+import type { LedgerFinding, TaskCheckpoint } from "./checkpointTypes.ts"
 import { countOf } from "./countText.ts"
 import type { TaskRunContext } from "./factoryTypes.ts"
-import { higherSeverity } from "./findingSeverity.ts"
 import { atChangedCode, type ChangedLines, scopeCoversFinding } from "./reviewChangedLines.ts"
-import type { TaskReviewScope } from "./taskReviewScopes.ts"
+import {
+  aggregateScopeFindings,
+  classReports,
+  mergeScopeFinding,
+  type TaskReviewScope,
+} from "./taskReviewScopes.ts"
 import { DEFAULT_FINDING_SEVERITY, type Finding } from "./types.ts"
 
 /**
@@ -30,16 +34,6 @@ function restatedEntries(finding: Finding, ids: ReadonlySet<string>): string[] {
   return (finding.restates ?? "").split(RESTATED_ID_SEPARATOR).filter((id) => ids.has(id))
 }
 
-/** Folds a further report of a class into the entry that already holds it, keeping every site named and the higher severity. */
-function foldRestatement(entry: Finding, finding: Finding): Finding {
-  const notes = [entry.note, finding.note].filter((note) => note !== undefined)
-  return {
-    ...entry,
-    severity: higherSeverity(entry.severity, finding.severity),
-    ...(notes.length > 0 && { note: notes.join("\n") }),
-  }
-}
-
 /**
  * The ledger after a verdict. A finding that names the open entry it restates, by `restates`,
  * replaces that entry in place, so a class reworded or re-sited is one entry rather than a copy.
@@ -52,28 +46,32 @@ function foldRestatement(entry: Finding, finding: Finding): Finding {
  * an entry only in the round that reported it.
  */
 function advanceLedger(
-  ledger: readonly Finding[],
+  ledger: readonly LedgerFinding[],
   verdict: { resolved?: readonly string[]; findings: readonly Finding[] },
-): Finding[] {
+): LedgerFinding[] {
   const ids = new Set(ledger.map((_entry, index) => ledgerEntryId(index)))
-  const restated = new Map<string, Finding>()
+  const restated = new Map<string, LedgerFinding>()
   const merged = new Set<string>()
-  const fresh: Finding[] = []
-  for (const finding of verdict.findings) {
+  const fresh: LedgerFinding[] = []
+  for (const finding of aggregateScopeFindings([verdict.findings])) {
     const { restates: _restates, ...entry } = finding
     const [first, ...others] = restatedEntries(finding, ids)
     if (first === undefined) {
       fresh.push(entry)
     } else {
       const held = restated.get(first)
-      restated.set(first, (held && foldRestatement(held, entry)) ?? entry)
+      if (held === undefined) {
+        restated.set(first, entry)
+      } else {
+        mergeScopeFinding(held, entry)
+      }
       for (const other of others) {
         merged.add(other)
       }
     }
   }
   const retired = new Set(verdict.resolved ?? [])
-  const open: Finding[] = []
+  const open: LedgerFinding[] = []
   ledger.forEach((entry, index) => {
     const id = ledgerEntryId(index)
     const replacement = restated.get(id)
@@ -96,7 +94,7 @@ function advanceLedger(
 
 /** The defect classes a task's earlier rejected rounds left open, with the snapshot the last of them rejected. */
 interface OpenLedger {
-  entries: Finding[]
+  entries: LedgerFinding[]
   rejectedHead?: string
   /** Whether the approved contract revision moved after the findings were raised, by an amendment or a repair. */
   contractChanged?: true
@@ -162,11 +160,10 @@ The approved plan record's revision moved after these findings were raised, and 
 function reviewLedgerSection(ledger: OpenLedger, changes: LedgerChanges): string {
   const { rejectedHead } = ledger
   const entries = ledger.entries
-    .map((finding, index) => {
-      const site = (finding.file && ` (${finding.file})`) || ""
-      const note = (finding.note && `\n  ${finding.note}`) || ""
-      return `- ${ledgerEntryId(index)}: [${finding.severity ?? DEFAULT_FINDING_SEVERITY}] ${finding.title}${site}${note}`
-    })
+    .map(
+      (entry, index) =>
+        `- ${ledgerEntryId(index)}: ${classReports(entry).map(ledgerReport).join("\n  ")}`,
+    )
     .join("\n")
   return `# Review ledger
 Earlier rounds of this task rejected snapshot ${rejectedHead ?? "(a snapshot this run no longer holds)"} with these findings, each a defect class. Judge every one of them, at every site of its class:
@@ -180,6 +177,13 @@ Judge first whether every ledger finding is resolved at every site of its class;
 A ledger entry you judged resolved at every site of its class is retired: name its id in the verdict's "resolved" array, for example {"verdict": "REJECT", "findings": [], "resolved": ["L1"]}. An entry you neither retire nor raise again stays open and is judged again in the next round.
 
 A still-open class you report again, under a new title or at other sites, names the entry it restates in that finding's "restates" field, for example {"title": "...", "file": "path:line", "restates": "L1"}. The host replaces that entry with your finding, so one class stays one entry; a class reported without "restates" is a new entry, even when it is the same defect. When several entries are one class, name them all, for example "restates": "L1, L3": your finding replaces the first and the others close into it.`
+}
+
+function ledgerReport(finding: Finding): string {
+  const site = (finding.file && ` (${finding.file})`) || ""
+  const note = (finding.note && `\n  ${finding.note}`) || ""
+  const fix = (finding.fix && `\n  Suggested fix: ${finding.fix}`) || ""
+  return `[${finding.severity ?? DEFAULT_FINDING_SEVERITY}] ${finding.title}${site}${note}${fix}`
 }
 
 /** What a packet's ledger says of the task's changes since the rejected snapshot. */
@@ -228,33 +232,29 @@ function settleLaterFindings(
   return { kept, dropped }
 }
 
-/** The still-open defect classes as the fixer's checklist: each one a class to close at every site. */
-function rejectionChecklist(open: readonly Finding[]): string {
-  return [
+/** Maximum UTF-8 size of a task's consolidated review fix request. */
+const MAX_REJECTION_CHECKLIST_BYTES = 1_048_576
+
+/** @throws {Error} When the full checklist cannot be sent without losing findings. */
+function rejectionChecklist(open: readonly LedgerFinding[]): string {
+  const reports = open.flatMap(classReports)
+  const checklist = [
     "Each finding is a defect class still open on this task, from this round or an earlier one: fix every site of each defect class in your touches, searching all of your work for it, not only the sites listed, because the next review checks the whole class. Close every site with the smallest change that makes the claim true, and keep the wording of a sentence the finding does not name: a rewrite of a sentence the review already accepted loses the detail it accepted, and the next review finds that detail missing.",
     "Files to commit (fix these findings):",
-    ...open.map((finding) => {
-      let choice6: string
-      if (finding.fix) {
-        choice6 = ` — ${finding.fix}`
-      } else {
-        choice6 = ""
-      }
-      return `- ${finding.file ?? "(file n/a)"}: ${finding.title}${choice6}`
-    }),
+    ...reports.map(
+      ({ file, title, fix }) => `- ${file ?? "(file n/a)"}: ${title}${(fix && ` — ${fix}`) || ""}`,
+    ),
     "Files to undo (collateral edits, if any): none known",
     "",
     "Reviewer notes:",
-    ...open.map((finding) => {
-      let choice7: string
-      if (finding.note) {
-        choice7 = `\n  ${finding.note}`
-      } else {
-        choice7 = ""
-      }
-      return `- [${finding.severity ?? DEFAULT_FINDING_SEVERITY}] ${finding.title}${choice7}`
-    }),
+    ...reports.map(({ fix: _fix, ...report }) => `- ${ledgerReport(report)}`),
   ].join("\n")
+  if (Buffer.byteLength(checklist) > MAX_REJECTION_CHECKLIST_BYTES) {
+    throw new Error(
+      `The task review fix request exceeds ${MAX_REJECTION_CHECKLIST_BYTES} bytes. The host kept the findings and sent no partial checklist.`,
+    )
+  }
+  return checklist
 }
 
 /**
@@ -270,10 +270,10 @@ function openClasses(tstate: Pick<TaskCheckpoint, "reviewLedger">): string {
 }
 
 function uncoveredOpenFindings(
-  openBefore: readonly Finding[],
+  openBefore: readonly LedgerFinding[],
   narrowedScopes: readonly TaskReviewScope[],
   resolved?: readonly string[],
-): { remaining: Finding[]; uncovered: Finding[] } {
+): { remaining: LedgerFinding[]; uncovered: LedgerFinding[] } {
   const remaining = advanceLedger(openBefore, { resolved, findings: [] })
   const uncovered = remaining.filter((entry) => !scopeCoversFinding(narrowedScopes, entry))
   return { remaining, uncovered }
@@ -284,6 +284,7 @@ export {
   advanceLedger,
   CONTRACT_CHANGED_NOTE,
   DEFECT_CLASS_RULE,
+  MAX_REJECTION_CHECKLIST_BYTES,
   openClasses,
   openLedger,
   rejectionChecklist,
