@@ -3677,6 +3677,10 @@ receive the approved plan, architecture and frozen-record paths; a focused
 task proof never excuses contradicting an API contract, bound or documented
 behavior, and reviewers are told to reject such contradictions even when the
 task gate passes.
+If a task stops during review or before landing, the host checks the current
+task gates on resume. A failure blocks landing. The reviewer gets the passing
+evidence, including any proofs the host can still reuse.
+
 Each review round gets a fresh read-only session — never the author judging
 their own work. A change larger than one reviewer judges at once is split into
 bounded scopes of changed lines, each judged by its own fresh read-only

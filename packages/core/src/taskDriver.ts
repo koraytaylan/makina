@@ -71,13 +71,15 @@ function createTaskDriver(context: TaskRunContext): TaskDriver {
   }
 }
 
-/** Resume at the persisted stage so a resumed run cannot replay landed or reviewed work. */
+/** Rebuild the current gate evidence before resuming a review or an unlanded acceptance. */
 function initialTaskStage(context: TaskRunContext): TaskDriveState["stage"] {
   const persisted = context.tstate.stage
-  if (persisted === "review" || persisted === "land") {
-    return "review"
-  }
-  if (persisted === "gate" || context.task.status === "in_review") {
+  if (
+    persisted === "review" ||
+    persisted === "land" ||
+    persisted === "gate" ||
+    context.task.status === "in_review"
+  ) {
     return "gate"
   }
   if (implementationRole(context) === "architect") {

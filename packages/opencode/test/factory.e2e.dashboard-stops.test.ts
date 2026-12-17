@@ -66,25 +66,52 @@ test(
   FACTORY_TEST_TIMEOUT_MS,
 )
 
+/** Interrupt a reviewer before its verdict and leave the task ready to resume. */
+async function stoppedReview() {
+  let reviews = 0
+  const h = await harness("stop-during-review", "true", {
+    develop: DEVELOP,
+    review: async () => {
+      reviews += 1
+      if (reviews === 1) {
+        // The stop lands while the reviewer is mid-turn; the verdict it sends
+        // only after the host interrupts it must not count.
+        const interrupted = h.api.interrupted.length
+        await requestStop(h.root, "0001-add-math-module", "dashboard")
+        await pollUntil(() => h.api.interrupted.length > interrupted, INTERRUPT_WAIT)
+      }
+      return verdictReply("ACCEPT")
+    },
+  })
+  const stopped = await h.run()
+  return { h, stopped, reviews: () => reviews }
+}
+
 test(
-  "a dashboard stop during a task review discards the verdict and resumes with a fresh review",
+  "a newly failing task gate blocks a stopped review from landing",
   async () => {
-    let reviews = 0
-    const h = await harness("stop-during-review", "true", {
-      develop: DEVELOP,
-      review: async () => {
-        reviews += 1
-        if (reviews === 1) {
-          // The stop lands while the reviewer is mid-turn; the verdict it sends
-          // only after the host interrupts it must not count.
-          const interrupted = h.api.interrupted.length
-          await requestStop(h.root, "0001-add-math-module", "dashboard")
-          await pollUntil(() => h.api.interrupted.length > interrupted, INTERRUPT_WAIT)
-        }
-        return verdictReply("ACCEPT")
-      },
+    const { h, stopped, reviews } = await stoppedReview()
+    expect(stopped).toStartWith("stopped safely:")
+    const before = reviews()
+    h.config.gates.push({
+      name: "new-policy",
+      scope: "task",
+      command: "test ! -f src/mathmod.ts || grep -q REQUIRED_MARKER src/mathmod.ts",
     })
-    const stopped = await h.run()
+    expect(await h.run()).toContain("new-policy")
+    expect(reviews()).toBe(before)
+    expect(
+      (await loadCheckpoint(h.root, "0001-add-math-module"))?.tasks["add-math-functions"]
+        ?.landingOid,
+    ).toBeUndefined()
+  },
+  FACTORY_TEST_TIMEOUT_MS,
+)
+
+test(
+  "a stopped review resumes with current gate evidence without redeveloping",
+  async () => {
+    const { h, stopped, reviews } = await stoppedReview()
     expect(stopped).toStartWith("stopped safely:")
     expect(stopped).toContain("reason: stop requested from the dashboard")
     const checkpoint = await loadCheckpoint(h.root, "0001-add-math-module")
@@ -99,10 +126,15 @@ test(
     expect(await gitOk(h.root, ["log", "--all", "--format=%s"])).not.toContain(
       "mark task add-math-functions failed",
     )
-    const reviewsBeforeResume = reviews
+    const before = reviews()
+    h.config.gates.push({ name: "new-policy", scope: "task", command: "echo resumed-policy-proof" })
     expect(await h.run()).toStartWith("completed:")
-    // The resumed task is reviewed afresh at its persisted stage instead of redeveloping.
-    expect(reviews).toBeGreaterThan(reviewsBeforeResume)
+    const resumed = h.api.prompts.find(
+      (prompt) =>
+        prompt.includes("Verified task: add-math-functions") && prompt.includes("new-policy"),
+    )
+    expect(resumed).toContain("resumed-policy-proof")
+    expect(reviews()).toBeGreaterThan(before)
     expect(
       h.api.prompts.filter(
         (prompt) =>
