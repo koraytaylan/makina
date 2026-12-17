@@ -65,6 +65,8 @@ function sweepReporter(
     announce: (phase: GateProgress["phase"], step: string, command: string) =>
       onProgress?.({ ...event(phase, step, command), kind: "start" }),
     waiting,
+    waitingForPreparation: () =>
+      waiting("gate", gate.name, gate.command, "waiting for verification in this checkout"),
     waitingForProof: () =>
       waiting("gate", gate.name, gate.command, "waiting for verification of this gate"),
     // A command that holds its slot reports it runs, as a start event, without awaiting its observer.

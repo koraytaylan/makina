@@ -15,6 +15,7 @@ import { MAX_SWEEP_FAILURE_CHARACTERS, verifyToolDefinition } from "../src/verif
 import { initTestRepository, scratchDirectories } from "./execution.ts"
 import { SHORT_GATE_TIMEOUT_MS } from "./gatesFixtures.ts"
 import { plan, task } from "./promptsFixture.ts"
+import { within } from "./timing.ts"
 
 const scratch = scratchDirectories("verify-tool-")
 const SESSION = "verify-tool-session"
@@ -51,6 +52,22 @@ test("all runs only what judges the role's work, one row each, with only a failu
     { name: "loud", passed: true },
     { name: "broken", passed: false, output: expect.stringContaining("the reason") },
   ])
+})
+
+test("concurrent named requests take turns preparing and consuming the same output", async () => {
+  const root = await committedRepository()
+  const output = shellQuote(join(await scratch(), "preparing"))
+  const setup = [{ name: "build", command: `mkdir ${output}` }]
+  bindVerification(SESSION, root, [
+    { name: "lint", command: `rmdir ${output} && echo linted`, setup },
+    { name: "tests", command: `rmdir ${output} && echo tested`, setup },
+  ])
+  const [lint, tests] = await within(
+    Promise.all([verify({ name: "lint" }), verify({ name: "tests" })]),
+    "both named requests",
+  )
+  expect(lint).toMatchObject([{ passed: true, output: expect.stringContaining("linted") }])
+  expect(tests).toMatchObject([{ passed: true, output: expect.stringContaining("tested") }])
 })
 
 test("task acceptance runs equivalent checks once while the role catalogs keep both names", () => {

@@ -2361,6 +2361,10 @@ request rechecks its inputs before reusing a passing proof. Cancelling
 a waiter leaves the running verification alone. If the owner cancels,
 a waiting request can run the check itself. The Now view distinguishes
 waiting for another verification from waiting for a free gate slot.
+In one host process, checked requests that use setup with caching enabled
+take turns in the same checkout, even for different gates. Each keeps the
+checkout through the checks that use its setup. Different checkouts can
+proceed in parallel.
 
 At admission, makina announces whether verification covers individual tasks
 alone or also the combined tree. When every integration command is a

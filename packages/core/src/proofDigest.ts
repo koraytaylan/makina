@@ -156,11 +156,4 @@ async function digestEntries(
 }
 
 export type { CheckoutProofRead, ProofRead }
-export {
-  checkoutProofRead,
-  gateEnvironment,
-  proofDigest,
-  proofRead,
-  sortedProcessEnvironment,
-  sweepInputReader,
-}
+export { checkoutProofRead, proofDigest, proofRead, sortedProcessEnvironment, sweepInputReader }

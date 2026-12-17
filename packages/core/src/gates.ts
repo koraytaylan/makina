@@ -48,7 +48,7 @@ async function runGates(
   const readOnly =
     options.readOnlyObservers ?? (!(onProgress || onResult || onRunning) && log === noop)
   const lookupInputs = lookupInputReader(worktree, options, readOnly)
-  const prepared = new Set<string>()
+  using preparation = coordinatedPreparation(worktree, signal)
   let snapshot: string | undefined
   onSnapshot(options.initialSnapshot)
   function onSnapshot(next: string | undefined): void {
@@ -62,7 +62,7 @@ async function runGates(
     const reporter = sweepReporter(onProgress, gates, offset, onRunning)
     await reporter.announce("gate", gate.name, gate.command)
     const result = await coordinatedGate(gate, worktree, log, {
-      prepared,
+      preparation,
       readOnly: readOnly && rejectCheckoutChanges,
       lookupInputs,
       signal,
@@ -117,7 +117,11 @@ async function runSetupCommands(
   readonly evidence: readonly string[]
   readonly snapshot?: string
 }> {
-  const { prepared, signal, reporter } = options
+  const {
+    preparation: { prepared },
+    signal,
+    reporter,
+  } = options
   const evidence: string[] = []
   let snapshot: string | undefined
   if (options.readOnly) {
@@ -158,7 +162,7 @@ async function runSetupCommands(
 
 interface PreparedGateOptions {
   readOnly: boolean
-  prepared: Set<string>
+  preparation: ReturnType<typeof coordinatedPreparation>
   lookupInputs?: ReturnType<typeof sweepInputReader>
   signal?: AbortSignal
   rejectCheckoutChanges: boolean
@@ -179,10 +183,8 @@ function coordinatedGate(
   if (!(options.rejectCheckoutChanges && !options.bypassCache && gate.setup?.length)) {
     return preparedGate(gate, worktree, log, options)
   }
-  const { signal, reporter } = options
-  return coordinatedPreparation(
+  return options.preparation.run(
     gate,
-    worktree,
     async (waited) => {
       let digest: string | undefined
       let { snapshot } = options
@@ -201,7 +203,7 @@ function coordinatedGate(
       })
       return { result, digest }
     },
-    { signal, onWait: () => reporter.waitingForProof() },
+    options.reporter.waitingForPreparation,
   )
 }
 
@@ -234,12 +236,7 @@ async function preparedGate(
     }
     // A miss may run setup, execute a command or wait for a concurrent proof.
     options.lookupInputs?.clear()
-    if (
-      previous &&
-      !previous.result.passed &&
-      lookup.digest !== undefined &&
-      previous.digest === lookup.digest
-    ) {
+    if (lookup.digest !== undefined && previous?.digest === lookup.digest) {
       return previous.result
     }
   }

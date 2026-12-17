@@ -3,9 +3,8 @@ import { gateExecutionIdentity } from "./gateFingerprint.ts"
 import type { GateProgress, GateResult } from "./gateResult.ts"
 import { reportGateWait } from "./gateSlots.ts"
 import { reloadSafeRegistry } from "./hostRegistry.ts"
-import { gateEnvironment } from "./proofDigest.ts"
 import { DEFAULT_GATE_TIMEOUT_MS } from "./runShell.ts"
-import { sha256Hex } from "./sha256.ts"
+import { REPEAT, repeatSequentially } from "./sequential.ts"
 import type { Gate } from "./types.ts"
 
 interface VerificationPolicy {
@@ -92,49 +91,67 @@ interface PreparedProof {
   digest?: string
 }
 
-/** Separate from the existing registry so a plugin reload can join preparations begun by another instance. */
-function pendingPreparations(): Map<string, Promise<PreparedProof>> {
-  return reloadSafeRegistry("verificationPreparations", () => new Map())
+interface PreparationOutcome {
+  violation?: GateResult
+  failures: Map<string, PreparedProof>
 }
 
-/** Reserve setup and execution together. A caller that waited must key any proof afresh. */
-async function coordinatedPreparation(
-  gate: Gate,
-  directory: string,
-  run: (waited?: { proof?: PreparedProof }) => Promise<PreparedProof>,
-  { signal, onWait }: { signal?: AbortSignal; onWait: () => void | Promise<void> },
-): Promise<GateResult> {
-  const key = sha256Hex(
-    JSON.stringify([
-      directory,
-      gateExecutionIdentity(gate),
-      gate.requestOnly,
-      await gateEnvironment(directory),
-    ]),
+/**
+ * Reserve the checkout from the first prepared gate until sweep disposal. Later gates
+ * can consume the same setup without running it again. A waiter must read its inputs
+ * afresh and can adopt only an equivalent command failure with a matching digest.
+ */
+function coordinatedPreparation(directory: string, signal?: AbortSignal) {
+  const pending = reloadSafeRegistry(
+    "verificationPreparations",
+    () => new Map<string, Promise<PreparationOutcome>>(),
   )
-  const pending = pendingPreparations()
-  async function attempt(waited?: { proof?: PreparedProof }): Promise<GateResult> {
-    signal?.throwIfAborted()
-    const running = pending.get(key)
-    if (running) {
-      reportGateWait(onWait)
-      const proof = await settledProof(running, signal)
+  const finished = Promise.withResolvers<PreparationOutcome>()
+  const outcome: PreparationOutcome = { failures: new Map() }
+
+  async function run(
+    gate: Gate,
+    execute: (waited?: { proof?: PreparedProof }) => Promise<PreparedProof>,
+    onWait: () => void | Promise<void>,
+  ): Promise<GateResult> {
+    let previous: PreparationOutcome | undefined
+    const violation = await repeatSequentially<GateResult | undefined>(async () => {
       signal?.throwIfAborted()
-      if (proof?.result.violation) {
-        // A waiting sweep cannot accept a checkout a concurrent verification may have changed.
-        return proof.result
+      const running = pending.get(directory)
+      if (!running) {
+        pending.set(directory, finished.promise)
+        return
       }
-      return attempt({ proof })
+      if (running === finished.promise) {
+        return
+      }
+      reportGateWait(onWait)
+      previous = await waitForProof(running, signal)
+      signal?.throwIfAborted()
+      return previous.violation ?? REPEAT
+    })
+    if (violation) {
+      return violation
     }
-    const execution = run(waited)
-    pending.set(key, execution)
-    try {
-      return (await execution).result
-    } finally {
-      pending.delete(key)
+    const key = JSON.stringify([gateExecutionIdentity(gate), gate.requestOnly])
+    const proof = await execute(previous && { proof: previous.failures.get(key) })
+    if (proof.result.violation) {
+      outcome.violation = proof.result
+    } else if (!proof.result.passed && proof.digest !== undefined) {
+      outcome.failures.set(key, proof)
     }
+    return proof.result
   }
-  return attempt()
+  return {
+    prepared: new Set<string>(),
+    run,
+    [Symbol.dispose]() {
+      if (pending.get(directory) === finished.promise) {
+        pending.delete(directory)
+        finished.resolve(outcome)
+      }
+    },
+  }
 }
 
 /**

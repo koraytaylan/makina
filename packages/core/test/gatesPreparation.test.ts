@@ -30,7 +30,9 @@ async function concurrentSweeps(
   { root, gate }: Awaited<ReturnType<typeof preparedCheckout>>,
   options: {
     first?: GateRunOptions
+    afterFirst?: Gate[]
     second?: GateRunOptions
+    secondRoot?: string
     beforeWait?: Gate[]
     secondGate?: Gate
   } = {},
@@ -38,7 +40,7 @@ async function concurrentSweeps(
   const started = Promise.withResolvers<void>()
   const released = Promise.withResolvers<void>()
   const competing = Promise.withResolvers<void>()
-  const first = runGates([gate], root, noop, {
+  const first = runGates([gate, ...(options.afterFirst ?? [])], root, noop, {
     rejectCheckoutChanges: true,
     ...options.first,
     onProgress: async ({ phase, kind }) => {
@@ -49,16 +51,21 @@ async function concurrentSweeps(
     },
   })
   await within(started.promise, "the first sweep to begin setup")
-  const second = runGates([...(options.beforeWait ?? []), options.secondGate ?? gate], root, noop, {
-    rejectCheckoutChanges: true,
-    ...options.second,
-    onProgress: (progress) => {
-      if (progress.phase === "setup" || progress.kind === "wait") {
-        competing.resolve()
-      }
-      return options.second?.onProgress?.(progress)
+  const second = runGates(
+    [...(options.beforeWait ?? []), options.secondGate ?? gate],
+    options.secondRoot ?? root,
+    noop,
+    {
+      rejectCheckoutChanges: true,
+      ...options.second,
+      onProgress: (progress) => {
+        if (progress.phase === "setup" || progress.kind === "wait") {
+          competing.resolve()
+        }
+        return options.second?.onProgress?.(progress)
+      },
     },
-  })
+  )
   try {
     await within(competing.promise, "the second sweep to reach setup or wait for it")
   } catch (error) {
@@ -81,6 +88,60 @@ test("concurrent checked sweeps prepare and verify equivalent landing and final 
   expect(await readFile(join(root, "out", "gate-runs"), "utf8")).toBe("g")
   expect(original[0]).toMatchObject({ passed: true, output: expect.stringContaining("new") })
   expect(concurrent[0]).toMatchObject({ passed: true, reused: true })
+})
+
+test("different gates in one checkout wait through the last consumer of shared setup", async () => {
+  const fixture = await preparedCheckout()
+  const { root, gate } = fixture
+  gate.setup = [{ name: "prepare", command: "mkdir out/preparing && printf s >> out/order" }]
+  gate.command = "printf a >> out/order"
+  const waits: string[] = []
+  const { first, second, release } = await concurrentSweeps(fixture, {
+    afterFirst: [
+      { ...gate, name: "last", command: "rmdir out/preparing && printf b >> out/order" },
+    ],
+    secondGate: { ...gate, name: "other", command: "rmdir out/preparing && printf c >> out/order" },
+    second: {
+      onProgress: ({ kind, output }) => {
+        if (kind === "wait" && output) {
+          waits.push(output)
+        }
+      },
+    },
+  })
+  release()
+  const [original, concurrent] = await within(Promise.all([first, second]), "both checked sweeps")
+  expect(waits).toEqual(["waiting for verification in this checkout"])
+  expect(original.map(({ passed }) => passed)).toEqual([true, true])
+  expect(concurrent[0]?.passed).toBe(true)
+  expect(await readFile(join(root, "out", "order"), "utf8")).toBe("sabsc")
+})
+
+test("different gates sharing setup never share an ordinary command failure", async () => {
+  const fixture = await preparedCheckout()
+  const other = { ...fixture.gate, name: "other" }
+  fixture.gate.command = "echo first failed; exit 1"
+  const { first, second, release } = await concurrentSweeps(fixture, { secondGate: other })
+  release()
+  const [original, concurrent] = await within(Promise.all([first, second]), "both checked sweeps")
+  expect(original[0]).toMatchObject({
+    passed: false,
+    output: expect.stringContaining("first failed"),
+  })
+  expect(concurrent[0]).toMatchObject({ passed: true, output: expect.stringContaining("new") })
+  expect(await readFile(join(fixture.root, "out", "setup-runs"), "utf8")).toBe("ss")
+})
+
+test("preparing one checkout does not block the same gate in another", async () => {
+  const fixture = await preparedCheckout()
+  const { root: secondRoot } = await preparedCheckout()
+  const { first, second, release } = await concurrentSweeps(fixture, { secondRoot })
+  try {
+    expect((await within(second, "the independent checkout"))[0]?.passed).toBe(true)
+  } finally {
+    release()
+  }
+  expect((await within(first, "the original checkout"))[0]?.passed).toBe(true)
 })
 
 test("a second checked sweep reads declared inputs again after the owner's setup changes them", async () => {
@@ -183,29 +244,38 @@ test("an equivalent pending command failure is reported to both sweeps and a lat
   expect(await readFile(join(root, "out", "gate-runs"), "utf8")).toBe("gg")
 })
 
-test("a waiting checked proof inherits the owner's setup violation", async () => {
-  const fixture = await preparedCheckout()
-  const { root, gate } = fixture
-  gate.setup = [
-    {
-      name: "generate",
-      command:
-        "if [ ! -e out/setup-runs ]; then printf changed > input; fi; printf s >> out/setup-runs",
-    },
-  ]
-  const { first, second, release } = await concurrentSweeps(fixture)
-  release()
-  const [original, concurrent] = await within(Promise.all([first, second]), "both checked sweeps")
-  expect(original[0]).toMatchObject({ passed: false, preparation: true, violation: true })
-  expect(concurrent[0]).toMatchObject({
-    passed: false,
-    preparation: true,
-    violation: true,
-    output: expect.stringContaining("changed project files or checkout Git state"),
-  })
-  expect(await readFile(join(root, "out", "setup-runs"), "utf8")).toBe("s")
-  expect(await Bun.file(join(root, "out", "gate-runs")).exists()).toBe(false)
-})
+test.each(["same", "different"])(
+  "a waiting check for the %s gate inherits the owner's setup violation",
+  async (kind) => {
+    const fixture = await preparedCheckout()
+    const { root, gate } = fixture
+    gate.setup = [
+      {
+        name: "generate",
+        command:
+          "if [ ! -e out/setup-runs ]; then printf changed > input; fi; printf s >> out/setup-runs",
+      },
+    ]
+    const secondGate = { ...gate }
+    if (kind === "different") {
+      secondGate.name = "another"
+      secondGate.command = "touch out/another"
+    }
+    const { first, second, release } = await concurrentSweeps(fixture, { secondGate })
+    release()
+    const [original, concurrent] = await within(Promise.all([first, second]), "both checked sweeps")
+    expect(original[0]).toMatchObject({ passed: false, preparation: true, violation: true })
+    expect(concurrent[0]).toMatchObject({
+      passed: false,
+      preparation: true,
+      violation: true,
+      output: expect.stringContaining("changed project files or checkout Git state"),
+    })
+    expect(await readFile(join(root, "out", "setup-runs"), "utf8")).toBe("s")
+    expect(await Bun.file(join(root, "out", "gate-runs")).exists()).toBe(false)
+    expect(await Bun.file(join(root, "out", "another")).exists()).toBe(false)
+  },
+)
 
 test.each([{ bypassCache: true }, { rejectCheckoutChanges: false }])(
   "a sweep with options %j executes independently of checked preparation",
