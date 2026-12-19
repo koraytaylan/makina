@@ -6,6 +6,7 @@ import { buildDirectory, executionVariables } from "./execution.ts"
 import { gateExecutionIdentity } from "./gateFingerprint.ts"
 import { withoutGitOverrides } from "./gitProcess.ts"
 import { type HostEnvironment, hostEnvironment } from "./hostEnvironment.ts"
+import { disjoint, type EncodedInputs, encodedInputs, mergedChunks } from "./proofFrames.ts"
 import {
   GLOB_METACHARACTER,
   hashedInputs,
@@ -14,7 +15,7 @@ import {
 } from "./proofInputs.ts"
 import { executionPathVariables } from "./runShell.ts"
 import { withoutServiceSecrets } from "./serviceSecrets.ts"
-import { SNAPSHOT_FRAME_WINDOW, SNAPSHOT_HASH_CONCURRENCY } from "./snapshotEntries.ts"
+import { SNAPSHOT_HASH_CONCURRENCY } from "./snapshotEntries.ts"
 import type { FileObserver, RegularFileHash } from "./snapshotMeasurements.ts"
 import type { Gate } from "./types.ts"
 
@@ -146,11 +147,7 @@ function sweepInputReader(directory: string, signal?: AbortSignal) {
     signal?.throwIfAborted()
     const parts = await inputParts(gate.inputs ?? [], closure)
     previous = { gate, parts }
-    return digestEntries(
-      gate,
-      directory,
-      parts.flatMap((part) => part.chunks),
-    )
+    return digestEntries(gate, directory, mergedChunks(parts))
   }
   function clear(): void {
     previous = undefined
@@ -185,9 +182,7 @@ function sweepInputReader(directory: string, signal?: AbortSignal) {
   return { read, clear, afterCommand, observed, onFile }
 }
 
-type EncodedInputs = ReturnType<typeof encodedInputs>
-
-/** Disjoint sorted ranges concatenate byte-for-byte. Interleaved ranges need the full sorted union. */
+/** Keep the shared glob expansion separate while both path indexes fit the observation bound. */
 async function inputParts(
   patterns: string[],
   closure: (patterns: string[]) => Promise<EncodedInputs>,
@@ -196,34 +191,11 @@ async function inputParts(
   if (globs.length > 0 && globs.length < patterns.length) {
     const common = await closure(globs)
     const extra = await closure(patterns.filter((pattern) => !GLOB_METACHARACTER.test(pattern)))
-    if (common.last === undefined || extra.first === undefined || common.last < extra.first) {
+    if ((common.indexed && extra.indexed) || disjoint(common, extra)) {
       return [common, extra]
-    }
-    if (extra.last !== undefined && common.first !== undefined && extra.last < common.first) {
-      return [extra, common]
     }
   }
   return [await closure(patterns)]
-}
-
-/** Serialize a closure once, preserving the exact bytes of previously saved proof keys. */
-function encodedInputs(entries: Awaited<ReturnType<typeof hashedInputs>>) {
-  const chunks: Uint8Array[] = []
-  const paths: string[] = []
-  for (let start = 0; start < entries.length; start += SNAPSHOT_FRAME_WINDOW) {
-    const sink = new Bun.ArrayBufferSink()
-    for (const entry of entries.slice(start, start + SNAPSHOT_FRAME_WINDOW)) {
-      if (paths.length < MAX_OBSERVED_INPUTS) {
-        paths.push(entry.path)
-      }
-      sink.write(JSON.stringify([entry.path, entry.mode]))
-      if (entry.digest !== undefined) {
-        sink.write(entry.digest)
-      }
-    }
-    chunks.push(new Uint8Array(sink.end()))
-  }
-  return { paths, chunks, first: entries[0]?.path, last: entries.at(-1)?.path }
 }
 
 async function digestEntries(gate: Gate, directory: string, chunks: Uint8Array[]): Promise<string> {

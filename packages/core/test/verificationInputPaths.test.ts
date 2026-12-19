@@ -7,8 +7,9 @@ import { runGates } from "../src/gates.ts"
 import { commitAll } from "../src/gitTree.ts"
 import { noop } from "../src/noop.ts"
 import { proofDigest, sweepInputReader } from "../src/proofDigest.ts"
+import { encodedInputs, mergedChunks } from "../src/proofFrames.ts"
 import { mapBounded, mapSequentially } from "../src/sequential.ts"
-import { SNAPSHOT_HASH_CONCURRENCY } from "../src/snapshotEntries.ts"
+import { SNAPSHOT_FRAME_WINDOW, SNAPSHOT_HASH_CONCURRENCY } from "../src/snapshotEntries.ts"
 import { scratchDirectories } from "./execution.ts"
 import { checkoutFixture, fixture, unkeyable, unkeyableSweep } from "./verificationFixtures.ts"
 
@@ -126,13 +127,13 @@ test("overlapping declarations enumerate each glob and validate each file once p
   }
 })
 
-test("five distinct checks expand their common glob closure once per read interval", async () => {
+test("interleaved and duplicate literals expand the common glob once per read interval", async () => {
   const root = await sourceCheckout()
   const reader = sweepInputReader(root)
   const gates = ["a", "b", "c", "t", "z"].map((literal) => ({
     name: literal,
     command: "cat src/0",
-    inputs: ["src/**", literal],
+    inputs: ["src/**", "input", "src/0", literal],
   }))
   await mapSequentially(gates, (gate) => writeFile(join(root, gate.name), gate.name))
   const expected = await mapSequentially(gates, (gate) => proofDigest(gate, root))
@@ -150,6 +151,27 @@ test("five distinct checks expand their common glob closure once per read interv
     await read()
   } finally {
     expansions.mockRestore()
+  }
+})
+
+test("mixed frames preserve multibyte paths and deduplicate across a chunk boundary", () => {
+  const width = String(SNAPSHOT_FRAME_WINDOW).length
+  const entry = (i: number) => ({
+    path: `src/é-${String(i).padStart(width, "0")}`,
+    mode: 0,
+    digest: Buffer.from("file"),
+  })
+  const common = Array.from({ length: SNAPSHOT_FRAME_WINDOW + 1 }, (_, i) => entry(i))
+  const middle = { ...entry(0), path: `${entry(SNAPSHOT_FRAME_WINDOW - 1).path}-extra` }
+  const extra = [entry(0), middle, entry(SNAPSHOT_FRAME_WINDOW)]
+  const expected = encodedInputs([
+    ...common.slice(0, SNAPSHOT_FRAME_WINDOW),
+    middle,
+    entry(SNAPSHOT_FRAME_WINDOW),
+  ])
+  const parts = [encodedInputs(common), encodedInputs(extra)]
+  for (const order of [parts, parts.toReversed()]) {
+    expect(Buffer.concat(mergedChunks(order))).toEqual(Buffer.concat(expected.chunks))
   }
 })
 

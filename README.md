@@ -2474,8 +2474,9 @@ scan and the next input read. Acceptance expands the inputs afresh and
 shares those new hashes with its checkout scan. Each reuse checks file
 identity, mode, size and timestamps. Ignored inputs are read separately.
 Checks with overlapping inputs share matching glob expansions and regular
-file validation until a command can write. When all glob matches sort before
-or after the literal inputs, checks also reuse the sorted, encoded matches.
+file validation until a command can write. Checks reuse the sorted, encoded glob
+matches even when literal files sort between them. Interleaved groups with
+more than 100,000 entries in either group use a fresh sorted union.
 Acceptance reads the inputs afresh. The benchmark’s `inputEntries` counts
 paths processed across all lookups and revalidation reads in a sweep. Broad
 globs still require a directory walk and can cost more than a whole-checkout
@@ -2488,8 +2489,8 @@ To measure the difference, run
 `bun test ./packages/core/test/verification.bench.ts` at the repository root.
 It runs five checks on 2,000, 20,000 and 100,000 tracked files plus 100
 untracked files. It compares individual file inputs, `src/**`, overlapping
-inputs (the same glob plus a different file per check), whole-checkout inputs
-and shared setup. It reports scan stages, cache hits and elapsed time for
+inputs (a different file per check, both outside and inside the sorted range
+of glob matches), whole-checkout inputs and shared setup. It reports scan stages, cache hits and elapsed time for
 each sweep and its commands. Both the benchmark and the journal’s
 `checkout.snapshot` records separate time spent in Git (`gitMs`), preparing
 and sorting paths (`pathsMs`), reading and hashing files (`readMs`), and
