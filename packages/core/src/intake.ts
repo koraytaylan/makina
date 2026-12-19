@@ -13,7 +13,6 @@ import { type IntakeContext, nameOf, recordItem, tell } from "./intakeContext.ts
 import { type PreparedItem, prepareCandidate } from "./intakeDependencies.ts"
 import {
   intakeDirectory,
-  intakeScan,
   listIntakeRecords,
   readIntakeRecord,
   saveIntakeRecord,
@@ -25,6 +24,7 @@ import {
   MAX_INTAKE_CAUSE_CHARACTERS,
 } from "./intakeRecordShape.ts"
 import { retakeAuthored, retakeInterrupted } from "./intakeRetake.ts"
+import { intakeScan } from "./intakeScan.ts"
 import { itemRecord, takeItem } from "./intakeTake.ts"
 import { intakeRetryTime } from "./intakeText.ts"
 import type { IntakeInputs, IntakeStep } from "./intakeTypes.ts"

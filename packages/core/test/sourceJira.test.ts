@@ -265,7 +265,7 @@ test.each(DEPLOYMENTS)(
   },
 )
 
-test("postSearchPages fails malformed when a server repeats a Cloud nextPageToken cursor", async () => {
+test("a POST search fails when Jira Cloud repeats a nextPageToken cursor", async () => {
   await withFakeJira(jiraOptions("cloud"), async (jira) => {
     jira.addIssue({ key: "ABC-1", summary: "First" })
     const stuckToken = "repeat-token"

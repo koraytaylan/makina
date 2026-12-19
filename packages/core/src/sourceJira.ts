@@ -16,6 +16,7 @@ import {
   textOf,
 } from "./jiraApi.ts"
 import { searchIssues } from "./jiraSearch.ts"
+import { sha256Hex } from "./sha256.ts"
 import { type ItemMark, trackerTarget, type WorkItem, type WorkSource } from "./workSource.ts"
 
 /** What the Jira source admits and how it marks an item; `started` and `done` name workflow transitions. */
@@ -35,6 +36,7 @@ interface Transition {
 const MAX_QUOTED_NAME_CHARACTERS = 80
 /** Cap on the list of available transition names quoted in a failure. */
 const MAX_QUOTED_NAMES_CHARACTERS = 600
+const SCAN_CURSORS = { cloud: "token", datacenter: "offset" } as const
 
 /** Whether two workflow names are the same, ignoring case and surrounding whitespace. */
 function sameName(left: string, right: string): boolean {
@@ -136,8 +138,10 @@ function jiraSource(
   const context = jiraContext(connection, limits)
   return {
     target: trackerTarget("jira", connection.site, connection.deployment),
+    scanKey: sha256Hex(settings.jql),
+    scanCursor: SCAN_CURSORS[connection.deployment],
     name: JIRA_SERVICE,
-    items: (signal, options) => searchIssues(context, settings.jql, signal, options?.only),
+    items: (signal, options = {}) => searchIssues(context, settings.jql, signal, options),
     comment: async (item: WorkItem, text: string, signal?: AbortSignal) => {
       const path = `/issue/${issueKey(item.key)}/comment`
       await jiraCall(context, "POST", path, { body: { body: text }, signal })

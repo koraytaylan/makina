@@ -2,6 +2,7 @@ import { expect, test } from "bun:test"
 import { errorMessage } from "../src/errorMessage.ts"
 import { jiraSource } from "../src/sourceJira.ts"
 import type { JiraDeployment } from "../src/types.ts"
+import { MAX_PAGE_TOKEN_CHARACTERS } from "../src/workSource.ts"
 import { type FakeJira, withFakeJira } from "./fakeJira.ts"
 import { jsonReply, rejectionOf } from "./httpServer.ts"
 import { EMAIL, JIRA_LIMITS, jiraOptions, quotedSecrets, TOKEN } from "./sourceJiraFixture.ts"
@@ -86,6 +87,37 @@ test("cloud: a nextPageToken that is not text fails naming it", async () => {
     expect(errorMessage(error)).toBe("Jira answered the issue search without nextPageToken as text")
   })
 })
+
+test.each([
+  ["cloud", "a missing token", { isLast: false }, "nextPageToken as a new page cursor"],
+  [
+    "cloud",
+    "an empty token",
+    { nextPageToken: "" },
+    `nextPageToken as 1 to ${MAX_PAGE_TOKEN_CHARACTERS} characters`,
+  ],
+  [
+    "cloud",
+    "an oversized token",
+    { nextPageToken: "a".repeat(MAX_PAGE_TOKEN_CHARACTERS + 1) },
+    `nextPageToken as 1 to ${MAX_PAGE_TOKEN_CHARACTERS} characters`,
+  ],
+  [
+    "datacenter",
+    "no entries before the end",
+    { startAt: 0, total: 1 },
+    "issues as a non-empty page before the end",
+  ],
+] as const)(
+  "%s: an incomplete page with %s stops the listing",
+  async (deployment, _label, fields, expected) => {
+    await withFakeJira(jiraOptions(deployment), async (jira) => {
+      const error = await listingFailure(jira, { issues: [], ...fields })
+      expect(errorMessage(error)).toBe(`Jira answered the issue search without ${expected}`)
+      expect(jira.calls()).toHaveLength(1)
+    })
+  },
+)
 
 test("datacenter: a page without its offset and total fails naming them", async () => {
   await withFakeJira(jiraOptions("datacenter"), async (jira) => {

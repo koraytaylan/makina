@@ -136,10 +136,18 @@ class ItemRetrievalError extends HttpRequestError {
   }
 }
 
-/** A single bounded look at a queue. The adapter sets nextPage only when more pages remain. */
+/** Bound opaque page tokens both on receipt and when restoring a saved scan. */
+const MAX_PAGE_TOKEN_CHARACTERS = 4096
+
+function isPageToken(value: unknown): value is string {
+  return typeof value === "string" && value.length > 0 && value.length <= MAX_PAGE_TOKEN_CHARACTERS
+}
+
+/** A single bounded look. On truncation the adapter sets nextPage and replaces any service cursor. */
 interface WorkItemScan {
   readonly firstPage: number
   nextPage?: number
+  cursor?: string | number
 }
 
 /** Options controlling which items and how much detail {@link WorkSource.items} fetches. */
@@ -156,6 +164,8 @@ interface WorkSource {
   readonly target: TrackerTarget
   /** Digest of the selection for a queue that can resume a capped listing. */
   readonly scanKey?: string
+  /** Extra position needed by services that cannot resume from the page number alone. */
+  readonly scanCursor?: "token" | "offset"
   /** The service's name as a person reads it. */
   readonly name: "GitHub" | "GitLab" | "Azure DevOps" | "Jira"
   /** The open items the configured gate admits, oldest first, within the client's page cap. */
@@ -205,7 +215,9 @@ export type {
 }
 export {
   ItemRetrievalError,
+  isPageToken,
   MAX_ITEM_BODY_CHARACTERS,
+  MAX_PAGE_TOKEN_CHARACTERS,
   SERVICE_LABELS,
   sourceSkipsCompletion,
   trackerDestination,

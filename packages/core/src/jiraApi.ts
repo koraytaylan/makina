@@ -166,13 +166,11 @@ function textOf(value: unknown, operation: string, field: string): string {
 
 export type { JiraConnection, JiraContext }
 export {
-  apiUrl,
   isIssueKey,
   issueKey,
   JIRA_SERVICE,
   jiraCall,
   jiraContext,
-  jiraRequest,
   listOf,
   MAX_ISSUE_KEY_LENGTH,
   recordOf,

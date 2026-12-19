@@ -4,6 +4,7 @@
  * filters less than it was asked never widens what makina takes.
  */
 import { asRefusal } from "./errorMessage.ts"
+import { sha256Hex } from "./sha256.ts"
 import type { IssueFilter, PlanFilter } from "./types.ts"
 
 /** What the filter reads of one issue a service listed. */
@@ -18,6 +19,10 @@ interface IssueFacts {
 
 /** The separator both services read between the labels of a query, which would make one label several. */
 const LABEL_SEPARATOR = ","
+
+function issueScanKey(filter: IssueFilter): string {
+  return sha256Hex(JSON.stringify([filter.labels, filter.assignee, filter.milestone, filter.title]))
+}
 
 /** Whether `text` contains `part`, case ignored. */
 function containsText(text: string, part: string): boolean {
@@ -100,4 +105,4 @@ function planSelected(
 }
 
 export type { IssueFacts }
-export { issueSelected, LABEL_SEPARATOR, labelQuery, planSelected, queryableFilter }
+export { issueScanKey, issueSelected, LABEL_SEPARATOR, labelQuery, planSelected, queryableFilter }

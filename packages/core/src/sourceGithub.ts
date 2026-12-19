@@ -19,8 +19,7 @@ import { type HttpLimits, MAX_SERVICE_PAGES } from "./httpClient.ts"
 import { HttpRequestError } from "./httpRequestError.ts"
 import { isPlainRecord, isPositiveSafeInteger } from "./record.ts"
 import { mapBounded } from "./sequential.ts"
-import { sha256Hex } from "./sha256.ts"
-import { issueSelected, labelQuery, queryableFilter } from "./sourceFilter.ts"
+import { issueScanKey, issueSelected, labelQuery, queryableFilter } from "./sourceFilter.ts"
 import { type RepliedIssue, repliedIssue } from "./sourceGithubIssue.ts"
 import {
   itemWithParts,
@@ -263,9 +262,7 @@ function githubSource(
   const prepared = new WeakSet<WorkItem>()
   return {
     target: trackerTarget("github", connection.apiUrl, connection.repository),
-    scanKey: sha256Hex(
-      JSON.stringify([filter.labels, filter.assignee, filter.milestone, filter.title]),
-    ),
+    scanKey: issueScanKey(filter),
     name: "GitHub",
     items: (signal, options) =>
       selectedIssues(api, filter, signal, { ...options, listedIssues, milestones }),

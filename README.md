@@ -1979,13 +1979,18 @@ bare `/makina-implement` that starts nothing, the watch's wait and
 leaves out. A bare `/makina-implement` whose settings cannot be read is
 refused, since its plan filter cannot be read.
 
+The watch reads up to 10 pages per look on GitHub, GitLab and Jira.
+If those pages contain nothing it can take and more remain, it reports
+the next page and continues there on the next poll, even after a restart.
+It starts over after checking the last page or when you change the filter
+or JQL query. Naming an item directly leaves the watch’s place unchanged.
+Jira uses the query’s ordering or defaults to oldest first. GitLab lists
+open issues oldest first. A GitLab title filter needs the entire listing
+within 10 pages. Narrow a larger listing by label or assignee.
+
 GitHub is asked for the labels, assignee and milestone number when makina
-can resolve it. Each look reads up to 10 pages of matching open issues and
-pull requests (at most 1,000 entries), oldest first. If the watch finds
-nothing it can take in those pages and more remain, it reports the next page
-and continues there on the next poll, even after a restart. It starts over
-after checking the last page or when you change the filter. Naming an item
-directly leaves the watch's place unchanged.
+can resolve it. Its 10 pages include matching open issues and pull
+requests (at most 1,000 entries), oldest first.
 
 When the listing exceeds 10 pages and makina must match a title or could
 not resolve the milestone within GitHub's first 10 pages of milestones,

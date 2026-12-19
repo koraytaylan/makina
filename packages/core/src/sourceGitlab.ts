@@ -17,9 +17,22 @@ import {
 import { withoutQuickActions } from "./gitlabNotes.ts"
 import type { HttpLimits } from "./httpClient.ts"
 import { isPlainRecord, isPositiveSafeInteger } from "./record.ts"
-import { type IssueFacts, issueSelected, labelQuery, queryableFilter } from "./sourceFilter.ts"
+import {
+  type IssueFacts,
+  issueScanKey,
+  issueSelected,
+  labelQuery,
+  queryableFilter,
+} from "./sourceFilter.ts"
 import type { IssueFilter } from "./types.ts"
-import { trackerTarget, type WorkItem, type WorkSource, workItemBody } from "./workSource.ts"
+import {
+  trackerTarget,
+  type WorkItem,
+  type WorkItemScan,
+  type WorkItemsOptions,
+  type WorkSource,
+  workItemBody,
+} from "./workSource.ts"
 
 /** How every failure names the listing. */
 const LISTING = "the open issues the source's filter selects"
@@ -124,16 +137,17 @@ function issueQuery(filter: IssueFilter): Record<string, string> {
 async function selectedIssues(
   call: GitlabCall,
   filter: IssueFilter,
-  only: string | undefined,
+  { only, scan }: WorkItemsOptions,
 ): Promise<readonly WorkItem[]> {
   const query = issueQuery(filter)
   if (only !== undefined) {
     query["iids[]"] = String(issueKeyIid(only))
   }
-  const entries = await gitlabList(call, "/issues", query, {
-    subject: LISTING,
-    allowTruncated: only === undefined && filter.title === undefined,
-  })
+  let queue: WorkItemScan | undefined
+  if (only === undefined && filter.title === undefined) {
+    queue = scan ?? { firstPage: 1 }
+  }
+  const entries = await gitlabList(call, "/issues", query, { subject: LISTING, scan: queue })
   return entries.flatMap((entry) => {
     const issue = listedIssue(entry)
     if ((only !== undefined && issue.item.key !== only) || !issueSelected(filter, issue.facts)) {
@@ -157,8 +171,9 @@ function gitlabSource(
   const reach = (signal: AbortSignal | undefined): GitlabCall => ({ connection, limits, signal })
   return {
     target: trackerTarget("gitlab", connection.apiUrl, connection.project),
+    scanKey: issueScanKey(filter),
     name: "GitLab",
-    items: (signal, options) => selectedIssues(reach(signal), filter, options?.only),
+    items: (signal, options = {}) => selectedIssues(reach(signal), filter, options),
     comment: async (item, text, signal) => {
       const iid = issueKeyIid(item.key)
       const body = withoutQuickActions(text)

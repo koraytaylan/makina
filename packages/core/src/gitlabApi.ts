@@ -30,6 +30,7 @@ import {
   serviceRequest,
 } from "./httpClient.ts"
 import { isPlainRecord, isPositiveSafeInteger } from "./record.ts"
+import type { WorkItemScan } from "./workSource.ts"
 
 /** One GitLab project as makina reaches it; `token` is the secret itself and is never logged. */
 interface GitlabConnection {
@@ -135,24 +136,27 @@ async function gitlabPut(call: GitlabCall, path: string, body: unknown): Promise
 }
 
 /**
- * Every entry of the listing at `path`, following its `Link` header page by page. A listing longer than
- * the client's page cap fails rather than answer part of it, and so does a page that is not a list.
+ * Follow the listing's Link headers. Only an issue queue that can resume by page may return a
+ * partial listing. Rebuild the next poll's request from the configured project and query.
  */
 async function gitlabList(
   call: GitlabCall,
   path: string,
   query: Readonly<Record<string, string>>,
-  target: string | { readonly subject: string; readonly allowTruncated?: boolean },
+  target: string | { readonly subject: string; readonly scan: WorkItemScan | undefined },
 ): Promise<readonly unknown[]> {
   let listing: string
-  let allowTruncated = false
+  let scan: WorkItemScan | undefined
   if (typeof target === "string") {
     listing = target
   } else {
-    listing = target.subject
-    allowTruncated = target.allowTruncated === true
+    ;({ subject: listing, scan } = target)
   }
-  const url = projectUrl(call.connection, path, { ...query, [PER_PAGE_KEY]: String(PAGE_SIZE) })
+  const params: Record<string, string> = { ...query, [PER_PAGE_KEY]: String(PAGE_SIZE) }
+  if (scan !== undefined && scan.firstPage > 1) {
+    params.page = String(scan.firstPage)
+  }
+  const url = projectUrl(call.connection, path, params)
   const { pages, truncated } = await servicePages(
     gitlabRequest(call, "GET", url),
     (reply, request) => {
@@ -164,8 +168,11 @@ async function gitlabList(
     },
     call.limits,
   )
-  if (truncated && !allowTruncated) {
-    throw new Error(`GitLab listed ${listing} on more than ${MAX_SERVICE_PAGES} pages`)
+  if (truncated) {
+    if (scan === undefined) {
+      throw new Error(`GitLab listed ${listing} on more than ${MAX_SERVICE_PAGES} pages`)
+    }
+    scan.nextPage = scan.firstPage + MAX_SERVICE_PAGES
   }
   return pages.flatMap((page) => {
     if (!Array.isArray(page.body)) {

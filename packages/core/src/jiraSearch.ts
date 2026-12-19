@@ -6,19 +6,12 @@
  * offset-paged `/rest/api/2/search` (`startAt`, `total`), which refuses such a query itself, and has no
  * enhanced search.
  */
+import { MAX_SERVICE_PAGES } from "./httpClient.ts"
 import {
-  MAX_SERVICE_PAGES,
-  type ServiceReply,
-  type ServiceRequest,
-  servicePages,
-  serviceRequest,
-} from "./httpClient.ts"
-import {
-  apiUrl,
   isIssueKey,
   issueKey,
   type JiraContext,
-  jiraRequest,
+  jiraCall,
   listOf,
   recordOf,
   replyFailure,
@@ -27,7 +20,13 @@ import {
 import { requireAcceptedQuery } from "./jiraQuery.ts"
 import { isNonNegativeSafeInteger } from "./record.ts"
 import { REPEAT, repeatSequentially } from "./sequential.ts"
-import { type WorkItem, workItemBody } from "./workSource.ts"
+import {
+  isPageToken,
+  MAX_PAGE_TOKEN_CHARACTERS,
+  type WorkItem,
+  type WorkItemsOptions,
+  workItemBody,
+} from "./workSource.ts"
 
 /** Issues asked for per page: the default page size of both searches, which each deployment serves whole. */
 const SEARCH_PAGE_SIZE = 50
@@ -71,38 +70,6 @@ function orderedQuery(jql: string, only: string | undefined): string {
   return `${predicate} ${ordering}`
 }
 
-/** The page after `reply` on Cloud: its `nextPageToken`, absent on the last page. */
-function cloudNextPage(reply: ServiceReply, request: ServiceRequest): ServiceRequest | undefined {
-  const page = recordOf(reply.body, SEARCH_OPERATION, "a page")
-  const token = page.nextPageToken
-  if (token === undefined || token === null) {
-    return undefined
-  }
-  const url = new URL(request.url)
-  url.searchParams.set("nextPageToken", textOf(token, SEARCH_OPERATION, "nextPageToken"))
-  return { ...request, url: url.href }
-}
-
-/** The page after `reply` on Data Center: the next offset, until `startAt` plus the page reaches `total`. */
-function datacenterNextPage(
-  reply: ServiceReply,
-  request: ServiceRequest,
-): ServiceRequest | undefined {
-  const page = recordOf(reply.body, SEARCH_OPERATION, "a page")
-  const { startAt, total } = page
-  if (!(isNonNegativeSafeInteger(startAt) && isNonNegativeSafeInteger(total))) {
-    throw replyFailure(SEARCH_OPERATION, "startAt and total", "whole numbers")
-  }
-  const read = listOf(page.issues, SEARCH_OPERATION, "issues").length
-  const next = startAt + read
-  if (read === 0 || next >= total) {
-    return undefined
-  }
-  const url = new URL(request.url)
-  url.searchParams.set("startAt", String(next))
-  return { ...request, url: url.href }
-}
-
 /** The description as a body: empty when absent or null. */
 function issueBody(description: unknown, field: string): string {
   if (description === undefined || description === null) {
@@ -128,104 +95,79 @@ function issueItem(site: string, value: unknown, index: number): WorkItem {
   }
 }
 
-/** The first request of the search for `jql` on the context's deployment. */
-function firstSearchRequest(
+/** Use the same cursor for short GET queries and long, read-only POST searches. */
+function searchPage(
   context: JiraContext,
-  ordered: string,
+  jql: string,
+  cursor: string | number | undefined,
   signal: AbortSignal | undefined,
-): ServiceRequest {
-  const query = {
-    jql: ordered,
+): Promise<unknown> {
+  let path = CLOUD_SEARCH_PATH
+  const position: Record<string, string | number> = {}
+  if (context.deployment === "datacenter") {
+    path = DATACENTER_SEARCH_PATH
+    position.startAt = cursor ?? 0
+  } else if (cursor !== undefined) {
+    position.nextPageToken = cursor
+  }
+  if (jql.length > MAX_GET_JQL_LENGTH) {
+    const body = { jql, fields: SEARCH_FIELD_LIST, maxResults: SEARCH_PAGE_SIZE, ...position }
+    return jiraCall(context, "POST", path, { body, signal, idempotent: true })
+  }
+  const query: Record<string, string> = {
+    jql,
     fields: SEARCH_FIELDS,
     maxResults: String(SEARCH_PAGE_SIZE),
   }
-  if (context.deployment === "cloud") {
-    return jiraRequest(context, "GET", apiUrl(context, CLOUD_SEARCH_PATH, query), signal)
+  for (const [key, value] of Object.entries(position)) {
+    query[key] = String(value)
   }
-  const offset = { ...query, startAt: "0" }
-  return jiraRequest(context, "GET", apiUrl(context, DATACENTER_SEARCH_PATH, offset), signal)
+  return jiraCall(context, "GET", path, { query, signal })
 }
 
-/** First page body for a POST search when JQL exceeds {@link MAX_GET_JQL_LENGTH}. */
-function firstPostBody(
-  deployment: JiraContext["deployment"],
-  ordered: string,
-): Record<string, unknown> {
-  const base: Record<string, unknown> = {
-    jql: ordered,
-    fields: SEARCH_FIELD_LIST,
-    maxResults: SEARCH_PAGE_SIZE,
-  }
-  if (deployment === "datacenter") {
-    base.startAt = 0
-  }
-  return base
-}
-
-/** Next page token/offset body update for POST searches, or undefined on the last page. */
-function nextPostBody(
-  deployment: JiraContext["deployment"],
-  reply: ServiceReply,
-  currentBody: Record<string, unknown>,
-  seenCursors: Set<string>,
-): Record<string, unknown> | undefined {
-  const page = recordOf(reply.body, SEARCH_OPERATION, "a page")
-  if (deployment === "cloud") {
-    const token = page.nextPageToken
-    if (token === undefined || token === null) {
-      return undefined
-    }
-    const nextToken = textOf(token, SEARCH_OPERATION, "nextPageToken")
-    if (seenCursors.has(nextToken)) {
+function cloudCursor(page: Record<string, unknown>, seen: Set<string>): string | undefined {
+  const token = page.nextPageToken
+  if (token === undefined || token === null) {
+    if (page.isLast === false) {
       throw replyFailure(SEARCH_OPERATION, "nextPageToken", "a new page cursor")
     }
-    seenCursors.add(nextToken)
-    return { ...currentBody, nextPageToken: nextToken }
+    return undefined
   }
+  const next = textOf(token, SEARCH_OPERATION, "nextPageToken")
+  if (!isPageToken(next)) {
+    throw replyFailure(
+      SEARCH_OPERATION,
+      "nextPageToken",
+      `1 to ${MAX_PAGE_TOKEN_CHARACTERS} characters`,
+    )
+  }
+  if (seen.has(next)) {
+    throw replyFailure(SEARCH_OPERATION, "nextPageToken", "a new page cursor")
+  }
+  seen.add(next)
+  return next
+}
+
+function datacenterCursor(
+  page: Record<string, unknown>,
+  cursor: string | number | undefined,
+  count: number,
+): number | undefined {
   const { startAt, total } = page
   if (!(isNonNegativeSafeInteger(startAt) && isNonNegativeSafeInteger(total))) {
     throw replyFailure(SEARCH_OPERATION, "startAt and total", "whole numbers")
   }
-  const read = listOf(page.issues, SEARCH_OPERATION, "issues").length
-  const next = startAt + read
-  if (read === 0 || next >= total) {
+  if (startAt !== (cursor ?? 0)) {
+    throw replyFailure(SEARCH_OPERATION, "startAt", "the requested offset")
+  }
+  const next = startAt + count
+  if (next >= total) {
     return undefined
   }
-  const cursor = String(next)
-  if (seenCursors.has(cursor)) {
-    throw replyFailure(SEARCH_OPERATION, "startAt", "a new page offset")
+  if (count === 0) {
+    throw replyFailure(SEARCH_OPERATION, "issues", "a non-empty page before the end")
   }
-  seenCursors.add(cursor)
-  return { ...currentBody, startAt: next }
-}
-
-/** Runs a paged POST search for long JQL strings without overflowing URL length limits. */
-function postSearchPages(
-  context: JiraContext,
-  ordered: string,
-  signal: AbortSignal | undefined,
-): Promise<readonly ServiceReply[]> {
-  let path = DATACENTER_SEARCH_PATH
-  if (context.deployment === "cloud") {
-    path = CLOUD_SEARCH_PATH
-  }
-  const base = { ...jiraRequest(context, "POST", apiUrl(context, path), signal), idempotent: true }
-  let body = firstPostBody(context.deployment, ordered)
-  const seenCursors = new Set<string>()
-  if (context.deployment === "datacenter") {
-    seenCursors.add("0")
-  }
-  const pages: ServiceReply[] = []
-  return repeatSequentially(async () => {
-    const reply = await serviceRequest({ ...base, body }, context.limits)
-    pages.push(reply)
-    const following = nextPostBody(context.deployment, reply, body, seenCursors)
-    if (following === undefined || pages.length >= MAX_SERVICE_PAGES) {
-      return pages
-    }
-    body = following
-    return REPEAT
-  })
+  return next
 }
 
 /**
@@ -238,29 +180,44 @@ async function searchIssues(
   context: JiraContext,
   jql: string,
   signal: AbortSignal | undefined,
-  only?: string,
+  { only, scan }: WorkItemsOptions,
 ): Promise<readonly WorkItem[]> {
   const ordered = orderedQuery(jql, only)
-  let next = datacenterNextPage
   if (context.deployment === "cloud") {
     await requireAcceptedQuery(context, ordered, signal)
-    next = cloudNextPage
   }
-  let pages: readonly ServiceReply[]
-  if (ordered.length > MAX_GET_JQL_LENGTH) {
-    pages = await postSearchPages(context, ordered, signal)
-  } else {
-    ;({ pages } = await servicePages(
-      firstSearchRequest(context, ordered, signal),
-      next,
-      context.limits,
-    ))
+  const seen = new Set<string>()
+  let cursor: string | number | undefined
+  if (only === undefined) {
+    cursor = scan?.cursor
   }
-  const issues = pages.flatMap((page) => {
-    const body = recordOf(page.body, SEARCH_OPERATION, "a page")
-    return listOf(body.issues, SEARCH_OPERATION, "issues")
+  if (typeof cursor === "string") {
+    seen.add(cursor)
+  }
+  const items: WorkItem[] = []
+  await repeatSequentially(async (index) => {
+    const reply = await searchPage(context, ordered, cursor, signal)
+    const page = recordOf(reply, SEARCH_OPERATION, "a page")
+    const issues = listOf(page.issues, SEARCH_OPERATION, "issues")
+    for (const issue of issues) {
+      items.push(issueItem(context.site, issue, items.length))
+    }
+    if (context.deployment === "cloud") {
+      cursor = cloudCursor(page, seen)
+    } else {
+      cursor = datacenterCursor(page, cursor, issues.length)
+    }
+    if (cursor === undefined) {
+      return
+    }
+    if (index + 1 < MAX_SERVICE_PAGES) {
+      return REPEAT
+    }
+    if (only === undefined && scan !== undefined) {
+      scan.nextPage = scan.firstPage + MAX_SERVICE_PAGES
+      scan.cursor = cursor
+    }
   })
-  const items = issues.map((issue, index) => issueItem(context.site, issue, index))
   if (only === undefined) {
     return items
   }
