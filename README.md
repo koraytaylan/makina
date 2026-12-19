@@ -2424,7 +2424,9 @@ failure, including regular-file bytes in top-level checkout scans. A resume
 starts fresh totals.
 
 Whole-checkout proofs still read every relevant file, even on cache hits.
-A scan hashes up to 32 files at a time. If a declared input cannot be read,
+A scan hashes up to 32 files at a time. Whole-checkout scans process sorted
+paths in groups of 2,048 so completed file digests can be released as the
+scan advances. If a declared input cannot be read,
 the host cancels the other hashes in that scan. Overlapping declared inputs
 share file hashes during read-only lookups. A possible write ends that reuse,
 and acceptance reads the files again.
@@ -2438,7 +2440,9 @@ untracked files. It compares declared inputs, whole-checkout inputs and shared
 setup, reporting scan stages, cache hits, elapsed time and gate command time
 per sweep. It also runs two independent 20,000-file checkouts concurrently
 and reports each checkout's time and the elapsed time for the pair.
-The benchmark checks scan stages and cache hits on every sweep.
+The benchmark checks scan stages and cache hits on every sweep. It also
+measures how many promises the worker pool retains near the end of a
+synthetic 100,000-item scan.
 The first sweep of each kind starts cold. It also times hashing `src/**` and
 looking up review evidence for a check no architect requested. Makina skips
 reading those inputs when neither the memory cache nor the stored proofs have

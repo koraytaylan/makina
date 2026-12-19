@@ -141,7 +141,8 @@ export async function mapBounded<T, R>(
   let failure: { error: unknown } | undefined
   let completed = 0
   let next = 0
-  const worker = async (): Promise<void> => {
+  // A recursive await retains one promise per completed file until the whole scan ends.
+  const step = async (): Promise<undefined | typeof REPEAT> => {
     if (failure || next >= items.length) {
       return
     }
@@ -160,9 +161,9 @@ export async function mapBounded<T, R>(
       siblings.abort(new Error("A sibling bounded work item failed", { cause: error }))
       return
     }
-    await worker()
+    return REPEAT
   }
-  await Promise.all(Array.from({ length: width }, worker))
+  await Promise.all(Array.from({ length: width }, () => repeatSequentially<void>(step)))
   if (failure) {
     throw failure.error
   }

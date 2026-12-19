@@ -1,10 +1,18 @@
 import { expect, spyOn, test } from "bun:test"
+import { createHash } from "node:crypto"
 import { mkdir, readFile, rm, symlink, writeFile } from "node:fs/promises"
 import { join } from "node:path"
 import { checkoutSnapshot } from "../src/checkoutSnapshot.ts"
+import { compareCodeUnits } from "../src/compare.ts"
 import { gitOk } from "../src/git.ts"
 import { commitAll } from "../src/gitTree.ts"
-import { checkoutEntryReader, snapshotEntry } from "../src/snapshotEntries.ts"
+import {
+  checkoutEntryReader,
+  frameEntries,
+  frameRecord,
+  SNAPSHOT_FRAME_WINDOW,
+  snapshotEntry,
+} from "../src/snapshotEntries.ts"
 import { registerCheckoutFixtures } from "./checkoutSnapshotFixtures.ts"
 
 const { repository } = registerCheckoutFixtures()
@@ -59,6 +67,54 @@ test("a failed no-follow open is never accepted as a missing file when the link 
       code: "ELOOP",
     })
     expect(await readFile(path, "utf8")).toBe("original\n")
+  } finally {
+    stats.mockRestore()
+  }
+})
+
+test("snapshot windows visit and frame every sorted entry without retaining later measurements", async () => {
+  const root = await repository()
+  const paths = Array.from({ length: SNAPSHOT_FRAME_WINDOW + 1 }, (_, index) => `missing-${index}`)
+  const sorted = [...paths].sort(compareCodeUnits)
+  const stats = spyOn(await import("../src/fsPath.ts"), "lstatIfPresent")
+  const visited: string[] = []
+  let readsAtFirstVisit: number | undefined
+  const hash = createHash("sha256")
+  try {
+    await frameEntries(hash, root, paths.reverse(), {
+      visit: (path, entry) => {
+        readsAtFirstVisit ??= stats.mock.calls.length
+        expect(entry.kind).toBe("missing")
+        visited.push(path)
+      },
+    })
+    expect(stats.mock.calls).toHaveLength(paths.length)
+    expect(readsAtFirstVisit).toBe(SNAPSHOT_FRAME_WINDOW)
+    expect(visited).toEqual(sorted)
+    const expected = createHash("sha256")
+    frameRecord(expected, String(paths.length))
+    for (const path of sorted) {
+      frameRecord(expected, JSON.stringify({ path, kind: "missing" }))
+    }
+    expect(hash.digest("hex")).toBe(expected.digest("hex"))
+  } finally {
+    stats.mockRestore()
+  }
+})
+
+test("a visitor refusal stops a snapshot before it reads the next window", async () => {
+  const root = await repository()
+  const paths = Array.from({ length: SNAPSHOT_FRAME_WINDOW + 1 }, (_, index) => `missing-${index}`)
+  const stats = spyOn(await import("../src/fsPath.ts"), "lstatIfPresent")
+  try {
+    await expect(
+      frameEntries(createHash("sha256"), root, paths, {
+        visit: () => {
+          throw new Error("refused entry")
+        },
+      }),
+    ).rejects.toThrow("refused entry")
+    expect(stats.mock.calls).toHaveLength(SNAPSHOT_FRAME_WINDOW)
   } finally {
     stats.mockRestore()
   }

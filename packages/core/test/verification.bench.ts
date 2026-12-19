@@ -1,4 +1,5 @@
 /** Run explicitly with bun test ./packages/core/test/verification.bench.ts. */
+import { heapStats } from "bun:jsc"
 import { expect, spyOn, test } from "bun:test"
 import { mkdir, writeFile } from "node:fs/promises"
 import { join } from "node:path"
@@ -11,6 +12,7 @@ import { noop } from "../src/noop.ts"
 import { recordedPlanTierProofs } from "../src/planTierProofs.ts"
 import { proofDigest } from "../src/proofDigest.ts"
 import { mapBounded, mapSequentially } from "../src/sequential.ts"
+import { SNAPSHOT_HASH_CONCURRENCY } from "../src/snapshotEntries.ts"
 import type { Gate, Plan } from "../src/types.ts"
 import { initTestRepository, removeScratchDirectories, scratchDirectories } from "./execution.ts"
 import { taskFixture } from "./planFixture.ts"
@@ -26,6 +28,28 @@ const WARM_RUNS = 3
 const CONCURRENT_CHECKOUTS = 2
 const WIDTH = 8
 const TIMEOUT_MS = 240_000
+const RETAINED_PROMISE_LIMIT = 2048
+
+/** Sample while all lanes are still active, before a recursive worker could unwind. */
+test("checkout workers release completed promises during a large scan", async () => {
+  const items = Array.from({ length: VERY_LARGE_CHECKOUT }, (_, index) => index)
+  const promises = () => {
+    Bun.gc(true)
+    return heapStats().objectTypeCounts.Promise ?? 0
+  }
+  const before = promises()
+  let retained = Number.POSITIVE_INFINITY
+  await mapBounded(items, SNAPSHOT_HASH_CONCURRENCY, (item) => Promise.resolve(item), {
+    onDone(done) {
+      if (done === items.length - SNAPSHOT_HASH_CONCURRENCY) {
+        retained = promises() - before
+      }
+    },
+  })
+  process.stdout.write(`${JSON.stringify({ items: items.length, retained })}\n`)
+  // Allow runtime bookkeeping, while catching a retained promise per file.
+  expect(retained).toBeLessThan(RETAINED_PROMISE_LIMIT)
+})
 
 async function populate(root: string, folder: string, count: number) {
   const dir = join(root, folder)

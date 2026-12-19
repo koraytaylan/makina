@@ -12,6 +12,7 @@ import { sha256Hex } from "./sha256.ts"
 const READ_CHUNK_BYTES = 65_536
 const SNAPSHOT_HASH_CONCURRENCY = 32
 const TREE_SCAN_CONCURRENCY = 16
+const SNAPSHOT_FRAME_WINDOW = 2048
 const OPEN_DESCRIPTOR = promisify(open)
 
 /** A tracked path below a replaced directory is missing, even if a replacement link leads to a file. */
@@ -117,14 +118,12 @@ async function treePaths(directory: string, signal?: AbortSignal, prefix = ""): 
  */
 async function frameTree(hash: HashSink, directory: string, signal?: AbortSignal): Promise<void> {
   const paths = (await treePaths(directory, signal)).sort(compareCodeUnits)
-  frameRecord(hash, String(paths.length))
-  const measured = await mapBounded(
+  await framePathEntries(
+    hash,
     paths,
-    SNAPSHOT_HASH_CONCURRENCY,
     (path, _, childSignal) => snapshotEntry(directory, path, childSignal),
-    { parent: signal },
+    { signal },
   )
-  await frameMeasuredEntries(hash, measured, undefined, signal)
 }
 
 /** Frame the count of `paths` and then each path's entry record in sorted order, `visit` seeing each after it. */
@@ -139,17 +138,37 @@ async function frameEntries(
   }: { visit: EntryVisitor; signal?: AbortSignal; needsLstat?: ReadonlySet<string> },
 ): Promise<void> {
   const sorted = [...paths].sort(compareCodeUnits)
-  frameRecord(hash, String(sorted.length))
-  const measured = await mapBounded(
-    sorted,
-    SNAPSHOT_HASH_CONCURRENCY,
-    checkoutEntryReader(directory, needsLstat),
-    { parent: signal },
-  )
-  await frameMeasuredEntries(hash, measured, visit, signal)
+  await framePathEntries(hash, sorted, checkoutEntryReader(directory, needsLstat), {
+    visit,
+    signal,
+  })
 }
 
 type EntryVisitor = (path: string, entry: SnapshotEntry) => Promise<void> | void
+
+/** Read and frame sorted windows, retaining only one window's file digests at a time. */
+function framePathEntries(
+  hash: HashSink,
+  paths: readonly string[],
+  reader: (path: string, index: number, signal: AbortSignal) => Promise<SnapshotEntry>,
+  { visit, signal }: { visit?: EntryVisitor; signal?: AbortSignal },
+): Promise<void> {
+  frameRecord(hash, String(paths.length))
+  return repeatSequentially<void>(async (index) => {
+    const start = index * SNAPSHOT_FRAME_WINDOW
+    if (start >= paths.length) {
+      return
+    }
+    const measured = await mapBounded(
+      paths.slice(start, start + SNAPSHOT_FRAME_WINDOW),
+      SNAPSHOT_HASH_CONCURRENCY,
+      reader,
+      { parent: signal },
+    )
+    await frameMeasuredEntries(hash, measured, visit, signal)
+    return REPEAT
+  })
+}
 
 /** Frame in sorted order without a promise per file. Pause only for an asynchronous visitor. */
 function frameMeasuredEntries(
@@ -283,6 +302,7 @@ export {
   hashRegularFile,
   READ_CHUNK_BYTES,
   RegularFileMismatchError,
+  SNAPSHOT_FRAME_WINDOW,
   SNAPSHOT_HASH_CONCURRENCY,
   snapshotEntry,
 }
