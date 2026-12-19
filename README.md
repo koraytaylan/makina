@@ -3123,8 +3123,17 @@ recorded request merged, it pushes nothing and opens nothing: the run stops
 again, keeps its delivery record, and the next start lands the plan. When the
 plan branch holds commits made after the delivery, such as a correction of a
 resumed run, that landing keeps the branch and reports how many commits on it
-were not part of the merged request. A stopped run that still keeps a feedback round's unpushed
-answer is carried on from that round instead.
+were not part of the merged request.
+
+**If the request merged before a feedback push**, the round stops and names
+the saved answer. Inspect that commit on the local plan branch. Run
+`/makina-implement <slug>` to accept the merge as it stands. Makina verifies
+the merge and checks that the plan branch still holds the answer. If either
+check fails, the run stays stopped. Otherwise the plan lands directly, the
+round counts, and the report says whether the request included the answer
+commit. Makina keeps the local branch and checkout for you, pushes nothing
+and posts no comment. You can apply any missing changes separately.
+Neither the watch nor a bare `/makina-implement` takes this step.
 
 **Check it now.** Both hosts ask before handling a request. Confirming can
 land a merged request, stop a closed one, or run agents and checks, push

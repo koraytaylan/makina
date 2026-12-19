@@ -44,6 +44,12 @@ function assertDeliveredHead(checkpoint: ReviewCheckpoint, actual: string): void
 }
 
 function assertOpenFeedback({ deps, checkpoint, request }: Settlement): void {
+  const { round } = checkpoint.delivery
+  if (request.state === "merged" && round?.gated) {
+    throw new DeliveryFaultError(
+      `the ${requestName(checkpoint.delivery)} is merged. Check the saved answer ${shortOid(round.kept)} on ${checkpoint.planBranch}. A named resume verifies and lands the merge without pushing the answer, keeping the branch and checkout for you`,
+    )
+  }
   if (request.state !== "open") {
     throw new DeliveryFaultError(
       `the ${requestName(checkpoint.delivery)} is ${request.state}. Check the saved answer on ${checkpoint.planBranch} before continuing`,

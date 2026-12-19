@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test"
-import { gitOk } from "@makina/core/git.ts"
+import { gitOk, shortOid } from "@makina/core/git.ts"
 import { BRANCH_REF_PREFIX, branchHead } from "@makina/core/gitRepository.ts"
 import { UNAUTHORIZED } from "@makina/core/test/httpServer.ts"
 import { FACTORY_TEST_TIMEOUT_MS, registerFactoryE2eHooks } from "./factoryE2eFixtures.ts"
@@ -19,7 +19,7 @@ registerFactoryE2eHooks()
 
 for (const change of ["closed", "merged", "retargeted", "deleted", "rewound"] as const) {
   test(
-    `a request ${change} during review stops the push and its resume, keeping the gated answer`,
+    `a request ${change} during review blocks publication and keeps the gated answer`,
     async () => {
       const h: FeedbackHarness = await feedbackHarness(`feedback-${change}`, (roles, checkout) => ({
         integrationFix: answeringArchitect(checkout, roles),
@@ -44,16 +44,17 @@ for (const change of ["closed", "merged", "retargeted", "deleted", "rewound"] as
         expect(report, h.logs.join("\n")).toStartWith(
           "stopped safely while pushing feedback round 1 of 5; reason: ",
         )
+        const answered = await branchHead(h.root, FEEDBACK_BRANCH)
+        expect(answered).not.toBe(before.head)
         const reason = {
           closed: "closed",
-          merged: "merged",
+          merged: `merged. Check the saved answer ${shortOid(answered)} on ${FEEDBACK_BRANCH}. A named resume verifies and lands the merge without pushing the answer`,
           retargeted: "elsewhere",
           deleted: "was moved or deleted",
           rewound: "delivered head",
         }[change]
         expect(report).toContain(reason)
-        const answered = await branchHead(h.root, FEEDBACK_BRANCH)
-        expect(answered).not.toBe(before.head)
+        expect(report).toContain("can publish only while it is open")
         const saved = await h.saved()
         expect(saved?.phase).toBe("stopped")
         expect(saved?.delivery).toMatchObject({

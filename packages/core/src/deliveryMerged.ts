@@ -1,7 +1,7 @@
 /**
  * The settlement of a delivered request that merged: the local base follows the remote base, the run
  * is saved landed, and the plan's local branch and checkouts are removed as a local landing removes
- * them, except a branch that holds commits the merged request never got, which is kept.
+ * them, except for a branch with extra commits and the checkout of a stopped feedback push.
  */
 import { type BaseFollow, followRemoteBase } from "./baseFollow.ts"
 import { factoryStateSlugs, saveCheckpoint } from "./checkpoint.ts"
@@ -12,8 +12,8 @@ import {
   type ReviewCheckpoint,
   requestName,
   type Settlement,
-  staysInReview,
   stoppedSettlement,
+  unchangedPhase,
 } from "./deliverySettlement.ts"
 import { errorMessage, refusalOf, shownCause } from "./errorMessage.ts"
 import { cleanUpLandedPlan } from "./factoryLanding.ts"
@@ -24,6 +24,7 @@ import { fetchRemoteCommit } from "./gitRemote.ts"
 import {
   BRANCH_REF_PREFIX,
   branchExists,
+  branchHead,
   isAncestor,
   resolveRevision,
   revParse,
@@ -140,7 +141,7 @@ async function unheldMergeRefusal(
   const { merged } = request
   const base = deps.config.baseBranch
   const remote = `${base} on the remote ${remoteName(settlement)}`
-  const unchanged = `nothing changed, and ${staysInReview(deps.plan.slug)}`
+  const unchanged = `nothing changed, and ${unchangedPhase(deps.plan.slug, settlement.checkpoint.phase)}`
   if (merged === undefined) {
     if (await holdsChanges(deps.root, commits)) {
       return undefined
@@ -167,7 +168,7 @@ async function unheldMergeRefusal(
 async function liveRunRefusal(settlement: Settlement): Promise<string | undefined> {
   const { root, plan, config, toolCalling } = settlement.deps
   const others = (await factoryStateSlugs(root)).filter((slug) => slug !== plan.slug)
-  const unchanged = `nothing changed, and ${staysInReview(plan.slug)}`
+  const unchanged = `nothing changed, and ${unchangedPhase(plan.slug, settlement.checkpoint.phase)}`
   return findSequentially(others, async (slug) => {
     try {
       if ((await runLockActivity(root, slug)) !== undefined) {
@@ -237,7 +238,8 @@ function keptBranchNote(checkpoint: ReviewCheckpoint, past: number): string {
  * Save the landed phase, then clean up as a local landing does, except that a plan branch holding
  * commits none of `held` does ({@link commitsPastMerge}) is never deleted: the merge is a fact and
  * lands the plan, and what the request never got stays on that branch. Resolves with how many such
- * commits the kept branch holds, zero when it was deleted. Nothing here throws: the base already
+ * commits the kept branch holds. A stopped push keeps the entire checkout for the person and
+ * spends its round without claiming the feedback was answered. The base already
  * holds the merge, so a later failure is logged and never reported as a failed or stopped run, and a
  * count Git cannot give deletes nothing.
  */
@@ -248,17 +250,26 @@ async function recordLanded(
 ): Promise<number> {
   const { deps } = settlement
   const { planBranch, integrationWorktree } = checkpoint
+  const keepCheckout = checkpoint.delivery.round?.gated === true
+  if (keepCheckout) {
+    checkpoint.delivery.rounds += 1
+    checkpoint.delivery.round = undefined
+    checkpoint.delivery.feedbackStopped = undefined
+    checkpoint.stopReason = undefined
+  }
   checkpoint.phase = "landed"
   await saveCheckpoint(deps.root, checkpoint)
   let past = 0
   try {
     past = await commitsPastMerge(deps.root, planBranch, held)
-    let cleaning = "cleaning up its branch and worktree"
-    if (past > 0) {
-      cleaning = `removing its worktree and keeping ${planBranch}`
+    if (!keepCheckout) {
+      let cleaning = "cleaning up its branch and worktree"
+      if (past > 0) {
+        cleaning = `removing its worktree and keeping ${planBranch}`
+      }
+      await announce(settlement, `Plan ${deps.plan.slug} landed; ${cleaning}.`)
+      await cleanUpLandedPlan(deps, planBranch, integrationWorktree, past > 0)
     }
-    await announce(settlement, `Plan ${deps.plan.slug} landed; ${cleaning}.`)
-    await cleanUpLandedPlan(deps, planBranch, integrationWorktree, past > 0)
     if (!(await migrateLocalSettings(deps.root))) {
       deps.log("local settings migration deferred: the base checkout has uncommitted changes")
     }
@@ -280,7 +291,7 @@ async function mergeTarget(
   if (request.target !== base) {
     return {
       refusal: refusalOf(
-        `the ${requestName(delivery)} was merged into ${request.target}, not into ${base}, the base branch of the settings; nothing changed, and ${staysInReview(deps.plan.slug)}`,
+        `the ${requestName(delivery)} was merged into ${request.target}, not into ${base}, the base branch of the settings; nothing changed, and ${unchangedPhase(deps.plan.slug, settlement.checkpoint.phase)}`,
       ),
     }
   }
@@ -303,6 +314,34 @@ async function mergeTarget(
   return commits
 }
 
+/** Verify the saved answer remains reachable before a named start retires its round. */
+async function savedAnswerNote(
+  settlement: Settlement,
+  checkpoint: ReviewCheckpoint,
+  head: string,
+): Promise<string> {
+  const { round } = checkpoint.delivery
+  if (!round?.gated) {
+    return ""
+  }
+  const { root } = settlement.deps
+  const { planBranch } = checkpoint
+  const tip = await branchHead(root, planBranch)
+  if (!(await isAncestor(root, round.kept, tip))) {
+    throw new Error(
+      `${planBranch} does not hold the saved feedback answer ${shortOid(round.kept)}. Restore it on that branch before continuing`,
+    )
+  }
+  const kept = `feedback answer ${shortOid(round.kept)}. The answer stays on ${planBranch} with its checkout`
+  if (head !== settlement.request.head) {
+    return `; could not verify whether the request included ${kept}`
+  }
+  if (await isAncestor(root, round.kept, head)) {
+    return `; the request already included ${kept}`
+  }
+  return `; the merged request did not include ${kept}`
+}
+
 /**
  * Land a plan whose delivered request merged, under the run lock its caller holds and with no
  * admission and no role: refuse a request merged into another branch than the base, fetch the remote
@@ -310,7 +349,7 @@ async function mergeTarget(
  * pushed), refuse a merge the remote base does not hold and any other live run, bring the local base
  * to the remote base ({@link followRemoteBase}), save the phase `landed` with the delivery record
  * kept, then clean up as a local landing does, keeping a plan branch that holds commits the merged
- * request never got, which the report then counts. A refusal leaves the run in review.
+ * request never got, which the report then counts. A refusal preserves the run's phase.
  * @throws {Error} A fault before the landed checkpoint, which changed nothing the run records.
  */
 async function landMergedRequest(
@@ -323,13 +362,14 @@ async function landMergedRequest(
   if ("refusal" in target) {
     return target.refusal
   }
-  if (await runStopRequested(deps)) {
-    return stoppedSettlement(deps, checkpoint.delivery)
-  }
+  const answer = await savedAnswerNote(settlement, checkpoint, target.head)
   await announce(
     settlement,
     `Bringing ${config.baseBranch} to the remote base ${shortOid(target.remoteBase)}.`,
   )
+  if (await runStopRequested(deps)) {
+    return stoppedSettlement(deps, checkpoint.delivery, checkpoint.phase)
+  }
   const follow = await followRemoteBase(root, {
     baseBranch: config.baseBranch,
     remoteBase: target.remoteBase,
@@ -337,7 +377,7 @@ async function landMergedRequest(
   })
   if (follow.kind === "refused") {
     return refusalOf(
-      `plan ${plan.slug} cannot land yet: ${follow.reason}; ${staysInReview(plan.slug)}`,
+      `plan ${plan.slug} cannot land yet: ${follow.reason}; ${unchangedPhase(plan.slug, checkpoint.phase)}`,
     )
   }
   const head = await revParse(root, "HEAD")
@@ -346,7 +386,7 @@ async function landMergedRequest(
   if (request.merged !== undefined) {
     mergedAs = ` as ${shortOid(request.merged)}`
   }
-  return `completed: plan ${plan.slug} — ${requestName(checkpoint.delivery)} was merged${mergedAs}; ${config.baseBranch} is now at ${shortOid(head)} (${followNote(follow)})${keptBranchNote(checkpoint, past)}`
+  return `completed: plan ${plan.slug} — ${requestName(checkpoint.delivery)} was merged${mergedAs}; ${config.baseBranch} is now at ${shortOid(head)} (${followNote(follow)})${keptBranchNote(checkpoint, past)}${answer}`
 }
 
 export { landMergedRequest, MAX_MERGE_SEARCH_COMMITS }

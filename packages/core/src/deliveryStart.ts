@@ -1,6 +1,7 @@
 /**
  * What a start does with a delivered plan before any admission. The request of a run in review is
- * looked at once. A stopped run whose request merged meanwhile is saved in review again first, so
+ * looked at once. A stopped push of a gated answer needs a named start to land a merge directly.
+ * Other stopped runs whose requests merged meanwhile are saved in review again first, so
  * the merge lands the plan instead of a resume delivering it a second time; one whose request was
  * closed meanwhile is stopped on that close the first time it is seen, so no start replaces a
  * closed request before anyone was told of the close; and once the record says the close was seen,
@@ -8,6 +9,7 @@
  */
 import { loadCheckpoint, saveCheckpoint } from "./checkpoint.ts"
 import type { Checkpoint } from "./checkpointTypes.ts"
+import { landMergedRequest } from "./deliveryMerged.ts"
 import { sameRequest } from "./deliveryRecord.ts"
 import {
   closeRequestRun,
@@ -24,6 +26,7 @@ import {
   type ReviewCheckpoint,
   requestName,
   underPlanLock,
+  underRunLock,
 } from "./deliverySettlement.ts"
 import type { FactoryDeps } from "./factoryTypes.ts"
 import { noop } from "./noop.ts"
@@ -31,8 +34,7 @@ import { type DeliveryService, deliveryResumeRefusal } from "./services.ts"
 
 /**
  * Whether `saved` is a stopped run that was delivered without an already-gated round answer: a
- * gated unpushed answer is left to the round's resume, while un-gated or round-less stopped
- * deliveries check the forge for merges or closes first.
+ * gated unpushed answer must never be put back in review or cleared by a close.
  */
 function isStoppedDelivery(saved: Checkpoint | undefined): saved is ReviewCheckpoint {
   return (
@@ -126,8 +128,24 @@ interface StoppedDeliveryAnswer {
 async function settleStoppedDelivery(
   deps: FactoryDeps,
   saved: Checkpoint | undefined,
-  stateOnly: boolean,
+  start: DeliveredStart,
 ): Promise<StoppedDeliveryAnswer | DeliveryReport> {
+  if (saved?.phase !== "stopped" || saved.delivery === undefined) {
+    return { saved }
+  }
+  if (
+    saved.delivery.round?.gated &&
+    saved.delivery.feedbackStopped &&
+    !start.withoutRound &&
+    !start.byMode &&
+    !deps.unattended
+  ) {
+    return (await checkStoppedPush(deps, { ...saved, delivery: saved.delivery })) ?? { saved }
+  }
+  const refusal = await deliveryResumeRefusal(deps, saved.delivery)
+  if (refusal !== undefined) {
+    return { report: refusal, lookFailed: refusal }
+  }
   if (!isStoppedDelivery(saved)) {
     return { saved }
   }
@@ -136,7 +154,7 @@ async function settleStoppedDelivery(
     act: (service, request) => Promise.resolve({ state: request.state, service }),
   })
   if ("report" in found) {
-    if (stateOnly) {
+    if (start.withoutRound) {
       return found
     }
     return { saved }
@@ -159,6 +177,27 @@ interface DeliveredStart {
   readonly withoutRound?: boolean | undefined
   /** A mode starts the plan, auto mode or the watch, and no person who named it. */
   readonly byMode?: boolean | undefined
+}
+
+/** A named restart acknowledges a stopped push. A merge settles directly, without retrying the push. */
+function checkStoppedPush(
+  deps: FactoryDeps,
+  checkpoint: ReviewCheckpoint,
+): Promise<DeliveryReport | undefined> {
+  return withRequestRead<DeliveryReport | undefined>(deps, checkpoint, {
+    act: async (service, request) => {
+      if (request.state !== "merged") {
+        return
+      }
+      const settlement = { deps, checkpoint, service, request }
+      const report = await underRunLock(
+        settlement,
+        (current) => landMergedRequest(settlement, current),
+        "stopped",
+      )
+      return { report }
+    },
+  })
 }
 
 /**
@@ -227,13 +266,7 @@ async function answerDeliveredPlan(
       return { report: left }
     }
   }
-  if (loaded?.phase === "stopped" && loaded.delivery !== undefined) {
-    const refusal = await deliveryResumeRefusal(deps, loaded.delivery)
-    if (refusal !== undefined) {
-      return { report: refusal, lookFailed: refusal }
-    }
-  }
-  const stopped = await settleStoppedDelivery(deps, loaded, start.withoutRound === true)
+  const stopped = await settleStoppedDelivery(deps, loaded, start)
   if ("report" in stopped) {
     return stopped
   }

@@ -206,7 +206,7 @@ async function deliverAnswer(answer: RoundAnswer, head: string): Promise<string>
     return stoppedReport(deps.toolCalling, deps.plan.slug, {
       situation: ` while pushing ${roundName(count)}`,
       cause: error.message,
-      kept: "the reviewed answer stays on the plan branch. A named resume checks the request again before publishing it",
+      kept: "the reviewed answer stays on the plan branch. A named resume checks the request again and can publish only while it is open",
       planBranch: checkpoint.planBranch,
     })
   }

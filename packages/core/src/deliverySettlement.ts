@@ -150,29 +150,42 @@ async function underPlanLock<T>(
 
 /**
  * Run `work` under the plan's run lock on the checkpoint read again there, which must still be in
- * review with the same request; a stop requested before the lock or found once it is held is
+ * review with the same request, or stopped with the exact gated answer a person chose to settle.
+ * A stop requested before the lock or found once it is held is
  * honored before `work` starts. The lock is released whatever `work` does.
  * @throws {Error} What `work` throws, and a lock acquisition failure other than a held lock.
  */
 function underRunLock(
   settlement: Settlement,
   work: (checkpoint: ReviewCheckpoint) => Promise<string>,
+  phase: "review" | "stopped" = "review",
 ): Promise<string> {
   const { deps, checkpoint } = settlement
   const { root, plan } = deps
   if (deps.signal?.aborted) {
-    return Promise.resolve(stoppedSettlement(deps, checkpoint.delivery))
+    return Promise.resolve(stoppedSettlement(deps, checkpoint.delivery, phase))
   }
   return underPlanLock(
     deps,
-    (error) => refusalOf(`${refusalReason(error.message)}; ${staysInReview(plan.slug)}`),
+    (error) => refusalOf(`${refusalReason(error.message)}; ${unchangedPhase(plan.slug, phase)}`),
     async () => {
       const current = await loadCheckpoint(root, plan.slug)
-      if (current?.phase !== "review" || !sameRequest(current.delivery, checkpoint.delivery)) {
-        return `nothing to run: plan ${plan.slug} left review while makina looked at its ${requestName(checkpoint.delivery)}`
+      if (
+        current?.phase !== phase ||
+        !sameRequest(current.delivery, checkpoint.delivery) ||
+        (phase === "stopped" &&
+          (current.planBranch !== checkpoint.planBranch ||
+            JSON.stringify(current.delivery) !== JSON.stringify(checkpoint.delivery)))
+      ) {
+        if (phase === "review") {
+          return `nothing to run: plan ${plan.slug} left review while makina looked at its ${requestName(checkpoint.delivery)}`
+        }
+        return refusalOf(
+          `the saved feedback on plan ${plan.slug} changed during the request check. Check the saved answer and start again`,
+        )
       }
       if (await runStopRequested(deps)) {
-        return stoppedSettlement(deps, checkpoint.delivery)
+        return stoppedSettlement(deps, checkpoint.delivery, phase)
       }
       return work({ ...current, delivery: current.delivery })
     },
@@ -191,6 +204,7 @@ export {
   requestName,
   staysInReview,
   stoppedSettlement,
+  unchangedPhase,
   underPlanLock,
   underRunLock,
 }

@@ -144,7 +144,7 @@ test("a stopped run whose lock is held is left to its holder, even when its requ
   })
 })
 
-test("a stopped run that keeps a feedback round's answer is left to the round's resume and asks the forge nothing", async () => {
+test("an interrupted gated answer without a recorded feedback stop is left to the round's resume", async () => {
   await withFakeGithub(GITHUB, async (github) => {
     const fixture = await reviewFixture(github)
     const { delivery } = fixture.checkpoint
