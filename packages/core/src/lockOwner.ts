@@ -3,13 +3,20 @@
  * `refuseLiveLock`, `acquireOwnedLock`) used internally by `checkpointLock.ts`.
  */
 import { mkdir, readFile, rm, stat } from "node:fs/promises"
+import { dirname } from "node:path"
 import process from "node:process"
+import { readBoundedStateFile } from "./fsBoundedRead.ts"
 import {
   PRIVATE_DIRECTORY_MODE,
   PRIVATE_FILE_MODE,
   unlessMissing,
   writeFileAtomic,
 } from "./fsPath.ts"
+import { parseJsonText } from "./jsonSpans.ts"
+import { isPlainRecord } from "./record.ts"
+
+/** Room for the owner pid, acquisition time and token written by this host. */
+const MAX_LOCK_OWNER_BYTES = 4096
 
 /** A lock file's parsed owner record; callers define the parse rules and liveness checks. */
 type ParsedLockOwner = { pid: number } | { parseError: unknown } | { ownerless: true }
@@ -25,6 +32,7 @@ interface LockLivenessRules {
 
 /** Policy callbacks for acquiring and refusing an owned lock under a guard. */
 interface OwnedLockPolicy {
+  readonly runLocks?: RunLocks
   readonly guard: string
   readonly busy: string
   readonly directory: string
@@ -38,6 +46,34 @@ interface OwnedLockPolicy {
   readonly liveError: (message: string, owner: number | undefined) => Error
   readonly beforeCheck?: () => Promise<void>
   readonly afterChecks?: () => Promise<void>
+}
+
+/** One invocation's latest token per lock, spanning admission, execution and automatic repair. */
+class RunLocks {
+  private readonly tokens = new Map<string, string>()
+
+  /** A stop between releasing a failed run and acquiring its repair applies to that repair too. */
+  pendingStop?: () => Promise<void>
+
+  acquired(path: string, token: string): void {
+    this.tokens.set(path, token)
+  }
+
+  /** Check while holding the plan guard, since a later start can take the same paths. */
+  async ownsLock(directory: string): Promise<boolean> {
+    const matches = await Promise.all(
+      Array.from(
+        this.tokens,
+        ([path, token]) => dirname(path) === directory && lockHasToken(path, token),
+      ),
+    )
+    return matches.includes(true)
+  }
+}
+
+async function lockHasToken(path: string, token: string): Promise<boolean> {
+  const owner = parseJsonText((await readBoundedStateFile(path, MAX_LOCK_OWNER_BYTES)) ?? "")
+  return isPlainRecord(owner) && owner.token === token && owner.pid === process.pid
 }
 
 /** Replace the lock at `path`, judged not live under its guard, with this process's `token`, atomically. */
@@ -59,8 +95,7 @@ function ownedLockRelease(
 ): () => Promise<void> {
   let released = false
   const removeIfOwned = async (): Promise<void> => {
-    const owner = await unlessMissing(readFile(path, "utf8"), "")
-    if (owner.includes(token)) {
+    if (await lockHasToken(path, token)) {
       await rm(path, { force: true })
     }
   }
@@ -149,9 +184,17 @@ async function acquireOwnedLock(
     await refuseLiveLock(path, policy.isLive(), policy)
     await policy.afterChecks?.()
     await replaceDeadLock(path, token)
+    policy.runLocks?.acquired(path, token)
   })
   return ownedLockRelease(path, token, policy)
 }
 
 export type { LockLivenessRules, OwnedLockPolicy, ParsedLockOwner }
-export { acquireOwnedLock, liveLockOwner, lockIsLive, refuseLiveLock }
+export {
+  acquireOwnedLock,
+  liveLockOwner,
+  lockIsLive,
+  MAX_LOCK_OWNER_BYTES,
+  RunLocks,
+  refuseLiveLock,
+}

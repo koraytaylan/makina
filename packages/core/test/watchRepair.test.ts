@@ -1,14 +1,68 @@
 import { expect, spyOn, test } from "bun:test"
 import { saveCheckpoint } from "../src/checkpoint.ts"
-import { acquireSelfRepairLock } from "../src/checkpointLock.ts"
-import { requestStop } from "../src/checkpointStop.ts"
+import { acquireAdmissionLock, acquireSelfRepairLock } from "../src/checkpointLock.ts"
+import { requestStop, stopRequestReason } from "../src/checkpointStop.ts"
+import { RunLocks } from "../src/lockOwner.ts"
+import { settleStopping } from "../src/modeRuns.ts"
+import type { RunEnding } from "../src/pluginContract.ts"
+import { PluginLifetime } from "../src/pluginLifetime.ts"
+import { repairFailedRun } from "../src/pluginSelfRepair.ts"
 import { watchStep } from "../src/watchPass.ts"
 import { baseCheckpoint } from "./checkpointFixtures.ts"
 import { seedPermissionPlan } from "./dashboardFixtures.ts"
 import { initTestRepository, scratchDirectories } from "./execution.ts"
+import { BLOCKER, dependencies, SLUG, supervisionOf } from "./pluginSelfRepairFixture.ts"
+import { within } from "./timing.ts"
 import { watchSessionFixture } from "./watchSessionFixture.ts"
 
 const scratch = scratchDirectories("makina-watch-repair-")
+
+test("a watch stop between refused admission and automatic repair stops that repair before a role starts", async () => {
+  const root = await scratch()
+  const runLocks = new RunLocks()
+  const release = await acquireAdmissionLock(root, SLUG, { runLocks })
+  await release()
+  const session = watchSessionFixture(root)
+  const stop = new AbortController()
+  const ending = Promise.withResolvers<RunEnding>()
+  const logged = Promise.withResolvers<string>()
+  const settlement = settleStopping(
+    {
+      ...session,
+      stop: stop.signal,
+      start: session.ports.start,
+      runStopSource: "watch",
+      log: logged.resolve,
+    },
+    SLUG,
+    { result: { content: BLOCKER }, settled: ending.promise, runLocks },
+  )
+  try {
+    stop.abort()
+    expect(await within(logged.promise, "stop between locks")).toContain(
+      "the watch no longer owns the run",
+    )
+    expect(await stopRequestReason(root, SLUG)).toBeUndefined()
+    let ran = false
+    const supervision = supervisionOf(new PluginLifetime(), () => {
+      ran = true
+      return Promise.reject(new Error("unexpected repair"))
+    })
+    const end = await within(
+      repairFailedRun({ ...dependencies(root), runLocks }, BLOCKER, supervision, {
+        prior: undefined,
+      }),
+      "the repair's end",
+    )
+    const reason = "stop requested from /makina-watch stop"
+    expect(end).toEqual({ kind: "stopped", reason })
+    expect(await stopRequestReason(root, SLUG)).toBe(reason)
+    expect(ran).toBe(false)
+  } finally {
+    ending.resolve("unfinished")
+    await within(settlement, "the stopped watch")
+  }
+})
 
 test.each(["repairing", "stopping"])(
   "watch remembers a failed run while its external repair is %s",

@@ -281,20 +281,17 @@ async function lookAtRequest(
   }
   watch.requestRetries.delete(slug)
   const text = start.result.content
+  const settlement = settleStopping(watch.mode, slug, start)
   if (start.result.started === true) {
     watch.said.delete(roundSubject(slug))
     watch.said.delete(requestSubject(slug))
     didSomething(watch, `started a run for the request of ${slug}`)
     await settleAll(
-      [
-        settleStopping(watch.mode, slug, start.settled),
-        recordAttempt(watch, slug, plan.state),
-        say(watch, text),
-      ],
+      [settlement, recordAttempt(watch, slug, plan.state), say(watch, text)],
       `could not finish the feedback round of ${slug}`,
     )
   }
-  if ((await start.settled) === "halted") {
+  if ((await settlement) === "halted") {
     return { kind: "halted", slug }
   }
   if (start.result.started === true || watch.control.signal.aborted) {

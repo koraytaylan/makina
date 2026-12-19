@@ -12,6 +12,7 @@ import { saveCheckpoint } from "@makina/core/checkpoint.ts"
 import { parseFactoryConfig } from "@makina/core/config.ts"
 import { revParse } from "@makina/core/gitRepository.ts"
 import type { IntakeInputs, IntakeStep } from "@makina/core/intakeTypes.ts"
+import { RunLocks } from "@makina/core/lockOwner.ts"
 import {
   readWatchRecord,
   requestWatchStop,
@@ -256,6 +257,7 @@ function heldRun(): {
   start: () => ReturnType<typeof startedRun>
   ending: PromiseWithResolvers<RunEnding>
   locked: () => boolean
+  release: () => Promise<void>
 } {
   const ending = Promise.withResolvers<RunEnding>()
   let release: (() => Promise<void>) | undefined
@@ -265,10 +267,12 @@ function heldRun(): {
   )
   return {
     start: async () => {
-      release = await acquireLock(root, RESULT_SLUG)
-      return startedRun("started", ending.promise)
+      const runLocks = new RunLocks()
+      release = await acquireLock(root, RESULT_SLUG, { runLocks })
+      return { ...(await startedRun("started", ending.promise)), runLocks }
     },
     ending,
+    release: () => release?.() ?? Promise.resolve(),
     locked: () => release !== undefined,
   }
 }

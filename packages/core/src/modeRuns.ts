@@ -3,13 +3,14 @@
  * plan, the start of one plan through the entry `/makina-implement <plan>` uses and the wait for it,
  * and the stop a person asks of a mode, told apart from a plugin unload.
  */
-import { requestStop, type StopSource, stopRequested } from "./checkpointStop.ts"
+import { requestStop, type StopSource } from "./checkpointStop.ts"
 import { loadDashboardPlans } from "./dashboard.ts"
 import { unfinishedPlan } from "./dashboardRun.ts"
 import type { DashboardPlan } from "./dashboardTypes.ts"
 import { settleAll } from "./dispose.ts"
 import { errorMessage } from "./errorMessage.ts"
 import { INVOKING_SESSION_ID_KEY, SESSION_ID_FIELD } from "./externalKeys.ts"
+import { RunLocks } from "./lockOwner.ts"
 import { leftReason, offeredPlans, scheduledPlans } from "./modePlanQueue.ts"
 import { ignoreRejection } from "./noop.ts"
 import { PlanReadError, runDependencies } from "./pluginAdmission.ts"
@@ -196,12 +197,16 @@ function planStart(
       },
       slug,
     )
-    return startImplementationRun(
+    if (auto === undefined) {
+      deps.runLocks = new RunLocks()
+    }
+    const start = await startImplementationRun(
       dependencies,
       deps,
       { [SESSION_ID_FIELD]: input.sessionId, signal },
       { auto, withoutRound, byMode: true },
     )
+    return { ...start, runLocks: deps.runLocks }
   }
 }
 
@@ -259,7 +264,7 @@ async function runModeTarget(
     return { ending: await start.settled, waitReason: start.waitReason ?? start.result.content }
   }
   // An admission repair may already be running while the chat receives its notice.
-  const settlement = settleStopping(mode, slug, start.settled)
+  const settlement = settleStopping(mode, slug, start)
   const refused = start.result.started !== true
   const saved = onAttempt?.()
   const notice = refused && tellRefusal(mode, slug, start.result.content, signal)
@@ -272,19 +277,26 @@ async function runModeTarget(
 }
 
 /**
- * Wait for the run of `slug` the mode started to settle. When a person stops a mode that stops its
- * own run, the run's stop marker is written at once, and the wait goes on until the run settled.
+ * A watch stop follows this start into automatic repair, even across a gap between locks.
+ * A new run can take the plan before the old report reaches the chat, so scope the marker to this start.
  */
 async function settleStopping(
   mode: ModeRun,
   slug: string,
-  settled: Promise<RunEnding>,
+  { settled, runLocks }: ImplementationStart,
 ): Promise<RunEnding> {
   const source = mode.runStopSource
-  if (source === undefined) {
+  if (source === undefined || runLocks === undefined) {
     return settled
   }
-  const onStop = (): void => ignoreRejection(stopStartedRun(mode, slug, source))
+  const stop = (): Promise<void> =>
+    requestStop(mode.root, slug, source, runLocks).catch((error: unknown) =>
+      mode.log(`${mode.name} wrote no stop marker for ${slug}: ${errorMessage(error)}`),
+    )
+  const onStop = (): void => {
+    runLocks.pendingStop = stop
+    ignoreRejection(stop())
+  }
   if (mode.stop.aborted) {
     onStop()
   } else {
@@ -294,22 +306,7 @@ async function settleStopping(
     return await settled
   } finally {
     mode.stop.removeEventListener("abort", onStop)
-  }
-}
-
-/**
- * Write the stop marker of the run the mode started, unless the run already has one: a marker the
- * kill switch wrote names the run's real cause. A run that already ended has nothing to stop, which
- * is logged, never reported.
- */
-async function stopStartedRun(mode: ModeRun, slug: string, source: StopSource): Promise<void> {
-  try {
-    if (await stopRequested(mode.root, slug)) {
-      return
-    }
-    await requestStop(mode.root, slug, source)
-  } catch (error) {
-    mode.log(`${mode.name} wrote no stop marker for ${slug}: ${errorMessage(error)}`)
+    runLocks.pendingStop = undefined
   }
 }
 

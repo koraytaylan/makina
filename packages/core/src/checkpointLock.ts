@@ -16,6 +16,7 @@ import {
   liveLockOwner,
   lockIsLive,
   type ParsedLockOwner,
+  type RunLocks,
   refuseLiveLock,
 } from "./lockOwner.ts"
 import { isPlainRecord, isPositiveSafeInteger } from "./record.ts"
@@ -69,9 +70,10 @@ async function clearStopRequest(root: string, slug: string): Promise<void> {
 async function acquireLock(
   root: string,
   slug: string,
-  options: { clearsLeftoverStop?: boolean } = {},
+  options: { clearsLeftoverStop?: boolean; runLocks?: RunLocks } = {},
 ): Promise<() => Promise<void>> {
   return await acquireOwnedLock(runLockPath(root, slug), {
+    runLocks: options.runLocks,
     ...lockPolicy(root, slug, {
       busy: `lock acquisition is active for '${slug}'`,
       message: `a makina run appears active for plan '${slug}'`,
@@ -251,13 +253,14 @@ async function liveRunOrAdmission(root: string, slug: string): Promise<boolean> 
 async function acquireAdmissionLock(
   root: string,
   slug: string,
-  options: { allowSelfRepair?: boolean } = {},
+  options: { allowSelfRepair?: boolean; runLocks?: RunLocks } = {},
 ): Promise<() => Promise<void>> {
   const policy = lockPolicy(root, slug, {
     message: `a start of plan '${slug}' is already being admitted`,
     isLive: () => admissionIsLive(root, slug),
   })
   return await acquireOwnedLock(admissionLockPath(root, slug), {
+    runLocks: options.runLocks,
     ...policy,
     beforeCheck: async () => {
       await refuseLiveLock(runLockPath(root, slug), runLockIsLive(root, slug), {
@@ -279,12 +282,13 @@ async function acquireAdmissionLock(
   })
 }
 
-async function acquireSelfRepairLock(root: string, slug: string): Promise<() => Promise<void>> {
+async function acquireSelfRepairLock(root: string, slug: string, runLocks?: RunLocks) {
   const policy = lockPolicy(root, slug, {
     message: `an automatic repair appears active for plan '${slug}'`,
     isLive: () => selfRepairIsLive(root, slug),
   })
   return await acquireOwnedLock(selfRepairLockPath(root, slug), {
+    runLocks,
     ...policy,
     beforeCheck: async () => {
       await refuseLiveLock(admissionLockPath(root, slug), admissionIsLive(root, slug), {

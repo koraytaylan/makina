@@ -9,7 +9,7 @@ import {
 } from "./backgroundRun.ts"
 import { loadCheckpoint } from "./checkpoint.ts"
 import { acquireSelfRepairLock, LockHeldError, liveRunOrAdmission } from "./checkpointLock.ts"
-import { requestStop, stopRequested } from "./checkpointStop.ts"
+import { requestStop, stopRequested, stopRequestReason } from "./checkpointStop.ts"
 import type { Checkpoint } from "./checkpointTypes.ts"
 import { taskCompletionCounts } from "./dashboardRun.ts"
 import { readPlanTasks } from "./dashboardTasks.ts"
@@ -219,7 +219,7 @@ async function repairFailedRun(
   const { slug } = deps.plan
   let release: () => Promise<void>
   try {
-    release = await acquireSelfRepairLock(root, slug)
+    release = await acquireSelfRepairLock(root, slug, deps.runLocks)
   } catch (error) {
     // Only a lock that names a live process is a live supervisor's. Any other refusal (a guard that
     // stayed held, a lock that holds no owner) names what frees it and stops the repair so a person reads it.
@@ -237,6 +237,11 @@ async function repairFailedRun(
         kind: "stopped",
         reason: `could not clear the resume marker for ${slug} (${shownCause(error)})`,
       }
+    }
+    if (deps.runLocks?.pendingStop) {
+      await deps.runLocks.pendingStop()
+      const reason = await stopRequestReason(root, slug)
+      return { kind: "stopped", reason: reason ?? "the watch stopped before automatic repair" }
     }
     const hold = await repairHold(deps, slug)
     if (hold?.kind === "live-run") {

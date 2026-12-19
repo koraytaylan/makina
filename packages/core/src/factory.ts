@@ -94,12 +94,12 @@ async function executeStartedFactory(
  * lock, and release the repository guard before preflight or recording a refusal.
  */
 async function acquireStartLocks(deps: FactoryDeps, options: { allowSelfRepair?: boolean }) {
-  const { root, plan, config } = deps
+  const { root, plan, config, runLocks } = deps
   const cleanup: (() => Promise<void>)[] = []
   const takeLocks = async () => {
-    const releaseAdmission = await acquireAdmissionLock(root, plan.slug, options)
+    const releaseAdmission = await acquireAdmissionLock(root, plan.slug, { ...options, runLocks })
     cleanup.push(releaseAdmission)
-    const release = await acquireLock(root, plan.slug)
+    const release = await acquireLock(root, plan.slug, { runLocks })
     cleanup.unshift(release)
     return { release, releaseAdmission }
   }

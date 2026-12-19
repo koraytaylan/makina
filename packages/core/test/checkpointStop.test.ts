@@ -2,7 +2,7 @@ import { expect, test } from "bun:test"
 import { mkdir, readdir, rm, utimes, writeFile } from "node:fs/promises"
 import { join } from "node:path"
 import process from "node:process"
-import { slugDir, stopRequestPath } from "../src/checkpoint.ts"
+import { runLockPath, slugDir, stopRequestPath } from "../src/checkpoint.ts"
 import {
   acquireAdmissionLock,
   acquireLock,
@@ -24,6 +24,7 @@ import {
 } from "../src/checkpointStop.ts"
 import { STOP_COMMAND_NAME, STOP_PLAN_COMMAND_TEXT } from "../src/commandText.ts"
 import { pidIsLive } from "../src/lockGuard.ts"
+import { MAX_LOCK_OWNER_BYTES, RunLocks } from "../src/lockOwner.ts"
 import { forEachSequentially } from "../src/sequential.ts"
 import { NONEXISTENT_PID, OLD_LOCK_TIME } from "./checkpointFixtures.ts"
 import { scratchDirectories } from "./execution.ts"
@@ -35,6 +36,58 @@ const STOP_MARKER_WRITES = 50
 const UNATTRIBUTED_STOP_REASON = "stop requested from an unidentified source"
 /** How a run's start and a delivery settlement take the run lock: a leftover marker is cleared. */
 const NEW_WORK = { clearsLeftoverStop: true }
+
+test("a watch refuses to stop or release a lock with an oversized owner record", async () => {
+  root = await scratch()
+  const slug = "0001-a"
+  const runLocks = new RunLocks()
+  const release = await acquireLock(root, slug, { runLocks })
+  const path = runLockPath(root, slug)
+  const original = await Bun.file(path).text()
+  const oversized = original.padEnd(MAX_LOCK_OWNER_BYTES + 1)
+  await writeFile(path, oversized)
+  try {
+    const cause = `${path} exceeds ${MAX_LOCK_OWNER_BYTES} bytes`
+    await expect(requestStop(root, slug, "watch", runLocks)).rejects.toThrow(cause)
+    await expect(release()).rejects.toThrow(cause)
+    expect(await stopRequested(root, slug)).toBe(false)
+    expect(await Bun.file(path).text()).toBe(oversized)
+  } finally {
+    await writeFile(path, original)
+    await release()
+  }
+})
+
+test("a watch stop follows a repair into its own admission and resumed run only", async () => {
+  root = await scratch()
+  const slug = "0001-a"
+  const runLocks = new RunLocks()
+  const releaseOther = await acquireLock(root, "0002-b")
+  const repair = await acquireSelfRepairLock(root, slug, runLocks)
+  const admission = await acquireAdmissionLock(root, slug, { allowSelfRepair: true, runLocks })
+  try {
+    await repair()
+    await expect(requestStop(root, "0002-b", "watch", runLocks)).rejects.toThrow(
+      "the watch no longer owns the run",
+    )
+    expect(await stopRequestReason(root, "0002-b")).toBeUndefined()
+    await requestStop(root, slug, "watch", runLocks)
+    expect(await stopRequestReason(root, slug)).toBe("stop requested from /makina-watch stop")
+    const release = await acquireLock(root, slug, { runLocks })
+    try {
+      await admission()
+      await requestStop(root, slug, "dashboard")
+      await requestStop(root, slug, "watch", runLocks)
+      expect(await stopRequestReason(root, slug)).toBe("stop requested from the dashboard")
+    } finally {
+      await release()
+    }
+  } finally {
+    await admission()
+    await repair()
+    await releaseOther()
+  }
+})
 
 test("a stop request needs a live run and refuses a crashed run's stale lock", async () => {
   root = await scratch()

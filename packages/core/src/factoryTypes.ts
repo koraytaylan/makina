@@ -4,6 +4,7 @@ import { INVOKING_SESSION_ID_KEY } from "./externalKeys.ts"
 import type { ReadinessModelLookup } from "./feasibilityModels.ts"
 import type { HostLoad } from "./hostLoad.ts"
 import type { ConcurrencyScaler } from "./loadScaling.ts"
+import type { RunLocks } from "./lockOwner.ts"
 import type { RunTracker } from "./planFollowers.ts"
 import type { InstructionFiles } from "./promptsInstructions.ts"
 import type { SessionApi } from "./sessions.ts"
@@ -26,6 +27,8 @@ interface FactoryDeps {
   drivenTask?: string
   /** A mode or reload started this run without a person naming the plan. */
   unattended?: boolean | undefined
+  /** Ownership retained across automatic repair for a stop from the watch that started this run. */
+  runLocks?: RunLocks
   /** Receives every card's stage reports (a task's: queued, setup through teardown, then its outcome) and its agent reports. */
   onTaskStage?: (event: TaskCardEvent) => void
   /** Why this task-scoped copy reports its stages: a conflict replay says `replay` on each. */

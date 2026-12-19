@@ -15,6 +15,7 @@ import {
 } from "./commandText.ts"
 import { isMissingFileError, lstatIfPresent, PRIVATE_FILE_MODE, writeFileAtomic } from "./fsPath.ts"
 import { parseJsonText } from "./jsonSpans.ts"
+import type { RunLocks } from "./lockOwner.ts"
 import { isPlainRecord } from "./record.ts"
 
 /** Every route that can write a run's kill-switch marker. */
@@ -49,12 +50,26 @@ const STOP_REASON_PREFIX = "stop requested from "
  * unattributed, half-written marker.
  * A lock whose liveness cannot be decided (corrupt or ownerless) fails toward
  * stopping: the marker is still written, which is safe because a fresh run
- * clears any leftover marker when it acquires the lock.
+ * clears any leftover marker when it acquires the lock. A watch passing `runLocks` must first
+ * prove that this is still its invocation, and preserves any existing stop under the same guard.
  * @throws {Error} When no live run or automatic repair owns the plan, including a crashed run's stale lock.
  */
-async function requestStop(root: string, slug: string, source: StopSource): Promise<void> {
-  const dirInfo = await lstatIfPresent(slugDir(root, slug))
+async function requestStop(
+  root: string,
+  slug: string,
+  source: StopSource,
+  runLocks?: RunLocks,
+): Promise<void> {
+  const directory = slugDir(root, slug)
   const writeStop = async (): Promise<void> => {
+    if (runLocks) {
+      if (!(await runLocks.ownsLock(directory))) {
+        throw new Error("the watch no longer owns the run")
+      }
+      if (await stopRequested(root, slug)) {
+        return
+      }
+    }
     if (!(await runIsStoppable(root, slug))) {
       const stale = await stat(runLockPath(root, slug)).then(
         () => ` (stale lock at ${runLockPath(root, slug)})`,
@@ -68,7 +83,7 @@ async function requestStop(root: string, slug: string, source: StopSource): Prom
       { mode: PRIVATE_FILE_MODE },
     )
   }
-  if (dirInfo?.isDirectory()) {
+  if (runLocks || (await lstatIfPresent(directory))?.isDirectory()) {
     await underLockGuard(planGuardPath(root, slug), `stop request for '${slug}'`, writeStop)
     return
   }

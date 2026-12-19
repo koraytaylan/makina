@@ -6,6 +6,7 @@ import { answerDeliveredPlan } from "./deliveryStart.ts"
 import { asRefusal, errorMessage, isRefusal, refusalReason, shownCause } from "./errorMessage.ts"
 import { INVOKING_SESSION_ID_KEY } from "./externalKeys.ts"
 import { INTERRUPTED_BEFORE_START } from "./factoryAdmission.ts"
+import type { RunLocks } from "./lockOwner.ts"
 import { MAKINA_PERMISSIONS } from "./permissions.ts"
 import { admitBackgroundRun, runDependencies } from "./pluginAdmission.ts"
 import { repairRefusedAdmission } from "./pluginAdmissionRepair.ts"
@@ -110,6 +111,7 @@ async function implementTool(
  * delivered to the invoking conversation.
  */
 interface ImplementationStart {
+  readonly runLocks?: RunLocks
   /** A competing owner prevented admission, so neither mode spends its attempt. */
   readonly waitReason?: string
   /** Cancellation before admission leaves the plan eligible for another start. */
