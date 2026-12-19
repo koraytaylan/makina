@@ -3057,8 +3057,9 @@ never ends as a failure, so no automatic repair starts for it:
   head, the round is counted and its feedback stays unanswered. Running the
   plan again rests it in review, where the next look finds the same feedback.
 - **The final gates refuse the answer:** the run stops with the reviewed
-  answer kept on the plan branch, unpushed. Running the plan again runs the
-  gates on it again.
+  answer kept on the plan branch, unpushed. Auto mode and the watch leave
+  the answer for you. Run `/makina-implement <slug>` to retry the gates and
+  push the answer if they pass.
 - **The push is refused,** for example because someone pushed to the
   request's branch: the run stops with the gated answer kept. Running the
   plan again repeats the checks before trying to push. If the branch moved

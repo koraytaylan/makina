@@ -44,9 +44,8 @@ interface DeliveryRecord {
    */
   closed?: boolean
   /**
-   * True when a feedback round stopped in a non-active state (unanswered, budget spent, host
-   * configuration refusal, or post-push comment fault) so a resume enters the feedback round
-   * directly instead of re-running delivery, and modes skip it for a person.
+   * A stopped feedback round, including a refused gate or push, waits for a named resume.
+   * That resume enters the round directly and modes leave it for a person.
    */
   feedbackStopped?: true
 }

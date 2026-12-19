@@ -48,9 +48,10 @@ interface RoundAnswer {
   readonly report: string
 }
 
-/** Save the run stopped with `cause`, keeping the round's record so a resume carries it on. */
+/** Leave a stopped answer for a named resume, including when its final gates refused it. */
 async function saveStopped(answer: RoundAnswer, cause: string): Promise<void> {
   const { deps, checkpoint } = answer
+  checkpoint.delivery.feedbackStopped = true
   checkpoint.phase = "stopped"
   checkpoint.stopReason = cause
   await saveCheckpoint(deps.root, checkpoint)
@@ -98,7 +99,6 @@ async function hostConfigurationStopped(
   // The answer was never pushed and never counted: the round is discarded, as a stop before its gates
   // does, so the run keeps no round and a merge of the request settles it like any merged request.
   await discardStoppedRound(deps, checkpoint)
-  checkpoint.delivery.feedbackStopped = true
   await saveStopped(answer, cause)
   return stoppedReport(deps.toolCalling, deps.plan.slug, {
     situation: ` in ${roundName(count)}`,
@@ -199,7 +199,6 @@ async function deliverAnswer(answer: RoundAnswer, head: string): Promise<string>
     if (!(error instanceof DeliveryFaultError) || (await runStopRequested(deps))) {
       throw error
     }
-    delivery.feedbackStopped = true
     await saveStopped(answer, error.message)
     return stoppedReport(deps.toolCalling, deps.plan.slug, {
       situation: ` while pushing ${roundName(count)}`,
@@ -257,7 +256,6 @@ async function recordAnswered(
   const combinedTreeProof = delivery.round?.combinedTreeProof
   delivery.round = undefined
   if (fault !== undefined) {
-    delivery.feedbackStopped = true
     await saveStopped(answer, fault)
     return stoppedReport(deps.toolCalling, deps.plan.slug, {
       situation: ` after pushing ${roundName(count)}`,

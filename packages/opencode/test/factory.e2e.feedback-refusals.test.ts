@@ -3,6 +3,7 @@ import { writeFile } from "node:fs/promises"
 import { join } from "node:path"
 import { gitOk } from "@makina/core/git.ts"
 import { branchHead } from "@makina/core/gitRepository.ts"
+import { nextTarget } from "@makina/core/modeRuns.ts"
 import { redactUrlCredentials } from "@makina/core/remoteRepository.ts"
 import { mergeOnForge } from "@makina/core/test/deliveryFixtures.ts"
 import { URL_CREDENTIALS } from "@makina/core/test/gitRemoteFixtures.ts"
@@ -149,7 +150,7 @@ test(
 )
 
 test(
-  "an accepted answer the final plan gates refuse is kept unpushed, and a resume gates it again and pushes it",
+  "failed feedback gates leave the answer for a named resume, which gates it again and pushes it",
   async () => {
     const h = await feedbackHarness("feedback-gates")
     try {
@@ -165,7 +166,8 @@ test(
       expect(await remoteHead(h)).toBe(before.head)
       const saved = await h.saved()
       expect(saved?.phase).toBe("stopped")
-      expect(saved?.delivery).toMatchObject({ head: before.head, rounds: 0 })
+      expect(await nextTarget(h.root, new Set())).toBeUndefined()
+      expect(saved?.delivery).toMatchObject({ head: before.head, rounds: 0, feedbackStopped: true })
       expect(saved?.delivery?.round).toEqual({
         cursor: expect.any(String),
         boundary: [expect.stringMatching(REVIEW_ID)],
