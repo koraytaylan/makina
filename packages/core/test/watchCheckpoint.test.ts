@@ -60,12 +60,14 @@ describe.skipIf(process.getuid?.() === 0)("plan read failures", () => {
       },
     }
     await withoutAccess([join(dir, TASK_PACKETS_DIRECTORY, "0101-a.md")], async () => {
+      expect(await watchStep(watch)).toEqual({ kind: "next" })
       expect(await watchStep(watch)).toMatchObject({
         kind: "wait",
         reason: expect.stringContaining("0101-a.md"),
       })
       expect(watch.attempted.size).toBe(0)
     })
+    watch.deferredStarts.clear()
     expect(await watchStep(watch)).toEqual({ kind: "next" })
     expect(watch.attempted.has("0001-partial")).toBe(true)
   })

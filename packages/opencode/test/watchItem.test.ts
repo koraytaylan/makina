@@ -11,6 +11,7 @@ import { commitAll } from "@makina/core/gitTree.ts"
 import { saveIntakeRecord } from "@makina/core/intakeRecord.ts"
 import { itemDigest } from "@makina/core/intakeText.ts"
 import type { IntakeStep } from "@makina/core/intakeTypes.ts"
+import { PlanReadError } from "@makina/core/pluginAdmission.ts"
 import type { RunEnding } from "@makina/core/pluginContract.ts"
 import { pollUntil } from "@makina/core/test/timing.ts"
 import { trackerTarget } from "@makina/core/workSource.ts"
@@ -28,6 +29,7 @@ import {
   ITEM,
   OTHER_TRACKER,
   SHORT_POLL_MS,
+  startedRun,
   startWatch,
   trackerSettings,
   WATCH_POLLS,
@@ -114,6 +116,40 @@ test("a run scoped to an item whose reading waits for a person says how to go on
   expect(text).toContain(`/makina-implement ${ITEM.key}`)
   expect(text).toContain("Approval in code was refused: the approval was refused.")
   expect(await watchRecord()).toBeUndefined()
+})
+
+test("a scoped item with an unreadable plan waits for admission to recover", async () => {
+  await repository()
+  await trackerSettings()
+  await takenItem([RESULT_SLUG])
+  let readable = false
+  const cause = "could not read result packet (permission denied)"
+  const probe = await startWatch(
+    {
+      start: () => {
+        if (!readable) {
+          return Promise.reject(new Error("refused", { cause: new PlanReadError(cause) }))
+        }
+        return startedRun("started", Promise.resolve("landed"))
+      },
+      source: () => Promise.resolve(fakeSource()),
+      intake: () => {
+        const item = { item: ITEM, plans: [RESULT_SLUG] }
+        if (readable) {
+          return Promise.resolve({ kind: "closed", ...item })
+        }
+        return Promise.resolve({ kind: "in-progress", ...item })
+      },
+      pollMs: () => {
+        readable = true
+        return SHORT_POLL_MS
+      },
+    },
+    ITEM_SCOPE,
+  )
+  expect(await ending(probe)).toContain(`${NAME} finished`)
+  expect(probe.starts).toEqual([RESULT_SLUG, RESULT_SLUG])
+  expect(probe.notices).toContainEqual(expect.stringContaining(cause))
 })
 
 test("a run scoped to an item ends as blocked, or with work left, naming what to do", async () => {

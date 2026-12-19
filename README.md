@@ -3247,11 +3247,15 @@ Auto mode lists unfinished plans that match its filter, including unreadable
 records and their causes. It counts excluded unfinished plans separately.
 
 An unreadable checkpoint or plan document keeps its plan out of auto mode
-and the watch until the record can be read. A read failure during admission
-also leaves the attempt available. A readable but invalid plan still spends
-its attempt. The dashboard names the problem and withholds start,
-resume and retry actions. Stop remains available for a live run or an
-unverified lock. The watch checks again without spending the plan's attempt.
+and the watch until the record can be read. If a plan file cannot be read
+during admission, both modes name the problem and continue with other
+eligible plans without spending that plan’s attempt. The watch can still
+check the tracker and retries the plan after a poll wait. In auto mode,
+run `/makina-implement` again when the file is readable. A readable but
+invalid plan still spends its attempt. Shared checks still apply, including
+Git’s ability to read the checkout. The dashboard names the problem and
+withholds start, resume and retry actions. Stop remains available for a
+live run or an unverified lock.
 
 When no work can start, the watch names the oldest selected plan that needs
 attention and explains what it is waiting for, including a missing dependency,

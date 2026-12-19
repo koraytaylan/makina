@@ -52,7 +52,13 @@ function refusalSuffix(cause: string | undefined): string {
 }
 
 /** How a run scoped to one item ends, from the step that found nothing more for it to do; undefined while it goes on. */
-function itemEnding(step: IntakeStep, name: string, key: string): PassStep | undefined {
+function itemEnding(
+  step: IntakeStep,
+  watch: WatchSession,
+  key: string,
+  plans: readonly DashboardPlan[],
+): PassStep | undefined {
+  const { name } = watch
   switch (step.kind) {
     case "idle":
       return {
@@ -79,14 +85,24 @@ function itemEnding(step: IntakeStep, name: string, key: string): PassStep | und
         kind: "ended",
         notice: `${name} read it and waits for a person: approve ${step.branch} with /${APPROVE_COMMAND_NAME}, then run /${IMPLEMENT_COMMAND_NAME} ${key} again to implement it.${refusalSuffix(step.cause)}`,
       }
-    case "in-progress":
+    case "in-progress": {
       if (step.cause !== undefined) {
         return undefined
+      }
+      const deferred = plans.find(
+        (plan) =>
+          step.plans.includes(plan.slug) &&
+          watch.deferredStarts.has(plan.slug) &&
+          planSelected(watch.config.planFilter, plan),
+      )
+      if (deferred !== undefined) {
+        return deferredWait(watch, deferred.slug)
       }
       return {
         kind: "ended",
         notice: `${name} ended with work left: its plans (${step.plans.join(", ")}) are not all complete, and none can start now. Repair or resume what failed, then run /${IMPLEMENT_COMMAND_NAME} ${key} again.`,
       }
+    }
     default:
       return undefined
   }
@@ -133,7 +149,7 @@ function intakeOutcome(
   plans: readonly DashboardPlan[],
 ): PassStep {
   if (watch.item !== undefined) {
-    const ended = itemEnding(step, watch.name, watch.item)
+    const ended = itemEnding(step, watch, watch.item, plans)
     if (ended !== undefined) {
       return ended
     }
@@ -170,6 +186,11 @@ function intakeOutcome(
   return NEXT_PASS
 }
 
+function deferredWait(watch: WatchSession, slug: string): Extract<PassStep, { kind: "wait" }> {
+  const keyed = `waiting to retry reading the plan files of ${slug}`
+  return { kind: "wait", reason: watch.deferredStarts.get(slug) ?? keyed, keyed }
+}
+
 /** The dashboard lists newest first. Show one actionable blocker, oldest selected plan first. */
 function planWait(
   watch: WatchSession,
@@ -182,6 +203,9 @@ function planWait(
     const reason = heldPlanReason(plan)
     if (reason !== undefined) {
       return waitFor(printableStart(reason, MAX_WATCH_STEP_CHARACTERS))
+    }
+    if (watch.deferredStarts.has(plan.slug)) {
+      return deferredWait(watch, plan.slug)
     }
     if (
       plan.execution === "not started" &&

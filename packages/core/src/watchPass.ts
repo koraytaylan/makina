@@ -3,6 +3,7 @@
  * of these that applies: wait for a run under way it did not start; follow every request in review
  * and, with request delivery, wait while one is still open; run the next plan it has not attempted;
  * take work from the tracker. A failed request lookup waits independently so other work can continue.
+ * A plan read failure during admission defers only that plan until the next poll wait.
  */
 
 import { awaitUnderwayRun, plansForPass, underwayReason } from "./autoModeUnderway.ts"
@@ -94,6 +95,11 @@ function roundSubject(slug: string): string {
 /** The subject of what the watch last said about the plan `slug` it leaves for a person. */
 function leftSubject(slug: string): string {
   return `left ${slug}`
+}
+
+/** The subject of the watch's notice that a plan read failed before admission. */
+function deferredSubject(slug: string): string {
+  return `deferred ${slug}`
 }
 
 /** The state of a delivery record as a run that answers its request changes it. */
@@ -473,8 +479,9 @@ async function runNextPlan(
   preloaded?: readonly DashboardPlan[],
 ): Promise<PassStep | undefined> {
   await sayLeftPlans(watch, own, preloaded)
+  const unavailable = new Set([...watch.attempted, ...watch.deferredStarts.keys()])
   const target = await named("read the plans", () =>
-    nextTarget(watch.root, watch.attempted, watch.config.planFilter, {
+    nextTarget(watch.root, unavailable, watch.config.planFilter, {
       only: own,
       plans: preloaded,
     }),
@@ -490,8 +497,10 @@ async function runNextPlan(
     return { kind: "wait", reason: refusalReason(held) }
   }
   doingNow(watch, `running ${target.slug}`)
-  await say(watch, targetNotice(watch.name, target))
-  const { ending, waitReason, unstarted } = await runModeTarget(
+  if (!watch.said.has(deferredSubject(target.slug))) {
+    await say(watch, targetNotice(watch.name, target))
+  }
+  const { ending, waitReason, unstarted, deferredReason } = await runModeTarget(
     watch.mode,
     target,
     watch.control.signal,
@@ -500,6 +509,11 @@ async function runNextPlan(
   if (waitReason !== undefined) {
     return { kind: "wait", reason: waitReason }
   }
+  if (deferredReason !== undefined) {
+    await deferStart(watch, target.slug, deferredReason)
+    return NEXT_PASS
+  }
+  watch.said.delete(deferredSubject(target.slug))
   if (unstarted === undefined) {
     didSomething(watch, `ran ${target.slug}`)
   } else {
@@ -510,6 +524,16 @@ async function runNextPlan(
     didSomething(watch, `could not start ${target.slug}`)
   }
   return afterRun(target.slug, ending)
+}
+
+/** Keep the plan eligible for a later poll and tell the conversation why it did not run. */
+async function deferStart(watch: WatchSession, slug: string, cause: string): Promise<void> {
+  const reason = printableStart(
+    withoutSecrets(cause, secretValues(hostEnvironment(), [])),
+    MAX_WATCH_STEP_CHARACTERS,
+  )
+  watch.deferredStarts.set(slug, reason)
+  await sayOnce(watch, deferredSubject(slug), `${watch.name}: ${reason}`)
 }
 
 /** Do the first step of a pass that applies. */

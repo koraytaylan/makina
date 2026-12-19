@@ -122,6 +122,8 @@ type WatchSession = WatchHost &
     readonly planPoll: DashboardPlanPoll
     /** The plans it attempted; each is attempted once per watch. */
     readonly attempted: Set<string>
+    /** Reads that failed before admission; deferred only until the next poll wait ends. */
+    readonly deferredStarts: Map<string, string>
     /** A refused start's bounded cause. Only the attempt itself survives a reload. */
     readonly unstarted: Map<string, string | undefined>
     /**

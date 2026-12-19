@@ -14,6 +14,7 @@ export function watchSessionFixture(root: string): WatchSession {
     mode: {} as WatchSession["mode"],
     planPoll: {},
     attempted: new Set(),
+    deferredStarts: new Map(),
     unstarted: new Map(),
     rounds: new Map(),
     saveHistory: () => Promise.resolve(),

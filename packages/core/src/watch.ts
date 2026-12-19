@@ -125,12 +125,7 @@ async function beginWatch(
   noteActivity({ root: start.root, activity, log })
   const history = Object.entries(start.history ?? {})
   const attempted = new Set(history.map(([slug]) => slug))
-  const rounds = new Map<string, string>()
-  for (const [slug, state] of history) {
-    if (state !== null) {
-      rounds.set(slug, state)
-    }
-  }
+  const rounds = new Map(history.filter((entry): entry is [string, string] => entry[1] !== null))
   const watch: WatchSession = {
     ...host,
     ...start,
@@ -147,6 +142,7 @@ async function beginWatch(
     },
     planPoll: {},
     attempted,
+    deferredStarts: new Map(),
     saveHistory: () =>
       writeWatchRecord(start.root, {
         ...start,
@@ -210,8 +206,10 @@ async function watchPass(watch: WatchSession): Promise<WatchEnd | typeof REPEAT>
     watch.said.delete(WAIT_SUBJECT)
     doingNow(watch, step.reason, { keyed: step.keyed, lookAt: step.retryAt })
     await abortableDelay(delay, watch.control.signal)
+    watch.deferredStarts.clear()
   } else if (step.kind === "wait") {
     await waitPoll(watch, step.reason, step.keyed)
+    watch.deferredStarts.clear()
   }
   return REPEAT
 }

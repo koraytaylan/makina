@@ -317,8 +317,10 @@ async function autoModeEnding(
 async function nextAutoTarget(
   mode: AutoMode,
   plans: readonly DashboardPlan[],
+  deferred: ReadonlySet<string>,
 ): Promise<AutoTarget | AutoModeEnd> {
-  const target = await nextTarget(mode.root, mode.visited, mode.planFilter, { plans })
+  const unavailable = new Set([...mode.visited, ...deferred])
+  const target = await nextTarget(mode.root, unavailable, mode.planFilter, { plans })
   if (!target) {
     return { kind: "finished" }
   }
@@ -360,7 +362,8 @@ async function refreshSelection(
  * it or the plugin unloads. Each attempt runs one plan and asks for the next one; the plans are
  * read again every time, so a plan whose dependencies land during the run becomes runnable, and a
  * plan is run at most once, so a plan that fails never keeps the mode in a loop. A plan left for a
- * person is named once and never run. `ended` is the mode's control: aborted by a stop or an
+ * person is named once and never run. An unreadable plan deferred at admission is left for a new
+ * invocation without spending an attempt. `ended` is the mode's control: aborted by a stop or an
  * unload, it starts nothing further.
  */
 function runRemainingPlans(
@@ -370,6 +373,7 @@ function runRemainingPlans(
 ): Promise<AutoModeEnd> {
   const { log, root, notify } = mode
   const told = new Set<string>()
+  const deferred = new Set<string>()
   return repeatSequentially(async (): Promise<AutoModeEnd | typeof REPEAT> => {
     const interruption = autoInterruption(mode, ended)
     if (interruption) {
@@ -389,14 +393,14 @@ function runRemainingPlans(
       .catch((error: unknown) => log(`${AUTO_MODE_NAME} could not say so: ${errorMessage(error)}`))
     const plans = await read()
     await refreshSelection(mode, plans, told, ended)
-    const target = await nextAutoTarget(mode, plans)
+    const target = await nextAutoTarget(mode, plans, deferred)
     if (ended.aborted) {
       return REPEAT
     }
     if ("kind" in target) {
       return target
     }
-    return runAutoTarget(mode, target, ended)
+    return runAutoTarget(mode, target, ended, deferred)
   })
 }
 
@@ -404,6 +408,7 @@ async function runAutoTarget(
   mode: AutoMode,
   target: AutoTarget,
   ended: AbortSignal,
+  deferred: Set<string>,
 ): Promise<AutoModeEnd | typeof REPEAT> {
   const { log, root, notify, visited } = mode
   await notify
@@ -416,13 +421,22 @@ async function runAutoTarget(
   if (config.planFilter?.title !== mode.planFilter?.title) {
     return REPEAT
   }
-  const { ending, waitReason } = await runModeTarget(
+  const { ending, waitReason, deferredReason } = await runModeTarget(
     { ...mode, start: mode.startFor(config) },
     target,
     ended,
   )
   if (waitReason !== undefined) {
     return autoInterruption(mode, ended) ?? { kind: "busy", slug: target.slug, reason: waitReason }
+  }
+  if (deferredReason !== undefined) {
+    deferred.add(target.slug)
+    const reason = `${AUTO_MODE_NAME}: ${deferredReason}. Run /${IMPLEMENT_COMMAND_NAME} again when it can be read.`
+    log(reason)
+    await notify
+      .notice(reason, ended)
+      .catch((error: unknown) => log(`${AUTO_MODE_NAME} could not say so: ${errorMessage(error)}`))
+    return REPEAT
   }
   visited.add(target.slug)
   await mode.publishAttempts(visited)

@@ -234,7 +234,8 @@ function personStop(control: AbortSignal, parent: AbortSignal): AbortSignal {
 /**
  * Run one plan of a mode: it resumes the plan's own run or starts it, and waits for the run to
  * settle, and answers how it ended. A busy admission returns its wait reason and a cancelled
- * admission lets the mode finish without counting the plan. A refusal leaves the plan unfinished
+ * admission lets the mode finish without counting the plan. A plan read failure defers that plan
+ * without spending its attempt or waiting on the other plans. A refusal leaves the plan unfinished
  * and is reported with its cause. A start an automatic repair takes over waits through that repair.
  * Checkpoint a counted start alongside the wait, keeping stop handling until the run settles even
  * if the checkpoint fails.
@@ -244,7 +245,12 @@ async function runModeTarget(
   { slug }: AutoTarget,
   signal: AbortSignal,
   onAttempt?: () => Promise<void>,
-): Promise<{ ending: RunEnding; waitReason?: string; unstarted?: string }> {
+): Promise<{
+  ending: RunEnding
+  waitReason?: string
+  unstarted?: string
+  deferredReason?: string
+}> {
   let start: ImplementationStart
   try {
     start = await mode.start(slug, signal)
@@ -253,8 +259,8 @@ async function runModeTarget(
       return { ending: "unfinished", waitReason: errorMessage(error) }
     }
     if (error instanceof Error && error.cause instanceof PlanReadError) {
-      const waitReason = `${slug} cannot start: ${error.cause.message}`
-      return { ending: "unfinished", waitReason }
+      const deferredReason = `${slug} cannot start: ${error.cause.message}`
+      return { ending: "unfinished", deferredReason }
     }
     start = {
       result: { content: errorMessage(error), failed: true },
