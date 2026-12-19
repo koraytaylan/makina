@@ -86,8 +86,8 @@ async function autoImplementTargets(
 }
 
 /**
- * The plans a mode would run but leaves for a person, each with why, in plan-number order: a
- * delivered plan whose request was closed without a merge, once that close was told. With `filter`
+ * The plans a mode leaves for a person, each with why, in plan-number order. These include fatal
+ * host faults, stopped feedback rounds and reported closures without a merge. With `filter`
  * and `only`, among the plans they select, as for {@link nextTarget}.
  */
 async function plansLeftForPerson(

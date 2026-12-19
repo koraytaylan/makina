@@ -8,6 +8,7 @@ import { runStopRequested } from "./factoryStop.ts"
 import type { FactoryDeps, TaskOutcome, TaskRunContext, TaskRunOptions } from "./factoryTypes.ts"
 import { ignoreRejection } from "./noop.ts"
 import { formatDuration } from "./progress.ts"
+import { isFatalRunFault } from "./selfRepair.ts"
 import { roleMilestone } from "./sessionActivity.ts"
 import type { PromptOptions } from "./sessions.ts"
 import type { TaskProgress } from "./taskDriveTypes.ts"
@@ -66,13 +67,16 @@ interface TaskLandingRun extends TaskRunOptions {
 }
 
 /**
- * Rethrow a role failure unchanged once the task stage or the run is stopping.
+ * A fatal host fault ends the run before any role retry, escalation or consultation.
  * A kill switch persists its marker and interrupts every role turn before the
  * stop monitor's next poll aborts the run signal, so the marker is read here
  * too: an interrupted turn must keep its persisted stage and every retry,
  * recovery and escalation budget instead of being classified as a failure.
  */
 async function rethrowIfStopping(deps: FactoryDeps, error: unknown): Promise<void> {
+  if (isFatalRunFault(error)) {
+    throw error
+  }
   deps.taskSignal?.throwIfAborted()
   if (await runStopRequested(deps)) {
     throw error

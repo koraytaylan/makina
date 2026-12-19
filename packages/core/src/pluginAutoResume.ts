@@ -149,12 +149,16 @@ async function autoResumeInterruptedRuns(scope: AutoResumeScope): Promise<void> 
  * had interrupted its repair: a run that failed while no makina instance
  * supervised it (a host that closed, or a makina without automatic repair)
  * must not stay failed. A stop requested during an earlier repair, a live run
- * or repair, or an unreadable or ownerless checkpoint leaves it alone.
+ * or repair, a fatal host fault or an unreadable or ownerless checkpoint leaves it alone.
  */
 async function adoptFailedRun(root: string, slug: string, log: Log): Promise<boolean> {
   try {
     const checkpoint = await loadCheckpoint(root, slug)
-    if (checkpoint?.phase !== "failed" || !checkpoint.invokingSessionID) {
+    if (
+      checkpoint?.phase !== "failed" ||
+      checkpoint.fatalHostFault ||
+      !checkpoint.invokingSessionID
+    ) {
       return false
     }
     if ((await stopRequested(root, slug)) || (await runIsStoppable(root, slug))) {

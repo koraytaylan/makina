@@ -250,6 +250,26 @@ function checkpointOf(root: string, run: ScriptedRun): Checkpoint {
   })
 }
 
+test("a recorded fatal host fault blocks repair even when the run returns only text", async () => {
+  const root = await scratch()
+  await saveCheckpoint(root, {
+    ...checkpointOf(root, { done: [], failed: "first" }),
+    fatalHostFault: true,
+  })
+  let ran = false
+  const supervision = supervisionOf(new PluginLifetime(), () => {
+    ran = true
+    return Promise.reject(Object.assign(new Error("unexpected repair"), { code: "EIO" }))
+  })
+  const settlement = await within(
+    superviseRun(dependencies(root), Promise.resolve(BLOCKER), supervision, 0),
+    "the failed run's settlement",
+  )
+  expect(ran).toBe(false)
+  expect(settlement.repair).toBeUndefined()
+  expect(await stopRequested(root, SLUG)).toBe(false)
+})
+
 /** A packet of the fixture plan in workstream `workstream`, waiting for `dependsOn`. */
 function packet(workstream: string, position: number, id: string, dependsOn: readonly string[]) {
   return {

@@ -1,12 +1,10 @@
 /** The task driver the host's stage drive advances: stage dispatch, session recovery and landing of accepted work. */
 import { saveCheckpoint } from "./checkpoint.ts"
-import { errorMessage } from "./errorMessage.ts"
 import {
   isRecoverableRoleSession,
   MAX_ROLE_SESSION_RECOVERIES,
   roleSessionLossLabel,
 } from "./factoryRoleSessions.ts"
-import { runStopRequested } from "./factoryStop.ts"
 import type { TaskOutcome, TaskRunContext } from "./factoryTypes.ts"
 import { REPEAT, repeatSequentially } from "./sequential.ts"
 import { roleMilestone } from "./sessionActivity.ts"
@@ -48,20 +46,8 @@ function createTaskDriver(context: TaskRunContext): TaskDriver {
         if (error instanceof TaskTerminalError) {
           return error.progress
         }
-        if (context.tstate.stage === "done") {
-          throw error
-        }
-        if (signal.aborted || (await runStopRequested(context.deps))) {
-          // An interrupted stage or run stop is not a task failure: keep the
-          // persisted stage and every retry budget, and retire only the interrupted worker.
-          await removeDeveloper(context).catch((cleanupError: unknown) =>
-            context.deps.log(
-              `task ${context.task.id}: interrupted worker cleanup failed: ${errorMessage(cleanupError)}`,
-            ),
-          )
-          throw error
-        }
-        return terminalTaskProgress(await failTask(context, errorMessage(error)))
+        // Let runTask judge the original error once, including a host fault or stop.
+        throw error
       }
     },
   }

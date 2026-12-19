@@ -123,6 +123,7 @@ function validCheckpoint(value: unknown, slug: string): value is Checkpoint {
     isOptionalString(record.stopReason) &&
     isOptionalString(record.failureReason) &&
     isOptionalString(record.failureEvidence) &&
+    (record.fatalHostFault === undefined || record.fatalHostFault === true) &&
     optionalTokens(record.integrationTokens) &&
     optionalTokenStages(record.integrationTokenStages) &&
     optionalOid(record.planApproved) &&

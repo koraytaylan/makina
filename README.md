@@ -845,7 +845,11 @@ each attempt, and the run view's repair card says `waits <duration> before attem
 while a delay lasts, so it never looks like work in progress; the location anchor
 stays held throughout. A fatal host fault
 (`EIO`, `ENOSPC`, `EDQUOT`, `EROFS` or `ENOMEM`) or an unreadable checkpoint
-ends the run as failed instead. A fatal fault during repair or readmission
+ends the run as failed instead. A task interrupted by a fatal host fault keeps
+its retry budget. When the checkpoint records the fault,
+reloading the plugin, auto mode and watch mode leave the plan for you.
+Resolve the system problem, then run `/makina-implement <plan>` to resume
+from saved work. A fatal fault during repair or readmission
 also stops recovery immediately. The report names the system error and the
 command to run after you resolve it. `/makina-stop-plan`, the dashboard stop and the
 `/makina-stop` kill switch reach a run under repair through its self-repair lock
@@ -864,7 +868,7 @@ blockers and the reload count. An unreadable repair budget stops automatic
 resumption and the error names the file to inspect. If makina cannot clear the
 resume marker, it reports the cause and releases the lock without starting a
 repair. Once you resolve the cause, reload the plugin to retry.
-A failed run that no makina instance is repairing — one that failed
+Any other failed run that no makina instance is repairing — one that failed
 while its host was closed, or before automatic repair existed — is adopted the
 same way when makina next loads for that conversation's location, unless a stop
 ended its earlier repair or host reloads interrupted that repair three times: then its

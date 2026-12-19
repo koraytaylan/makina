@@ -9,6 +9,7 @@ import {
 } from "@makina/core/backgroundRun.ts"
 import { selfRepairLockPath, stopRequestPath } from "@makina/core/checkpoint.ts"
 import { requestStop, stopRequestReason } from "@makina/core/checkpointStop.ts"
+import { autoImplementTargets, plansLeftForPerson } from "@makina/core/modeRuns.ts"
 import { MAX_AUTO_RESUME_ATTEMPTS } from "@makina/core/pluginContract.ts"
 import { autoResumePassesSettled } from "@makina/core/supervisedRuns.ts"
 import { CommandSessions, RESULT_SLUG } from "./commandSessions.ts"
@@ -24,6 +25,7 @@ import {
 import { eventually, resumeNotice } from "./pluginImplementationScenarios.ts"
 
 const locks = await import("@makina/core/checkpointLock.ts")
+const checkpoints = await import("@makina/core/checkpoint.ts")
 
 setDefaultTimeout(IMPLEMENTATION_TEST_TIMEOUT_MS)
 afterEach(cleanUpCommandFixtures)
@@ -59,6 +61,97 @@ async function loadAndSettle(
   await autoResumePassesSettled(root)
   return instance
 }
+
+test("a disk fault saving a developer reply leaves the task resumable and starts no repair, even on reload", async () => {
+  await repository()
+  const api = new CommandSessions(() => root)
+  const first = await loadAndSettle(api)
+  let repairs = 0
+  api.onRepair = () => {
+    repairs += 1
+    return requestStop(root, RESULT_SLUG, "dashboard")
+  }
+  const save = checkpoints.saveCheckpoint
+  let injected = false
+  const writes = spyOn(checkpoints, "saveCheckpoint").mockImplementation(async (directory, run) => {
+    if (!injected && run.tasks.result?.implementation?.report) {
+      injected = true
+      const cause = Object.assign(new Error("disk write failed"), { code: "EIO" })
+      const wrapped = new Error("atomic replace failed", { cause })
+      throw new AggregateError(
+        [new Error("write failed", { cause: wrapped })],
+        "cannot save the reply",
+      )
+    }
+    await save(directory, run)
+  })
+  try {
+    expect(await executeFactory(first.tool)).toContain("cannot save the reply")
+  } finally {
+    writes.mockRestore()
+  }
+  const report = await api.waitForReportContaining("EIO")
+  expect(report).toContain("disk write failed")
+  expect(report).toContain(`/makina-implement ${RESULT_SLUG}`)
+  const fault = await checkpoints.loadCheckpoint(root, RESULT_SLUG)
+  expect(fault?.phase).toBe("failed")
+  expect(fault?.failureReason).toContain("EIO")
+  expect(fault?.fatalHostFault).toBe(true)
+  expect(fault?.tasks.result.stage).toBe("develop")
+  expect(fault?.tasks.result.failureReason).toBeUndefined()
+  expect(fault?.tasks.result.developerFailureCount ?? 0).toBe(0)
+  expect(api.children).toHaveLength(1)
+  expect(await autoImplementTargets(root)).toEqual([])
+  expect(await plansLeftForPerson(root)).toEqual([
+    { slug: RESULT_SLUG, reason: expect.stringContaining(`/makina-implement ${RESULT_SLUG}`) },
+  ])
+  await first.dispose()
+  const next = await loadAndSettle(api)
+  await next.dispose()
+  writeAutoResumeMarker(root, RESULT_SLUG, {
+    at: Date.now(),
+    attempts: 0,
+    reason: SELF_REPAIR_REASON,
+  })
+  const marked = await loadAndSettle(api)
+  expect(readAutoResumeMarker(root, RESULT_SLUG)).toBeUndefined()
+  expect(resumeAnnounced(api)).toBe(false)
+  expect(await checkpoints.loadCheckpoint(root, RESULT_SLUG)).toEqual(fault)
+  expect(repairs).toBe(0)
+  expect(await executeFactory(marked.tool)).toContain(`completed: plan ${RESULT_SLUG}`)
+  expect((await checkpoints.loadCheckpoint(root, RESULT_SLUG))?.fatalHostFault).toBeUndefined()
+})
+
+test("a failing disk during cleanup cannot replace the original host fault or trigger a repair", async () => {
+  await repository()
+  const api = new CommandSessions(() => root)
+  const logs: string[] = []
+  const first = await loadAndSettle(api, { setup: { log: (message) => logs.push(message) } })
+  const save = checkpoints.saveCheckpoint
+  let injected = false
+  const writes = spyOn(checkpoints, "saveCheckpoint").mockImplementation(async (directory, run) => {
+    if (injected) {
+      throw new Error("checkpoint still unwritable")
+    }
+    if (run.tasks.result?.stage === "gate") {
+      injected = true
+      throw Object.assign(new Error("no disk space"), { code: "ENOSPC" })
+    }
+    await save(directory, run)
+  })
+  try {
+    expect(await executeFactory(first.tool)).toContain("ENOSPC")
+    const report = await api.waitForReportContaining("ENOSPC")
+    expect(report).toContain("no disk space")
+    expect(report).toContain(`/makina-implement ${RESULT_SLUG}`)
+  } finally {
+    writes.mockRestore()
+  }
+  expect(logs).toContainEqual(expect.stringContaining("Could not preserve interrupted work"))
+  expect(logs).toContainEqual(expect.stringContaining("could not record the host fault"))
+  expect(api.children).toHaveLength(1)
+  expect((await checkpoints.loadCheckpoint(root, RESULT_SLUG))?.phase).toBe("running")
+})
 
 test("a failed run whose repair spent its reload budget is held back by a stop marker, so no later load repairs it again", async () => {
   const api = new CommandSessions(() => root)

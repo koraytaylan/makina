@@ -129,13 +129,33 @@ interface RepairsExhausted {
   rejected?: true
 }
 
+/** Carry the system code on the outer error so later wrapping cannot bury it beyond the cause bound. */
+function fatalRunError(
+  error: unknown,
+  context: { step: string } | { planPath: string },
+): (Error & { code: string }) | undefined {
+  const fault = findWrappedError(error, hasFatalCode)
+  if (!fault) {
+    return undefined
+  }
+  let detail = errorMessage(error)
+  if (detail !== fault.message) {
+    detail += `: ${fault.message}`
+  }
+  if ("step" in context) {
+    detail = `${context.step}: ${detail}`
+  } else {
+    const { planPath } = context
+    detail = `Recovery of ${planPath} stopped on a host fault (${fault.code}): ${excerpt(detail, MAX_ROLE_SUMMARY_CHARACTERS)}. Resolve the host problem before running /${IMPLEMENT_COMMAND_NAME} ${planPath} again.`
+  }
+  return Object.assign(new Error(detail, { cause: error }), { code: fault.code })
+}
+
 /** Preserve the underlying host fault even when a repair or admission wrapped it. */
 function fatalRepairEnd(error: unknown, planPath: string): RepairsExhausted | undefined {
-  const fault = findWrappedError(error, hasFatalCode)
+  const fault = fatalRunError(error, { planPath })
   if (fault) {
-    return {
-      exhausted: `Recovery of ${planPath} stopped on a host fault (${fault.code}): ${excerpt(fault.message, MAX_ROLE_SUMMARY_CHARACTERS)}. Resolve the host problem before running /${IMPLEMENT_COMMAND_NAME} ${planPath} again.`,
-    }
+    return { exhausted: fault.message }
   }
 }
 
@@ -584,4 +604,4 @@ export const MAX_SELF_REPAIR_BACKOFF_MS = 1_800_000
  */
 export const MAX_BLOCKER_CHARACTERS = 12_000
 
-export { fatalRepairEnd, someWrappedError }
+export { fatalRepairEnd, fatalRunError, someWrappedError }

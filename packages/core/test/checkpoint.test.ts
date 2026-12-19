@@ -153,6 +153,16 @@ test("concurrent checkpoint snapshots are atomic and ordered", async () => {
   await expect(loadCheckpoint(root, "0001-a")).rejects.toThrow("invalid factory checkpoint")
 })
 
+test("an invalid fatal fault flag refuses the saved run without modifying it", async () => {
+  root = await scratch()
+  const checkpoint = baseCheckpoint(root, { phase: "failed" })
+  await saveCheckpoint(root, checkpoint)
+  const file = join(slugDir(root, checkpoint.slug), CHECKPOINT_FILE)
+  await writeFile(file, JSON.stringify({ ...checkpoint, fatalHostFault: "false" }))
+  await expect(loadCheckpoint(root, checkpoint.slug)).rejects.toThrow("invalid factory checkpoint")
+  expect(JSON.parse(await readFile(file, "utf8")).fatalHostFault).toBe("false")
+})
+
 test("a task's update and whether its followers were told persist, and neither is read in another shape", async () => {
   root = await scratch()
   const checkpoint = baseCheckpoint(root, { phase: "running" })

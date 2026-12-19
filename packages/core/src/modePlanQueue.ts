@@ -20,8 +20,11 @@ function offeredPlans(plans: readonly DashboardPlan[]): DashboardPlan[] {
     .sort((left, right) => compareCodeUnits(left.slug, right.slug))
 }
 
-/** A closed request or a stopped feedback round requires a person to name the plan. */
+/** A fatal host fault, a closed request or a stopped feedback round requires a person to name the plan. */
 function leftReason(plan: DashboardPlan): string | undefined {
+  if (plan.checkpoint?.fatalHostFault) {
+    return plan.checkpoint.failureReason ?? `A host fault prevented ${plan.slug} from finishing.`
+  }
   const delivery = plan.checkpoint?.delivery
   if (closeSeen(delivery)) {
     return leftForPerson(plan.slug, delivery)

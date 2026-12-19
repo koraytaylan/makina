@@ -126,7 +126,7 @@ async function selfRepairCause(
   }
   try {
     const checkpoint = await loadCheckpoint(deps.root, deps.plan.slug)
-    if (checkpoint?.phase !== "failed") {
+    if (checkpoint?.phase !== "failed" || checkpoint.fatalHostFault) {
       return undefined
     }
     const blocker = failureBlocker(checkpoint)

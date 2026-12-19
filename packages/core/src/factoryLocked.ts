@@ -29,6 +29,7 @@ import { heldCheckout } from "./planCorrectionRecord.ts"
 import { runTracker } from "./planFollowers.ts"
 import { preserveIntegrationEdits } from "./recoverPreserve.ts"
 import { committedTaskLandings } from "./repair.ts"
+import { fatalRunError } from "./selfRepair.ts"
 import { createSerializer, forEachSequentially } from "./sequential.ts"
 import { roleMilestone } from "./sessionActivity.ts"
 import { cleanUpLandedTask } from "./taskLanding.ts"
@@ -85,14 +86,16 @@ async function runLockedFactory(deps: FactoryDeps, saved: Checkpoint | undefined
       const cause = await persistStop(deps, checkpoint, concurrentFailure(error, deps.signal))
       return stoppedCheckpointReport(deps, checkpoint, cause)
     }
-    const cause = await persistFailure(deps, checkpoint, errorMessage(error))
-    let choice3: unknown
-    if (cause === errorMessage(error)) {
-      choice3 = error
-    } else {
-      choice3 = new Error(cause, { cause: error })
+    const fault = fatalRunError(error, { planPath: slug })
+    if (fault) {
+      checkpoint.fatalHostFault = true
+      await persistFailure(deps, checkpoint, fault.message).catch((saveError: unknown) =>
+        log(`could not record the host fault for ${slug}: ${errorMessage(saveError)}`),
+      )
+      throw fault
     }
-    throw choice3
+    await persistFailure(deps, checkpoint, errorMessage(error))
+    throw error
   }
 }
 

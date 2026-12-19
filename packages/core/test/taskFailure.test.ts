@@ -105,3 +105,24 @@ test("failTask still records the failed stage in the checkpoint when restorePlan
   expect((await loadCheckpoint(root, SLUG))?.tasks.b.stage).toBe("failed")
   expect(logs.some((line) => line.includes("failure record not committed"))).toBe(true)
 })
+
+test("an unconfirmed developer stop leaves the checkout untouched and records the session", async () => {
+  const { context, root, taskPath } = await taskContext()
+  context.deps.plan.relPath = REL
+  const head = await revParse(taskPath, "HEAD")
+  await writeFile(join(taskPath, "unfinished.txt"), "still in progress\n")
+  context.developerSessionId = "unconfirmed"
+  context.deps.api = {
+    ...stubApi(),
+    interrupt: () => Promise.reject(new Error("session still busy")),
+  }
+  const outcome = await stopTask(context, "disk fault")
+  expect(outcome.detail).toContain("disk fault")
+  expect(outcome.detail).toContain("session still busy")
+  expect(await revParse(taskPath, "HEAD")).toBe(head)
+  expect(await statusClean(taskPath)).toBe(false)
+  expect((await loadCheckpoint(root, SLUG))?.tasks.b.checkoutLeft).toMatchObject({
+    head,
+    session: "unconfirmed",
+  })
+})

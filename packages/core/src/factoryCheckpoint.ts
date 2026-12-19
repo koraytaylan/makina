@@ -59,6 +59,7 @@ async function initializeCheckpoint(
   checkpoint.stopReason = undefined
   checkpoint.failureReason = undefined
   checkpoint.failureEvidence = undefined
+  checkpoint.fatalHostFault = undefined
   checkpoint.phase = "running"
   await saveCheckpoint(root, checkpoint)
   return checkpoint

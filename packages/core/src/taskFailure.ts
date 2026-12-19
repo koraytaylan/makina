@@ -5,26 +5,37 @@ import { excerpt } from "./excerpt.ts"
 import { branchLabel, writeTaskStatus } from "./factoryContext.ts"
 import type { TaskOutcome, TaskRunContext } from "./factoryTypes.ts"
 import { gitOk } from "./git.ts"
-import { currentBranch, headAndBranch, resolveRevision } from "./gitRepository.ts"
+import { branchHead, currentBranch, headAndBranch, resolveRevision } from "./gitRepository.ts"
 import { statusClean } from "./gitStatus.ts"
 import { commitAll } from "./gitTree.ts"
 import { restorePlanRecord } from "./planRecord.ts"
 import { roleMilestone } from "./sessionActivity.ts"
+import { markCheckoutLeft } from "./taskCheckoutLeft.ts"
 import { reportTaskStage } from "./taskStages.ts"
 import { removeDeveloper, workIdentity } from "./taskWorker.ts"
 
 /**
- * Keep a task interrupted by a run stop resumable: its persisted stage and
- * retry budgets stay as they are, its interrupted work is preserved on the task
- * branch, no failure record or milestone is written, and the scheduler reports
- * the run as stopped rather than failed.
+ * Keep a task interrupted by a stop or host fault resumable, with its stage and retry budgets.
+ * Commit interrupted work only once the role is confirmed stopped.
  */
 async function stopTask(context: TaskRunContext, cause: string): Promise<TaskOutcome> {
   const { deps, task, checkpoint, tstate } = context
+  const session = context.developerSessionId
+  let detail = `stopped at ${tstate.stage}: ${cause}`
+  try {
+    await removeDeveloper(context)
+  } catch (error) {
+    const reason = `interrupted worker cleanup failed: ${errorMessage(error)}`
+    deps.log(`task ${task.id}: ${reason}`)
+    detail += `; ${reason}`
+    const head = await branchHead(deps.root, context.taskBranch)
+    await markCheckoutLeft({ root: deps.root, checkpoint, tstate }, { head, session, reason })
+    return { task, ok: false, stopped: true, detail }
+  }
   await preserveInterruptedWork(context)
   await saveCheckpoint(deps.root, checkpoint)
   deps.log(`task ${task.id}: stopped at ${tstate.stage} — ${cause}`)
-  return { task, ok: false, stopped: true, detail: `stopped at ${tstate.stage}: ${cause}` }
+  return { task, ok: false, stopped: true, detail }
 }
 
 /**

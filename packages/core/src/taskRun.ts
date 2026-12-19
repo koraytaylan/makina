@@ -2,6 +2,7 @@
 import { errorMessage } from "./errorMessage.ts"
 import { concurrentFailure, runStopRequested, stopCause } from "./factoryStop.ts"
 import type { FactoryDeps, TaskOutcome, TaskRunOptions } from "./factoryTypes.ts"
+import { fatalRunError } from "./selfRepair.ts"
 import { createTaskDriver } from "./taskDriver.ts"
 import { failTask, stopTask } from "./taskFailure.ts"
 import { prepareTask } from "./taskPrepare.ts"
@@ -39,11 +40,24 @@ async function runTask(deps: FactoryDeps, options: TaskRunOptions): Promise<Task
       )
       return outcome
     }
+    const fault = fatalRunError(error, {
+      step: `task ${context.task.id} at ${context.tstate.stage}`,
+    })
+    if (fault) {
+      outcome = await stopTask(context, fault.message).catch((cleanupError: unknown) => {
+        const detail = `${fault.message}. Could not preserve interrupted work: ${errorMessage(cleanupError)}`
+        deps.log(detail)
+        return { task: context.task, ok: false, stopped: true, detail }
+      })
+      throw fault
+    }
     outcome = await failTask(context, errorMessage(error))
     return outcome
   } finally {
     try {
-      await removeDeveloper(context)
+      if (context.developerSessionId) {
+        await removeDeveloper(context)
+      }
     } finally {
       await finishHostStages(context, outcome)
     }
