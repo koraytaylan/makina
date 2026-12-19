@@ -167,7 +167,7 @@ test("the quiet next list shows ready plans before untaken tracker items, three 
   expect(next?.kind === "rows" && next.rows[0]?.actions.map((a) => a.kind)).toEqual(["start"])
   const watching = nowView(inputs({ ...base, watch: { kind: "on" } }), NOW)
   const taken = section(watching, "next")
-  expect(taken?.kind === "rows" && taken.rows[2]?.note).toBe("taken at the next look")
+  expect(taken?.kind === "rows" && taken.rows[2]?.note).toBe("in the watch queue")
 })
 
 test("a planning batch no planning card covers is a quiet planning row", () => {

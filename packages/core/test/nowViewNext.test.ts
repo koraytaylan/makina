@@ -123,13 +123,13 @@ test("the watch shows a refused close and the earliest retry instead of promisin
   expect(row?.detail).toContain(new Date(NOW).toISOString())
 })
 
-test("the watch takes an item between steps at its next look, and auto mode leaves it to a stop", () => {
+test("the watch queues an item between steps, and auto mode leaves it to a stop", () => {
   const watched = rowsOf(
     nowView(inputs({ intake: BETWEEN, plans: COMPLETE, watch: WATCH_ON }), NOW),
     "for-watch",
   )
   expect(watched.map((row) => row.detail)).toEqual(
-    Array.from({ length: BETWEEN_STEPS }, () => "the watch takes it at its next look"),
+    Array.from({ length: BETWEEN_STEPS }, () => "in the watch queue"),
   )
   expect(watched.flatMap((row) => row.actions)).toEqual([])
   const auto = rowsOf(
@@ -159,9 +159,9 @@ test("an item nobody took says what takes it", () => {
   const work = { ...unverified, destination: DESTINATION }
   const row = (watch: WatchView, auto = false) =>
     rowsOf(nowView(inputs({ work, watch, auto }), NOW), "next")[0]
-  expect(row(WATCH_ON)?.note).toBe("taken at the next look")
+  expect(row(WATCH_ON)?.note).toBe("in the watch queue")
   expect(row({ kind: "on", item: "9" })?.note).toBe("the watch is on another item")
-  expect(row({ kind: "resumes", since: NOW })?.note).toBe("taken when the watch resumes")
+  expect(row({ kind: "resumes", since: NOW })?.note).toBe("eligible when the watch resumes")
   const off = row({ kind: "off" })
   expect(off?.note).toBe("start the watch to take it")
   expect(off?.actions).toEqual([
@@ -177,12 +177,14 @@ test("the settings approve by themselves while the watch covers the item", () =>
   )
   const block = only(view)
   expect([view.state, block.state]).toEqual(["working", "working"])
-  expect(block.headline).toBe("Approving by itself")
-  expect(block.sentence).toBe("The settings approve it at the watch's next look.")
+  expect(block.headline).toBe("Awaiting automatic approval")
+  expect(block.sentence).toBe("The watch will check the plan before approving it.")
   expect(block.rail.tone).toBe("wait")
   const [card] = cardsOf(block, "working")
-  expect(card?.title).toBe("Approved by the settings")
-  expect(card?.cause).toBe("Nothing to do: the watch approves it and starts it.")
+  expect(card?.title).toBe("Automatic approval enabled")
+  expect(card?.cause).toBe(
+    "No manual approval needed. The watch checks the plan when it reaches this item.",
+  )
   expect(card?.actions.map((action) => action.kind)).toEqual(["plans"])
 })
 

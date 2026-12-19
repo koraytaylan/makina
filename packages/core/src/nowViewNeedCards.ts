@@ -23,7 +23,8 @@ const APPROVAL_CAUSE_MANY =
   "Nothing is implemented until you approve. The plans wait on their own branch."
 const APPROVAL_CAUSE_UNWATCHED =
   "The settings approve it by themselves, but only while the watch runs. Approve it here, or start the watch."
-const APPROVAL_CAUSE_AUTOMATIC = "Nothing to do: the watch approves it and starts it."
+const APPROVAL_CAUSE_AUTOMATIC =
+  "No manual approval needed. The watch checks the plan when it reaches this item."
 const APPROVAL_CAUSE_PROVING = `Its report arrives in the conversation when it settles. /${STOP_COMMAND_NAME} stops it.`
 
 /** What a run that ended without settling says, since it left no cause of its own. */
@@ -40,8 +41,8 @@ const NEEDS_TITLES: Readonly<Record<string, string>> = {
 
 /**
  * Who approves a batch: `you`, a person, as the settings say; `unwatched`, the settings approve an
- * item's plan by themselves but no watch looks at it; `automatic`, the watch approves it at its next
- * look; `proving`, an approval is under way in the background.
+ * item's plan by themselves but no watch looks at it; `automatic`, the watch queues it for
+ * approval; `proving`, an approval is under way in the background.
  */
 type ApprovalWay = "you" | "unwatched" | "automatic" | "proving"
 
@@ -67,7 +68,7 @@ const APPROVAL_WORDS: Readonly<
   you: { title: "Approve the plan", tone: "wait" },
   unwatched: { title: "Approve the plan", tone: "wait", cause: APPROVAL_CAUSE_UNWATCHED },
   automatic: {
-    title: "Approved by the settings",
+    title: "Automatic approval enabled",
     tone: "wait",
     cause: APPROVAL_CAUSE_AUTOMATIC,
   },

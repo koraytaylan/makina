@@ -1,6 +1,6 @@
 /**
  * The tracker's items the Now view lists as waiting for the watch: those no step is working on,
- * which only the watch's next look (or a person naming the item) takes further, and the open items
+ * which only the watch (or a person naming the item) takes further, and the open items
  * nobody took yet. Each row says what happens to its item and offers the action when one exists.
  */
 import { closeFailureText, intakeRetryTime } from "./intakeText.ts"
@@ -17,7 +17,7 @@ const UNRECORDED_NOTE = "its approval is not recorded yet"
 const UNCLOSED_NOTE = "implemented, not closed yet"
 
 /** What a row of an item between steps says it waits for, by who may take it further. */
-const WATCH_TAKES = "the watch takes it at its next look"
+const WATCH_QUEUE = "in the watch queue"
 const NOTHING_TAKES = "nothing takes it while the watch is off"
 const WAITS_FOR_STOP = "it waits for the watch or auto mode to stop"
 
@@ -81,7 +81,7 @@ function betweenStepsHow(
     if (retry !== undefined) {
       return { detail: intakeRetryTime(retry), actions: [] }
     }
-    return { detail: WATCH_TAKES, actions: [] }
+    return { detail: WATCH_QUEUE, actions: [] }
   }
   if (ctx.itemCommandAllowed) {
     return {
@@ -92,7 +92,7 @@ function betweenStepsHow(
   return { detail: WAITS_FOR_STOP, actions: [] }
 }
 
-/** The items between steps, one row each, which the watch's next look takes further. */
+/** The items between steps, one row each, which the watch can take further. */
 function forWatchRows(ctx: NowContext): NowRow[] {
   const rows: NowRow[] = []
   for (const record of ctx.inputs.intake) {
@@ -117,7 +117,7 @@ function forWatchRows(ctx: NowContext): NowRow[] {
 function untakenHow(ctx: NowContext, key: string): { note: string; actions: NowAction[] } {
   const { watch } = ctx.inputs
   if (ctx.watchCovers(key)) {
-    return { note: "taken at the next look", actions: [] }
+    return { note: WATCH_QUEUE, actions: [] }
   }
   if (
     (watch.kind === "on" || watch.kind === "resumes") &&
@@ -127,7 +127,7 @@ function untakenHow(ctx: NowContext, key: string): { note: string; actions: NowA
     return { note: "the watch is on another item", actions: [] }
   }
   if (watch.kind === "resumes") {
-    return { note: "taken when the watch resumes", actions: [] }
+    return { note: "eligible when the watch resumes", actions: [] }
   }
   const actions: NowAction[] = []
   const destination = ctx.inputs.work?.destination
@@ -139,7 +139,9 @@ function untakenHow(ctx: NowContext, key: string): { note: string; actions: NowA
 
 /** The tracker's open items nobody took yet, each with what happens to it. */
 function untakenRows(ctx: NowContext): NowRow[] {
-  const items = (ctx.inputs.work?.items ?? []).filter((item) => item.state === "available")
+  const { work } = ctx.inputs
+  const items =
+    work?.available?.items ?? work?.items.filter((item) => item.state === "available") ?? []
   return items.map((item) => {
     const { note, actions } = untakenHow(ctx, item.key)
     return {

@@ -1,6 +1,6 @@
 /**
  * The blocks of the plans that await approval in the Now view: a batch a person approves, one the
- * settings approve by themselves at the watch's next look, and one whose approval is being proven.
+ * watch queues for automatic approval, and one whose approval is being proven.
  */
 
 import { LEGACY_APPROVAL_PREFIX } from "./approvalWording.ts"
@@ -93,8 +93,8 @@ const APPROVAL_BLOCKS: Readonly<
   you: NEEDS_YOU,
   unwatched: NEEDS_YOU,
   automatic: {
-    headline: "Approving by itself",
-    sentence: "The settings approve it at the watch's next look.",
+    headline: "Awaiting automatic approval",
+    sentence: "The watch will check the plan before approving it.",
     tone: "wait",
     state: "working",
     group: "working",

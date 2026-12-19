@@ -50,6 +50,7 @@ function rowsSection(
   id: NowSectionId,
   rows: readonly NowRow[],
   limit = MAX_NOW_ROWS,
+  omitted = 0,
 ): NowSection[] {
   if (rows.length === 0) {
     return []
@@ -59,8 +60,8 @@ function rowsSection(
       kind: "rows",
       id,
       title: SECTION_TITLES[id],
-      count: rows.length,
-      more: Math.max(0, rows.length - limit),
+      count: rows.length + omitted,
+      more: omitted + Math.max(0, rows.length - limit),
       rows: rows.slice(0, limit),
     },
   ]

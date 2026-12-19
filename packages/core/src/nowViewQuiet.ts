@@ -158,7 +158,12 @@ function nextSections(ctx: NowContext, shown: ReadonlySet<string>): NowSection[]
     )
     .map((plan) => startRow(ctx, plan))
   return [
-    ...rowsSection("next", [...next, ...untakenRows(ctx)], MAX_NEXT_ITEMS),
+    ...rowsSection(
+      "next",
+      [...next, ...untakenRows(ctx)],
+      MAX_NEXT_ITEMS,
+      ctx.inputs.work?.available?.more,
+    ),
     ...rowsSection("manual-start", manual),
   ]
 }

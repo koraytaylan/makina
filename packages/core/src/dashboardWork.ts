@@ -19,6 +19,7 @@ import { excerpt, printableText } from "./excerpt.ts"
 import { listDashboardIntake } from "./intakeRecord.ts"
 import type { IntakeRecord, IntakeState } from "./intakeRecordShape.ts"
 import { closeFailureText, completionWarning, intakeRetryTime } from "./intakeText.ts"
+import { MAX_NEXT_ITEMS } from "./nowViewBounds.ts"
 import { type ResolvedTracker, resolveTracker } from "./services.ts"
 import { sourceSelection } from "./sourceSelection.ts"
 import type { FactoryConfig } from "./types.ts"
@@ -54,6 +55,8 @@ interface DashboardWork {
   readonly selection: string
   /** At most {@link MAX_WORK_ITEMS} items, those that want a person first. */
   readonly items: readonly DashboardWorkItem[]
+  /** Up next draws from the full tracker order even when the queue is full of blocked items. */
+  readonly available?: { readonly items: readonly DashboardWorkItem[]; readonly more: number }
   /** How many items the list leaves out. */
   readonly more: number
   /** Present while the interactive view shows local records and any previous tracker items. */
@@ -233,12 +236,19 @@ async function loadDashboardWork(
     takenItems(root, tracker.target, options.intakeRecords, options.repository),
   ])
   const merged = mergedItems(look, taken.records)
+  const available = merged.filter((item) => item.state === "available")
   const errors = [look.error, taken.error].filter((error) => error !== undefined)
   return {
     destination: tracker.target,
     service,
     selection,
     ...(look.refreshing && { refresh: `Refreshing ${service}.` }),
+    ...(merged.length > MAX_WORK_ITEMS && {
+      available: {
+        items: available.slice(0, MAX_NEXT_ITEMS),
+        more: Math.max(0, available.length - MAX_NEXT_ITEMS),
+      },
+    }),
     items: merged.slice(0, MAX_WORK_ITEMS),
     more: Math.max(0, merged.length - MAX_WORK_ITEMS),
     ...(errors.length > 0 && { error: errors.join("; ") }),

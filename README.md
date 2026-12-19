@@ -718,7 +718,10 @@ resume request for the next load instead.
 
 On both hosts, **Up next** shows up to three candidates. Plans come first,
 in plan-number order, followed by available tracker items in the order the
-source supplies them. While auto mode or a watch is on, or a watch is set to
+source supplies them. These candidates are selected before the dashboard
+cuts its queue to 50 entries, so blocked records cannot hide available work.
+“In the watch queue” means eligible. A pass takes at most one tracker step,
+and a run, review or approval can take priority. While auto mode or a watch is on, or a watch is set to
 resume, eligible resumes come before new starts. Their actions stay with the
 original run. **Up next** skips plans the mode already tried, including
 attempts carried across a reload. The plan list respects `source.title` and
