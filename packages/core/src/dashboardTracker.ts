@@ -1,7 +1,8 @@
 /** Share one tracker request across dashboards. Interactive views can subscribe and keep drawing local work while it runs. */
 import { trackerBackoffMs } from "./backoff.ts"
 import { errorMessage, refusalReason } from "./errorMessage.ts"
-import { reloadSafeRegistry } from "./hostRegistry.ts"
+import { printableExcerpt } from "./excerpt.ts"
+import { boundedTtlCache, reloadSafeRegistry } from "./hostRegistry.ts"
 import { journalFailure } from "./journal.ts"
 import type { ResolvedTracker, ServiceInputs } from "./services.ts"
 import { sha256Hex } from "./sha256.ts"
@@ -20,30 +21,21 @@ interface TrackerOptions {
 
 /** What one look at the tracker found: its open items, or why it could not be read. */
 interface TrackerLook {
-  readonly items: readonly WorkItem[]
+  readonly items: readonly Pick<WorkItem, "key" | "title" | "url">[]
   readonly refreshing?: true
   readonly error?: string
 }
 
-/** What the looks of this process hold: each finished look and when it settled, and each look still being made. */
-interface WorkLooks {
-  readonly finished: Map<
-    string,
-    { readonly at: number; readonly failures: number; readonly look: TrackerLook }
-  >
-  readonly running: Map<string, Promise<TrackerLook>>
-}
-
-/** The longest one look at a tracker may take, whoever asked for it. */
+const MAX_TRACKER_LOOKS = 16
+const MAX_WORK_TITLE_CHARACTERS = 120
 const WORK_LOOK_TIMEOUT_MS = 30_000
 
-/** The looks made in this process, shared by every dashboard that asks. */
-function looks(): WorkLooks {
-  return reloadSafeRegistry("dashboard-work-looks", () => ({
-    finished: new Map(),
-    running: new Map(),
-  }))
-}
+/** Each reader chooses its freshness window, so stale entries remain available during a refresh. */
+const finished = boundedTtlCache<{
+  readonly at: number
+  readonly failures: number
+  readonly look: TrackerLook
+}>("dashboard.finishedLooks", MAX_TRACKER_LOOKS, 0)
 
 function refreshListeners(): Set<(root: string) => void> {
   return reloadSafeRegistry("dashboard-work-refresh", () => new Set<(root: string) => void>())
@@ -80,8 +72,15 @@ function lookKey(root: string, config: FactoryConfig, tracker: string): string {
 async function lookAtTracker(tracker: ResolvedTracker): Promise<TrackerLook> {
   try {
     const source = await tracker.connect()
+    const items = await source.items(AbortSignal.timeout(WORK_LOOK_TIMEOUT_MS), {
+      includeParts: false,
+    })
     return {
-      items: await source.items(AbortSignal.timeout(WORK_LOOK_TIMEOUT_MS), { includeParts: false }),
+      items: items.map(({ key, title, url }) => ({
+        key,
+        title: printableExcerpt(title, MAX_WORK_TITLE_CHARACTERS),
+        url,
+      })),
     }
   } catch (error) {
     return { items: [], error: refusalReason(errorMessage(error)) }
@@ -103,7 +102,10 @@ function trackerLook(
     clock = () => nowOption
   }
   const now = clock()
-  const { finished, running } = looks()
+  const running = reloadSafeRegistry(
+    "dashboard.runningLooks",
+    () => new Map<string, Promise<TrackerLook>>(),
+  )
   const key = lookKey(inputs.root, inputs.config, tracker.target.tracker)
   const known = finished.get(key)
   if (known !== undefined) {
@@ -136,4 +138,10 @@ function trackerLook(
 }
 
 export type { TrackerLook, TrackerOptions }
-export { onTrackerRefresh, trackerLook, WORK_FRESH_MS }
+export {
+  MAX_TRACKER_LOOKS,
+  MAX_WORK_TITLE_CHARACTERS,
+  onTrackerRefresh,
+  trackerLook,
+  WORK_FRESH_MS,
+}

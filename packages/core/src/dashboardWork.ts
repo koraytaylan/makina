@@ -1,14 +1,19 @@
 /**
  * The work the dashboard lists beside the plans when the settings name a tracker: the open items its
- * source selects, read from the tracker itself, with where makina has taken each one. A tracker is
- * asked at most once in 30 seconds (failed looks back off), so the dashboard's
+ * source selects, read from the tracker itself, with where makina has taken each one. A recent look is
+ * shared for 30 seconds by default (failed looks back off), so the dashboard's
  * poll never becomes a request each time it runs, and one look serves every reader at once. Nothing
  * here throws: a tracker or record that cannot be read is said in `error`, and the plans stay.
  */
 
 import { compareCodeUnits } from "./compare.ts"
 import { loadFactoryConfig } from "./config.ts"
-import { type TrackerLook, type TrackerOptions, trackerLook } from "./dashboardTracker.ts"
+import {
+  MAX_WORK_TITLE_CHARACTERS,
+  type TrackerLook,
+  type TrackerOptions,
+  trackerLook,
+} from "./dashboardTracker.ts"
 import { errorMessage, refusalReason } from "./errorMessage.ts"
 import { excerpt, printableText } from "./excerpt.ts"
 import { listDashboardIntake } from "./intakeRecord.ts"
@@ -59,9 +64,6 @@ interface DashboardWork {
 
 /** The most items the dashboard lists; the rest are counted. */
 const MAX_WORK_ITEMS = 50
-
-/** The longest title the dashboard shows. */
-const MAX_WORK_TITLE_CHARACTERS = 120
 
 /** The longest an item's cause the dashboard shows. */
 const MAX_WORK_CAUSE_CHARACTERS = 200
