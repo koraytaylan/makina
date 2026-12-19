@@ -15,7 +15,7 @@ import {
   waitForFrame,
 } from "./tuiSidebarFixture.ts"
 
-const dashboardModule = await import("@makina/core/dashboard.ts")
+const gitRepositoryModule = await import("@makina/core/gitRepository.ts")
 const taskLogModule = await import("@makina/core/taskLogFile.ts")
 const stops = await import("@makina/core/checkpointStop.ts")
 
@@ -46,7 +46,7 @@ function actionPanelFixture() {
   const renderPanel = async (host: ReturnType<typeof actionHost>, name: string) => {
     setSystemTime(new Date(NOW))
     const poll = captureSidebarPoll()
-    spyOn(dashboardModule, "checkoutRoot").mockImplementation((directory) => {
+    spyOn(gitRepositoryModule, "tryRepositoryRoot").mockImplementation((directory) => {
       if (directory === "repo/packages/sub") {
         return Promise.resolve("repo")
       }

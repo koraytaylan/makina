@@ -30,7 +30,7 @@ import {
 } from "./tuiSidebarFixture.ts"
 
 /** The modules whose reads each test serves. */
-const dashboardModule = await import("@makina/core/dashboard.ts")
+const gitRepositoryModule = await import("@makina/core/gitRepository.ts")
 
 const HEIGHT = 70
 
@@ -50,7 +50,7 @@ afterEach(async () => {
 async function renderPanel(width: number, inputs: NowViewInputs): Promise<TestRendererSetup> {
   setSystemTime(new Date(NOW))
   captureSidebarPoll()
-  spyOn(dashboardModule, "checkoutRoot").mockResolvedValue("repo")
+  spyOn(gitRepositoryModule, "tryRepositoryRoot").mockResolvedValue("repo")
   serveNowInputs().mockResolvedValue(inputs)
   const claim = sidebarClaim(sidebarContext("repo"))
   setup = await testRender(() => claim({ [SESSION_ID_FIELD]: "sidebar" } as never) as never, {

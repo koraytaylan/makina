@@ -31,7 +31,7 @@ const REST_MESSAGE = "Nothing is running."
 const MINUTE_MS = 60_000
 
 /** The modules whose reads each test serves. */
-const dashboardModule = await import("@makina/core/dashboard.ts")
+const gitRepositoryModule = await import("@makina/core/gitRepository.ts")
 const taskLogModule = await import("@makina/core/taskLogFile.ts")
 
 /** The loads of the stale-load test: the first two overlap, the third starts after both ended. */
@@ -54,7 +54,7 @@ afterEach(async () => {
 /** Renders the run panel of a session whose checkout is `repo`, `width` columns wide. */
 async function renderPanel(width = WIDE): Promise<TestRendererSetup> {
   setSystemTime(new Date(NOW))
-  spyOn(dashboardModule, "checkoutRoot").mockResolvedValue("repo")
+  spyOn(gitRepositoryModule, "tryRepositoryRoot").mockResolvedValue("repo")
   const claim = sidebarClaim(sidebarContext("repo"))
   setup = await testRender(() => claim({ [SESSION_ID_FIELD]: "sidebar" } as never) as never, {
     width,
@@ -105,6 +105,30 @@ test("the panel reuses its plan cache and accepts tracker data minutes old acros
   expect(await pollUntil(() => load.mock.calls.length > 1, LOAD_WAIT)).toBe(true)
   expect(load.mock.calls[1]?.[1]?.planPoll).toBe(load.mock.calls[0]?.[1]?.planPoll)
   expect(TRACKER_LOOK_FRESH_MS).toBeGreaterThanOrEqual(MINUTE_MS)
+})
+
+test("a failed checkout lookup is displayed and retried at the next poll", async () => {
+  const poll = captureSidebarPoll()
+  const load = serveNowInputs().mockResolvedValue(watching("waiting for work"))
+  const rootLookup = spyOn(gitRepositoryModule, "tryRepositoryRoot")
+    .mockRejectedValueOnce(new Error("checkout lookup failed"))
+    .mockResolvedValue("repo")
+  const claim = sidebarClaim(sidebarContext("repo/packages/app"))
+  setup = await testRender(() => claim({ [SESSION_ID_FIELD]: "sidebar" } as never) as never, {
+    width: WIDE,
+    height: HEIGHT,
+  })
+  const failed = await waitForFrame(setup, "checkout lookup failed")
+  expect(failed).not.toContain(REST_MESSAGE)
+  expect(rootLookup.mock.calls[0]?.[1]).toMatchObject({
+    strict: true,
+    timeoutMs: expect.any(Number),
+  })
+  expect(load).not.toHaveBeenCalled()
+  poll.run()
+  await waitForFrame(setup, [REST_MESSAGE, "waiting for work"])
+  expect(load).toHaveBeenCalledTimes(1)
+  expect(load.mock.calls.at(-1)?.[0]).toBe("repo")
 })
 
 test("a poll that fails before any view is drawn is named, and the next poll draws the view", async () => {

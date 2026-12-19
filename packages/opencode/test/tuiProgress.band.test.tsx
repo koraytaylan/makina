@@ -244,7 +244,7 @@ test("footerPoll retains active cadence across kept work ticks while work stays 
   )
   const { WORKING_VIEW } = await import("./tuiProgressFixture.ts")
   const { spyOn } = await import("bun:test")
-  const dashboardModule = await import("@makina/core/dashboard.ts")
+  const gitRepositoryModule = await import("@makina/core/gitRepository.ts")
   const factoryProgressModule = await import("@makina/core/factoryProgress.ts")
   const nowViewLoadModule = await import("@makina/core/nowViewLoad.ts")
   const delays: number[] = []
@@ -262,7 +262,7 @@ test("footerPoll retains active cadence across kept work ticks while work stays 
       },
     }),
   )
-  spyOn(dashboardModule, "checkoutRoot").mockResolvedValue("repo")
+  spyOn(gitRepositoryModule, "tryRepositoryRoot").mockResolvedValue("repo")
   spyOn(factoryProgressModule, "loadFactoryProgress").mockResolvedValue(undefined)
   spyOn(nowViewLoadModule, "loadNowView").mockResolvedValue(WORKING_VIEW as never)
   const stop = startFooterPoll("repo", "session-1", {
@@ -277,4 +277,16 @@ test("footerPoll retains active cadence across kept work ticks while work stays 
   } finally {
     stop()
   }
+})
+
+test("footer retries a non-repository lookup and reads the newly created checkout on its next poll", async () => {
+  const directory = "repo/packages/app"
+  const harness = footerHarness(() => directory)
+  harness.resolveRoot.mockResolvedValueOnce(undefined).mockResolvedValue("repo")
+  setup = await mountFooter(harness)
+  expect(harness.load).toHaveBeenLastCalledWith(directory, FOOTER_SESSION)
+  harness.tick()
+  await setup.renderOnce()
+  expect(harness.resolveRoot).toHaveBeenCalledTimes(2)
+  expect(harness.load).toHaveBeenLastCalledWith("repo", FOOTER_SESSION)
 })

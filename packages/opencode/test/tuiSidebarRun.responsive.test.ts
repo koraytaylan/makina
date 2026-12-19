@@ -27,7 +27,7 @@ const PANEL_WIDTH = 110
 
 const FOCUS_POLL = { attempts: 50, intervalMs: 5 }
 
-const dashboardModule = await import("@makina/core/dashboard.ts")
+const gitRepositoryModule = await import("@makina/core/gitRepository.ts")
 
 let setup: TestRendererSetup | undefined
 
@@ -39,7 +39,7 @@ afterEach(async () => {
 
 test("the run panel names the empty state instead of drawing nothing, and ignores other panels", async () => {
   captureSidebarPoll()
-  spyOn(dashboardModule, "checkoutRoot").mockResolvedValue("repo")
+  spyOn(gitRepositoryModule, "tryRepositoryRoot").mockResolvedValue("repo")
   serveNowInputs().mockResolvedValue(inputs())
   const claim = sidebarClaim(sidebarContext("repo"), "session.panel")
   setup = await testRender(

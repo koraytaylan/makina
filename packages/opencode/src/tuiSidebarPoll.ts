@@ -3,7 +3,6 @@
  * `tuiSidebarLive.ts`.
  */
 
-import { checkoutRoot } from "@makina/core/dashboard.ts"
 import { ignoreRejection } from "@makina/core/noop.ts"
 import type { Context as TuiContext } from "@opencode/plugin/tui/plugin"
 import { createEffect, onCleanup, onMount, untrack } from "solid-js"
@@ -38,33 +37,6 @@ function watchSidebarLocation(
       ignoreRejection(refresh)
     }
   })
-}
-
-/**
- * Caches `checkoutRoot(dir)` per session directory and exposes `reset()` when switching
- * sessions.
- */
-function createCachedRootResolver() {
-  let cachedDir: string | undefined
-  let cachedRoot: Promise<string> | undefined
-  const resolve = (dir: string): Promise<string> => {
-    if (cachedRoot === undefined || dir !== cachedDir) {
-      cachedDir = dir
-      const pending = checkoutRoot(dir).catch((cause: unknown) => {
-        if (cachedRoot === pending) {
-          cachedRoot = undefined
-        }
-        throw cause
-      })
-      cachedRoot = pending
-    }
-    return cachedRoot
-  }
-  const reset = (): void => {
-    cachedDir = undefined
-    cachedRoot = undefined
-  }
-  return { resolve, reset }
 }
 
 /** Schedules chained sidebar polls whose delay shrinks while live work is running and backs off when idle. */
@@ -105,7 +77,6 @@ function scheduleAdaptiveSidebarPoll(
 }
 
 export {
-  createCachedRootResolver,
   SIDEBAR_IDLE_REFRESH_INTERVAL_MS,
   SIDEBAR_REFRESH_INTERVAL_MS,
   scheduleAdaptiveSidebarPoll,

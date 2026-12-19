@@ -185,11 +185,11 @@ test("reads run state from the checkout root when the session opened a subdirect
 
 test("footer poll still publishes Now view when loadFactoryProgress rejects", async () => {
   const { startFooterPoll } = await import("../src/footerPoll.ts")
-  const dashboardModule = await import("@makina/core/dashboard.ts")
+  const gitRepositoryModule = await import("@makina/core/gitRepository.ts")
   const factoryProgressModule = await import("@makina/core/factoryProgress.ts")
   const nowViewLoadModule = await import("@makina/core/nowViewLoad.ts")
   const { NOW } = await import("@makina/core/test/nowViewFixture.ts")
-  spyOn(dashboardModule, "checkoutRoot").mockResolvedValue("repo")
+  spyOn(gitRepositoryModule, "tryRepositoryRoot").mockResolvedValue("repo")
   spyOn(factoryProgressModule, "loadFactoryProgress").mockRejectedValue(errnoError("EACCES"))
   const expectedView = { at: NOW, summary: [], cards: [], settled: [] }
   spyOn(nowViewLoadModule, "loadNowView").mockResolvedValue(expectedView as never)
@@ -219,7 +219,7 @@ test("footer poll backs off from active to idle cadence when no run or active wo
   const { IDLE_REFRESH_INTERVAL_MS, REFRESH_INTERVAL_MS, startFooterPoll } = await import(
     "../src/footerPoll.ts"
   )
-  const dashboardModule = await import("@makina/core/dashboard.ts")
+  const gitRepositoryModule = await import("@makina/core/gitRepository.ts")
   const factoryProgressModule = await import("@makina/core/factoryProgress.ts")
   const nowViewLoadModule = await import("@makina/core/nowViewLoad.ts")
   const { NOTHING_RUNNING, WORKING_VIEW } = await import("./tuiProgressFixture.ts")
@@ -239,7 +239,7 @@ test("footer poll backs off from active to idle cadence when no run or active wo
       },
     }),
   )
-  spyOn(dashboardModule, "checkoutRoot").mockResolvedValue("repo")
+  spyOn(gitRepositoryModule, "tryRepositoryRoot").mockResolvedValue("repo")
   const progressSpy = spyOn(factoryProgressModule, "loadFactoryProgress").mockResolvedValue({
     slug: "0001-p",
     phase: "running",

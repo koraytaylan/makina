@@ -151,3 +151,47 @@ export async function stopDashboardPlan(
   })
   return true
 }
+
+/** Time allowed for Git to resolve a session checkout before a poll retries. */
+const CHECKOUT_LOOKUP_TIMEOUT_MS = 5000
+
+/**
+ * Caches a confirmed checkout root per session directory. A failed or non-repository lookup
+ * is retried on the next poll, and a stale lookup cannot clear a newer one.
+ */
+export function createCachedRootResolver() {
+  let cachedDir: string | undefined
+  let cachedRoot: Promise<string> | undefined
+  const resolve = (dir: string): Promise<string> => {
+    if (cachedRoot === undefined || dir !== cachedDir) {
+      cachedDir = dir
+      const clear = (): void => {
+        if (cachedRoot === pending) {
+          cachedRoot = undefined
+        }
+      }
+      const pending = tryRepositoryRoot(dir, {
+        strict: true,
+        timeoutMs: CHECKOUT_LOOKUP_TIMEOUT_MS,
+      }).then(
+        (root) => {
+          if (root === undefined) {
+            clear()
+          }
+          return root ?? dir
+        },
+        (cause: unknown) => {
+          clear()
+          throw cause
+        },
+      )
+      cachedRoot = pending
+    }
+    return cachedRoot
+  }
+  const reset = (): void => {
+    cachedDir = undefined
+    cachedRoot = undefined
+  }
+  return { resolve, reset }
+}

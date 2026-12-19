@@ -34,7 +34,7 @@ import {
   waitForFrame,
 } from "./tuiSidebarFixture.ts"
 
-const dashboardModule = await import("@makina/core/dashboard.ts")
+const gitRepositoryModule = await import("@makina/core/gitRepository.ts")
 const progressModule = await import("@makina/core/factoryProgress.ts")
 const nowLoadModule = await import("@makina/core/nowViewLoad.ts")
 const taskLogModule = await import("@makina/core/taskLogFile.ts")
@@ -215,7 +215,7 @@ test("RunSidebarView keymap activates only when focused and drives actions and d
   }
   const { host, commands, layerEnabled, renderPanel } = captureKeymapHost()
   captureSidebarPoll()
-  spyOn(dashboardModule, "checkoutRoot").mockResolvedValue("repo")
+  spyOn(gitRepositoryModule, "tryRepositoryRoot").mockResolvedValue("repo")
   spyOn(taskLogModule, "readTaskLog").mockResolvedValue([])
   serveNowInputs().mockResolvedValue(scenario.make())
 
@@ -292,7 +292,7 @@ test("footer poll treats settled run phases like landed as idle cadence", async 
       },
     }),
   )
-  spyOn(dashboardModule, "checkoutRoot").mockResolvedValue("repo")
+  spyOn(gitRepositoryModule, "tryRepositoryRoot").mockResolvedValue("repo")
   spyOn(progressModule, "loadFactoryProgress").mockResolvedValue({
     slug: "0001-p",
     phase: "landed",

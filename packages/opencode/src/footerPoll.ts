@@ -5,7 +5,6 @@
  * Overlapping reads are skipped and nothing publishes after the poll is stopped.
  */
 
-import { checkoutRoot } from "@makina/core/dashboard.ts"
 import { executionMayBeLive } from "@makina/core/dashboardRun.ts"
 import { RUN_STATE_LABELS, type RunState } from "@makina/core/dashboardTypes.ts"
 import { plainFailureCause } from "@makina/core/errorMessage.ts"
@@ -13,15 +12,13 @@ import { type FactoryProgressSnapshot, loadFactoryProgress } from "@makina/core/
 import { ignoreRejection } from "@makina/core/noop.ts"
 import type { NowView } from "@makina/core/nowViewTypes.ts"
 import { workLook } from "./footerWork.ts"
+import { createCachedRootResolver } from "./tuiCommand.ts"
 
 /** How often the footer polls while a run or active work block is live. */
 const REFRESH_INTERVAL_MS = 1000
 
 /** How often the footer polls while no run or active work block is present. */
 const IDLE_REFRESH_INTERVAL_MS = 5000
-
-/** Time allowed for Git to resolve the session's checkout before the footer retries. */
-const CHECKOUT_LOOKUP_TIMEOUT_MS = 5000
 
 function isActiveNowView(view: NowView | undefined): boolean {
   if (view === undefined || !Array.isArray(view.blocks)) {
@@ -78,7 +75,7 @@ function startFooterPoll(directory: string, sessionId: string, publish: FooterPu
   let loading = false
   let runActive = true
   let lastActiveWork = false
-  let root: string | undefined
+  const roots = createCachedRootResolver()
   const looking = workLook()
   const scheduler = createAdaptiveSchedule(() => ignoreRejection(refresh()))
   const lookAtWork = async (rootPath: string) => {
@@ -117,10 +114,7 @@ function startFooterPoll(directory: string, sessionId: string, publish: FooterPu
     }
     loading = true
     try {
-      root ??= await checkoutRoot(directory, {
-        strict: true,
-        timeoutMs: CHECKOUT_LOOKUP_TIMEOUT_MS,
-      })
+      const root = await roots.resolve(directory)
       if (!disposed) {
         await publishProgress(root)
         await lookAtWork(root)

@@ -24,9 +24,9 @@ import { batch, createSignal, onCleanup } from "solid-js"
 import { orderedReload } from "./orderedReload.ts"
 import { stageDetail } from "./runStageNotes.ts"
 import { sidebarTaskStatus } from "./taskStageDraw.ts"
+import { createCachedRootResolver } from "./tuiCommand.ts"
 import type { DetailTabs } from "./tuiDetailTabs.ts"
 import {
-  createCachedRootResolver,
   SIDEBAR_IDLE_REFRESH_INTERVAL_MS,
   SIDEBAR_REFRESH_INTERVAL_MS,
   scheduleAdaptiveSidebarPoll,

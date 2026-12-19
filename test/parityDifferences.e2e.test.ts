@@ -5,9 +5,13 @@
  */
 
 import { describe, expect, test } from "bun:test"
-import { symlink, writeFile } from "node:fs/promises"
+import { mkdir, readFile, realpath, symlink, writeFile } from "node:fs/promises"
 import { homedir } from "node:os"
 import { join, relative } from "node:path"
+import {
+  cachedCheckoutRoot,
+  invalidateCheckoutRootCache,
+} from "@makina/claude/checkoutRootCache.ts"
 import { runHostCommand } from "@makina/claude/commands.ts"
 import { bindDirectWorkflows } from "@makina/claude/directBinding.ts"
 import { queueOf } from "@makina/claude/paneNow.ts"
@@ -67,7 +71,11 @@ import { startMakina } from "@makina/core/plugin.ts"
 import { confinedCommand } from "@makina/core/roleConfinement.ts"
 import { notifier, REPORT_FRAME } from "@makina/core/sessionActivity.ts"
 import { TMP_VARIABLE, withStateHome } from "@makina/core/test/env.ts"
-import { removeFixtures, scratchDirectories } from "@makina/core/test/execution.ts"
+import {
+  initTestRepository,
+  removeFixtures,
+  scratchDirectories,
+} from "@makina/core/test/execution.ts"
 import { inputs, NOW } from "@makina/core/test/nowViewFixture.ts"
 import { mathRepository } from "@makina/core/test/planFixture.ts"
 import { bySandbox } from "@makina/core/test/sandboxMechanism.ts"
@@ -81,6 +89,7 @@ import {
   pluginSessionsFixture,
 } from "@makina/opencode/test/pluginSessionsFixture.ts"
 import { actionHost } from "@makina/opencode/test/tuiSidebarFixture.ts"
+import { createCachedRootResolver } from "@makina/opencode/tuiCommand.ts"
 import { workHeaderNote, workMarkdown } from "@makina/opencode/tuiDashboardWork.ts"
 import { pressNowAction } from "@makina/opencode/tuiNowActions.ts"
 import { parityLifecycle } from "./parityHosts.ts"
@@ -568,3 +577,24 @@ test(
   },
   PARITY_TEST_TIMEOUT_MS,
 )
+
+test("OpenCode polling retries unresolved checkout roots on the next look; Claude Code can invalidate its directory cache", async () => {
+  const root = await realpath(await planningRoot())
+  const nested = join(root, "nested")
+  await mkdir(nested)
+  const open = createCachedRootResolver()
+  expect(await open.resolve(nested)).toBe(nested)
+  expect(await cachedCheckoutRoot(nested)).toBe(nested)
+  await initTestRepository(root)
+  expect(await open.resolve(nested)).toBe(root)
+  invalidateCheckoutRootCache(nested)
+  expect(await cachedCheckoutRoot(nested)).toBe(root)
+  const config = join(root, ".git", "config")
+  const original = await readFile(config)
+  open.reset()
+  await writeFile(config, "[broken config")
+  await expect(open.resolve(nested)).rejects.toThrow("git rev-parse --show-toplevel")
+  await writeFile(config, original)
+  expect(await open.resolve(nested)).toBe(root)
+  invalidateCheckoutRootCache(nested)
+})

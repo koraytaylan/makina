@@ -670,9 +670,11 @@ it stops) and, once any role turn has reported usage, the tokens the run's roles
 spent. When another plan's checkpoint is unreadable, the OpenCode footer
 keeps showing a confirmed live run and adds a warning naming the affected
 plan and cause. Without a confirmed live run, the footer keeps the last progress it read and adds `state unreadable: <cause>` in the warning color, or shows `makina: run state unreadable: <cause>` when it has read none, since such a run may still be live.
-If Git cannot resolve the checkout, the OpenCode footer shows the warning
-and retries on its active poll. Once Git recovers, progress and work are
-read from the checkout root even if the session opened a subdirectory.
+If Git cannot resolve the checkout, the OpenCode footer and run panel show
+the error and retry on their next active poll. Both cache a confirmed root,
+so a session opened in a subdirectory reads progress from the whole checkout.
+Outside a repository they use the session directory and check again on the
+next poll, so they pick up a newly initialized repository.
 On OpenCode, while no run is read but the view has a block of work, such as a reading or a plan that waits for your approval, the footer shows that block's band line in place of the bar, for example `#128 Usage chart · read · 0 of 4 sub-items read · 2 reading`; the look at the work is on its one timer, reading only makina's own records, never the tracker. A left click on the footer bar or band toggles the wide run panel (the run panel row above). The footer looks at the work at most once in four seconds also while it draws a run's bar, and the panel opens by itself by one rule at each look: when work starts and when work starts needing you, once for each reason (at the first look after start only work opens it, so an approval left by an earlier session does not reopen it at every start), with keyboard focus handed straight back to the prompt; a panel you closed stays closed until the reason changes, such as a run that was working failing. OpenCode closes a panel whenever you leave its session, such as into a subagent's session, so the panel opens again when you return to that session while its run is live, unless you closed it yourself before leaving. Work seen at rest is forgotten, so the next work opens the panel again, and it never replaces the dashboard or another panel that is open. Interactive `/makina-stop` is a kill
 switch: it confirms the named running sessions (the current conversation's
 sessions plus the sessions of live runs), reads them again once you confirm, then interrupts every one immediately, including a session or run that started while the confirmation was open, through the host

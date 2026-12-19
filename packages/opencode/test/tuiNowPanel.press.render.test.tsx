@@ -19,7 +19,7 @@ import {
   waitForFrame,
 } from "./tuiSidebarFixture.ts"
 
-const dashboardModule = await import("@makina/core/dashboard.ts")
+const gitRepositoryModule = await import("@makina/core/gitRepository.ts")
 const taskLogModule = await import("@makina/core/taskLogFile.ts")
 
 /** Milliseconds a press is given to change the panel, when the test expects it not to. */
@@ -43,7 +43,7 @@ async function renderScenario(name: string): Promise<TestRendererSetup> {
   const served: NowViewInputs = found.make()
   setSystemTime(new Date(NOW))
   captureSidebarPoll()
-  spyOn(dashboardModule, "checkoutRoot").mockResolvedValue("repo")
+  spyOn(gitRepositoryModule, "tryRepositoryRoot").mockResolvedValue("repo")
   spyOn(taskLogModule, "readTaskLog").mockResolvedValue([])
   serveNowInputs().mockResolvedValue(served)
   const claim = sidebarClaim(sidebarContext("repo"))

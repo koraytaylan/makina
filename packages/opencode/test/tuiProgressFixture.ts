@@ -11,7 +11,7 @@ import { SCENARIOS } from "./nowPanelScenarios.ts"
 import { memoryStorage } from "./tuiMemory.ts"
 
 const progressModule = await import("@makina/core/factoryProgress.ts")
-const dashboardModule = await import("@makina/core/dashboard.ts")
+const gitRepositoryModule = await import("@makina/core/gitRepository.ts")
 const nowLoadModule = await import("@makina/core/nowViewLoad.ts")
 
 interface ActivePanel {
@@ -161,8 +161,8 @@ export function footerHarness(sessionRoot = () => "session-root") {
   }
   const load = spyOn(progressModule, "loadFactoryProgress").mockResolvedValue(INITIAL_PROGRESS)
   const work = spyOn(nowLoadModule, "loadNowView").mockResolvedValue(WORKING_VIEW)
-  const resolveRoot = spyOn(dashboardModule, "checkoutRoot").mockImplementation((directory) =>
-    Promise.resolve(directory),
+  const resolveRoot = spyOn(gitRepositoryModule, "tryRepositoryRoot").mockImplementation(
+    (directory) => Promise.resolve(directory),
   )
   const { panel, focused, host } = panelHost()
   const context = {
