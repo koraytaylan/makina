@@ -1,6 +1,6 @@
 import type { Stats } from "node:fs"
 import { lstat, readdir, realpath } from "node:fs/promises"
-import { dirname, join, normalize, resolve, sep } from "node:path"
+import { basename, dirname, join, normalize, resolve, sep } from "node:path"
 import { compareCodeUnits } from "./compare.ts"
 import { canonicalPathFromBase } from "./fsCanonicalPath.ts"
 import { lstatIfPresent } from "./fsPath.ts"
@@ -9,6 +9,7 @@ import { recordRunWork } from "./runTiming.ts"
 import { forEachSequentially, mapBounded } from "./sequential.ts"
 import {
   hashRegularFile,
+  type RegularFileHash,
   RegularFileMismatchError,
   SNAPSHOT_HASH_CONCURRENCY,
 } from "./snapshotEntries.ts"
@@ -24,7 +25,13 @@ async function hashedInputs(
   patterns: string[],
   directory: string,
   signal?: AbortSignal,
-  files?: Map<string, Buffer>,
+  {
+    files,
+    observed,
+  }: {
+    files?: Map<string, Buffer>
+    observed?: ReadonlyMap<string, RegularFileHash>
+  } = {},
 ) {
   const started = performance.now()
   const matches = await inputPaths(patterns, directory, signal)
@@ -38,7 +45,9 @@ async function hashedInputs(
       if (info.isFile()) {
         digest = files?.get(path)
         if (!digest) {
-          digest = await fileHash(resolve(directory, path), path, info, childSignal)
+          digest =
+            observedDigest(observed?.get(path), info) ??
+            (await fileHash(resolve(directory, path), path, info, childSignal))
           files?.set(path, digest)
         }
       }
@@ -50,6 +59,25 @@ async function hashedInputs(
   recordRunWork({ inputMs: performance.now() - started })
   journalTiming("proof.inputs", directory, started, { entries: hashed.length })
   return hashed
+}
+
+/** A guard's open handle must describe the regular file just validated for this same read. */
+function observedDigest(measured: RegularFileHash | undefined, checked: Stats): Buffer | undefined {
+  if (!measured) {
+    return
+  }
+  const { info, bytes, digest } = measured
+  if (
+    info.dev === checked.dev &&
+    info.ino === checked.ino &&
+    info.mode === checked.mode &&
+    bytes === checked.size &&
+    info.size === checked.size &&
+    info.ctimeMs === checked.ctimeMs &&
+    info.mtimeMs === checked.mtimeMs
+  ) {
+    return digest
+  }
 }
 
 /**
@@ -64,7 +92,11 @@ async function inputClosure(
   signal?: AbortSignal,
 ): Promise<Map<string, Stats>> {
   const root = resolve(directory)
-  const canonical = await realpath(directory)
+  const checkout = {
+    root,
+    canonical: await realpath(directory),
+    parents: new Map<string, Promise<string>>(),
+  }
   const closure = new Map<string, Stats>()
   const expandDirectory = async (dirPath: string): Promise<void> => {
     signal?.throwIfAborted()
@@ -101,7 +133,7 @@ async function inputClosure(
     INPUT_PATH_CONCURRENCY,
     async ([path, kind]) => ({
       path,
-      info: await checkedInput(path, { root, canonical }, kind === "literal"),
+      info: await checkedInput(path, checkout, kind === "literal"),
     }),
     { parent: signal },
   )
@@ -142,7 +174,7 @@ async function checkedDirectChild(path: string, root: string): Promise<Stats> {
 /** Validate an input inside the checkout, checking symlink ancestors even if a literal is absent. */
 async function checkedInput(
   path: string,
-  checkout: { root: string; canonical: string },
+  checkout: { root: string; canonical: string; parents: Map<string, Promise<string>> },
   allowAbsent: boolean,
 ): Promise<Stats | undefined> {
   const absolute = resolve(checkout.root, path)
@@ -158,7 +190,19 @@ async function checkedInput(
   let resolved: string
   if (info) {
     assertValidInputStat(path, info)
-    resolved = await realpath(absolute)
+    if (allowAbsent) {
+      resolved = await realpath(absolute)
+    } else {
+      // Globs enumerate the entry itself. As with readdir, lstat rejects a
+      // final link and siblings share the check of their parent directory.
+      const parent = dirname(absolute)
+      let actual = checkout.parents.get(parent)
+      if (!actual) {
+        actual = realpath(parent)
+        checkout.parents.set(parent, actual)
+      }
+      resolved = join(await actual, basename(absolute))
+    }
   } else {
     resolved = await canonicalPathFromBase(checkout.canonical, path)
   }

@@ -11,6 +11,7 @@ import { inPathTree } from "./planPaths.ts"
 import { recordRunWork } from "./runTiming.ts"
 import {
   type EntryVisitor,
+  type FileObserver,
   frameEntries,
   frameRecord,
   frameTree,
@@ -67,9 +68,10 @@ async function checkoutSnapshot(
   directory: string,
   signal?: AbortSignal,
   stage = "checkout",
+  onFile?: FileObserver,
 ): Promise<string> {
   const hash = createHash("sha256")
-  await frameRepository(hash, directory, signal, stage)
+  await frameSummarized(hash, directory, await summaryRecords(directory, signal, stage), onFile)
   return hash.digest("hex")
 }
 
@@ -142,6 +144,7 @@ async function frameSummarized(
   hash: HashSink,
   directory: string,
   { records, entries, started, signal, stage }: Awaited<ReturnType<typeof summaryRecords>>,
+  onFile?: FileObserver,
 ): Promise<void> {
   if (records.includes(UNBORN_SUMMARY)) {
     throw new Error(`checkout has no HEAD commit: ${directory}`)
@@ -168,6 +171,7 @@ async function frameSummarized(
   await frameEntries(hash, directory, paths, {
     needsLstat,
     signal,
+    onFile,
     visit: (path, entry) => {
       bytes += entry.bytes ?? 0
       if (entry.kind === "directory" && trees.has(path)) {

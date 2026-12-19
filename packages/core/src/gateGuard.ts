@@ -15,6 +15,7 @@ import {
   sharedGitStateChanges,
   sharedHostScratchRoot,
 } from "./sharedGitState.ts"
+import type { FileObserver } from "./snapshotEntries.ts"
 import type { Gate } from "./types.ts"
 import type { ProofCheckout, VerifiedExecution } from "./verifiedGate.ts"
 
@@ -33,11 +34,12 @@ async function guardRead(
   worktree: string,
   proof: ProofCheckout | undefined,
   signal?: AbortSignal,
+  onFile?: FileObserver,
 ): Promise<{ snapshot: string; read?: CheckoutProofRead }> {
   if (proof === undefined) {
     return { snapshot: await checkoutSnapshot(worktree, signal) }
   }
-  const read = await proof.read()
+  const read = await proof.read(onFile)
   return { snapshot: read.snapshot, read }
 }
 
@@ -81,7 +83,9 @@ async function checkedGate(
   }
   const before = await gateGuardState(worktree, first)
   const run = await runGate(gate, worktree, log, commandOptions)
-  const after = await gateGuardState(worktree, fresh)
+  const after = await gateGuardState(worktree, () =>
+    guardRead(worktree, proof, options.signal, proof?.onAfterFile),
+  )
   let choice: string[]
   if (after.checkout === before.checkout) {
     choice = []

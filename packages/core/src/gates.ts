@@ -202,6 +202,7 @@ async function preparedGate(
     options
   const proof = { signal, checked: rejectCheckoutChanges, precomputedSnapshot: snapshot }
   let lookup: Awaited<ReturnType<typeof reusableProof>> = {}
+  let afterInputs: VerifiedGateOptions["afterInputs"]
   if (!bypassCache) {
     lookup = await reusableProof(gate, worktree, {
       ...proof,
@@ -213,7 +214,7 @@ async function preparedGate(
       return lookup.proof
     }
     // A miss may run setup, execute a command or wait for a concurrent proof.
-    options.lookupInputs?.clear()
+    afterInputs = options.lookupInputs?.afterCommand(gate)
     if (lookup.digest !== undefined && previous?.digest === lookup.digest) {
       return previous.result
     }
@@ -230,6 +231,7 @@ async function preparedGate(
     checked: rejectCheckoutChanges,
     bypassCache,
     onAfterSnapshot: options.onAfterSnapshot,
+    afterInputs,
     onDigest: options.onDigest,
     onProofWait: reporter.waitingForProof,
   }

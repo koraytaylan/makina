@@ -1,11 +1,14 @@
-import { expect, test } from "bun:test"
-import { mkdir, symlink, writeFile } from "node:fs/promises"
+import { expect, spyOn, test } from "bun:test"
+import { mkdir, readFile, rename, symlink, writeFile } from "node:fs/promises"
 import { join } from "node:path"
 import { parseFactoryConfig } from "../src/config.ts"
 import { runGates } from "../src/gates.ts"
+import { commitAll } from "../src/gitTree.ts"
 import { noop } from "../src/noop.ts"
+import { mapBounded } from "../src/sequential.ts"
+import { SNAPSHOT_HASH_CONCURRENCY } from "../src/snapshotEntries.ts"
 import { scratchDirectories } from "./execution.ts"
-import { fixture, unkeyable, unkeyableSweep } from "./verificationFixtures.ts"
+import { checkoutFixture, fixture, unkeyable, unkeyableSweep } from "./verificationFixtures.ts"
 
 const scratch = scratchDirectories("makina-proof-")
 
@@ -46,4 +49,89 @@ test("an optional glob invalidates its pass when a matching file appears", async
   await writeFile(join(h.root, "optional", "found.txt"), "new")
   expect((await h.run())[0]?.reused).toBeUndefined()
   expect(await h.count()).toBe("xx")
+})
+
+async function sourceCheckout() {
+  const { root } = await checkoutFixture(scratch)
+  await mkdir(join(root, "src"))
+  await writeFile(join(root, ".gitignore"), "src/.dep\n")
+  await mapBounded(
+    Array.from({ length: SNAPSHOT_HASH_CONCURRENCY }, (_, i) => String(i)),
+    SNAPSHOT_HASH_CONCURRENCY,
+    (name) => writeFile(join(root, "src", name), "tracked"),
+  )
+  await commitAll(root, "test: track source")
+  await writeFile(join(root, "src/new"), "untracked")
+  await writeFile(join(root, "src/.dep"), "ignored")
+  return root
+}
+
+test("recursive inputs share post-command file reads with the guard and next lookup, then read afresh for acceptance", async () => {
+  const root = await sourceCheckout()
+  const gates = ["first", "last"].map((name) => ({
+    name,
+    command: `echo ${name} && cat src/0 src/new src/.dep`,
+    inputs: ["src/**"],
+  }))
+  const checkout = await import("../src/checkoutSnapshot.ts")
+  const initialSnapshot = await checkout.checkoutSnapshot(root)
+  const hashes = spyOn(await import("../src/snapshotEntries.ts"), "hashRegularFile")
+  try {
+    const results = await runGates(gates, root, noop, {
+      rejectCheckoutChanges: true,
+      initialSnapshot,
+    })
+    expect(results).toMatchObject(gates.map(() => ({ passed: true })))
+    const paths = hashes.mock.calls.map(([path]) => path)
+    for (const file of ["0", "new"]) {
+      // Initial lookup, each command's guard, then independent input and checkout acceptance.
+      const acceptanceReads = 2
+      expect(paths.filter((path) => path === join(root, "src", file))).toHaveLength(
+        1 + gates.length + acceptanceReads,
+      )
+    }
+    // Git skips the dependency, so every post-command read must hash it too.
+    expect(paths.filter((path) => path === join(root, "src/.dep"))).toHaveLength(2 + gates.length)
+  } finally {
+    hashes.mockRestore()
+  }
+})
+
+test("a file replaced between the guard scan and input validation fails its gate without caching", async () => {
+  const root = await sourceCheckout()
+  const gate = { name: "verify", command: "cat src/0", inputs: ["src/**"] }
+  const checkout = await import("../src/checkoutSnapshot.ts")
+  const snapshot = checkout.checkoutSnapshot
+  const initialSnapshot = await snapshot(root)
+  const input = join(root, "src/0")
+  const replacement = join(root, "replacement")
+  const checked = { rejectCheckoutChanges: true, initialSnapshot }
+  const scans = spyOn(checkout, "checkoutSnapshot").mockImplementation(async (...args) => {
+    const digest = await snapshot(...args)
+    if (args[2] === "proof") {
+      await writeFile(replacement, "changed")
+      await rename(replacement, input)
+    }
+    return digest
+  })
+  try {
+    const [result] = await runGates([gate], root, noop, checked)
+    expect(result).toMatchObject({ passed: false, violation: true })
+    expect(result?.output).toContain("Declared verification inputs changed during execution")
+    expect(await readFile(input, "utf8")).toBe("changed")
+  } finally {
+    scans.mockRestore()
+  }
+  await writeFile(input, "tracked")
+  const [retry] = await runGates([gate], root, noop, checked)
+  expect(retry?.passed).toBe(true)
+  expect(retry?.reused).toBeUndefined()
+})
+
+test("glob matches under a linked parent cannot supply evidence", async () => {
+  const h = await fixture(scratch)
+  const other = await fixture(scratch)
+  h.gate.inputs = ["linked/**"]
+  await symlink(other.root, join(h.root, "linked"))
+  expect(await unkeyableSweep(h, "traverses a symlink")).toEqual(unkeyable(""))
 })

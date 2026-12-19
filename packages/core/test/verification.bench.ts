@@ -175,6 +175,12 @@ test.each([SMALL_CHECKOUT, LARGE_CHECKOUT, VERY_LARGE_CHECKOUT])(
         tracked,
       )
       const checkout = await measure([root], GATES, "checkout", tracked)
+      const broad = await measure(
+        [root],
+        GATES.map((gate) => ({ ...gate, inputs: ["src/**"] })),
+        "broad",
+        tracked,
+      )
       const prepared = await measure(
         [root],
         GATES.map((gate) => ({
@@ -188,6 +194,7 @@ test.each([SMALL_CHECKOUT, LARGE_CHECKOUT, VERY_LARGE_CHECKOUT])(
         tracked,
       )
       expect(declared).toEqual(expectedSweeps(1, ["task baseline", ...PROOF_SCANS, "acceptance"]))
+      expect(broad).toEqual(declared)
       expect(checkout).toEqual(expectedSweeps(1, ["task baseline", ...PROOF_SCANS]))
       expect(prepared).toEqual(
         expectedSweeps(1, ["task baseline", "setup", "setup", ...PROOF_SCANS]),

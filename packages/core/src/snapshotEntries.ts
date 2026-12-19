@@ -16,7 +16,11 @@ const SNAPSHOT_FRAME_WINDOW = 2048
 const OPEN_DESCRIPTOR = promisify(open)
 
 /** A tracked path below a replaced directory is missing, even if a replacement link leads to a file. */
-function checkoutEntryReader(directory: string, needsLstat?: ReadonlySet<string>) {
+function checkoutEntryReader(
+  directory: string,
+  needsLstat?: ReadonlySet<string>,
+  onFile?: FileObserver,
+) {
   const parents = new Map([[".", Promise.resolve(true)]])
   const present = (path: string): Promise<boolean> => {
     let check = parents.get(path)
@@ -34,9 +38,9 @@ function checkoutEntryReader(directory: string, needsLstat?: ReadonlySet<string>
       return { path, kind: "missing" }
     }
     if (needsLstat && !needsLstat.has(path)) {
-      return regularFileEntry(join(directory, path), path, signal)
+      return regularFileEntry(join(directory, path), path, signal, onFile)
     }
-    return snapshotEntry(directory, path, signal)
+    return snapshotEntry(directory, path, signal, onFile)
   }
 }
 
@@ -68,6 +72,7 @@ async function snapshotEntry(
   root: string,
   path: string,
   signal?: AbortSignal,
+  onFile?: FileObserver,
 ): Promise<SnapshotEntry> {
   const file = join(root, path)
   // A parent replaced by a file (`ENOTDIR`) vanished the entry just as `ENOENT` does.
@@ -84,7 +89,7 @@ async function snapshotEntry(
   if (!info.isFile()) {
     return { path, kind: "special", mode: info.mode }
   }
-  return regularFileEntry(file, path, signal)
+  return regularFileEntry(file, path, signal, onFile)
 }
 
 async function linkEntry(file: string, path: string, info: Stats): Promise<SnapshotEntry> {
@@ -131,17 +136,16 @@ async function frameEntries(
   hash: HashSink,
   directory: string,
   paths: Iterable<string>,
-  {
-    visit,
-    signal,
-    needsLstat,
-  }: { visit: EntryVisitor; signal?: AbortSignal; needsLstat?: ReadonlySet<string> },
+  options: {
+    visit: EntryVisitor
+    signal?: AbortSignal
+    needsLstat?: ReadonlySet<string>
+    onFile?: FileObserver
+  },
 ): Promise<void> {
   const sorted = [...paths].sort(compareCodeUnits)
-  await framePathEntries(hash, sorted, checkoutEntryReader(directory, needsLstat), {
-    visit,
-    signal,
-  })
+  const reader = checkoutEntryReader(directory, options.needsLstat, options.onFile)
+  await framePathEntries(hash, sorted, reader, options)
 }
 
 type EntryVisitor = (path: string, entry: SnapshotEntry) => Promise<void> | void
@@ -195,9 +199,12 @@ async function regularFileEntry(
   file: string,
   path: string,
   signal?: AbortSignal,
+  onFile?: FileObserver,
 ): Promise<SnapshotEntry> {
   try {
-    const { info, bytes, digest } = await hashRegularFile(file, { signal })
+    const measured = await hashRegularFile(file, { signal })
+    onFile?.(path, measured)
+    const { info, bytes, digest } = measured
     return { path, kind: "file", mode: info.mode, bytes, digest: digest.toString("hex") }
   } catch (error) {
     if (error instanceof RegularFileMismatchError) {
@@ -229,6 +236,8 @@ class RegularFileMismatchError extends Error {
     this.info = info
   }
 }
+
+type FileObserver = (path: string, measured: RegularFileHash) => void
 
 /** Status, length and SHA-256 digest of one regular file read through a single handle. */
 interface RegularFileHash {
@@ -292,7 +301,7 @@ async function hashRegularFile(
   }
 }
 
-export type { EntryVisitor, HashSink, SnapshotEntry }
+export type { EntryVisitor, FileObserver, HashSink, RegularFileHash, SnapshotEntry }
 export {
   checkoutEntryReader,
   frameEntries,

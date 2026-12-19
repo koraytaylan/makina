@@ -9,10 +9,18 @@ import { type HostEnvironment, hostEnvironment } from "./hostEnvironment.ts"
 import { hashedInputs } from "./proofInputs.ts"
 import { executionPathVariables } from "./runShell.ts"
 import { withoutServiceSecrets } from "./serviceSecrets.ts"
+import {
+  type FileObserver,
+  type RegularFileHash,
+  SNAPSHOT_HASH_CONCURRENCY,
+} from "./snapshotEntries.ts"
 import type { Gate } from "./types.ts"
 
 /** Previous digests could omit directory aliases and paths beneath a symlink. */
 const DECLARED_INPUT_VERSION = 1
+
+/** Bound extra retained descriptor measurements. The rest use normal declared reads. */
+const MAX_OBSERVED_INPUTS = 100_000
 
 /**
  * The proof key's input digest: the declared input closure when the gate names
@@ -80,8 +88,9 @@ async function checkoutProofRead(
   gate: Gate,
   directory: string,
   signal?: AbortSignal,
+  onFile?: FileObserver,
 ): Promise<CheckoutProofRead> {
-  const snapshot = await checkoutSnapshot(directory, signal, "proof")
+  const snapshot = await checkoutSnapshot(directory, signal, "proof", onFile)
   return { digest: await checkoutDigestForSnapshot(gate, directory, snapshot), snapshot }
 }
 
@@ -115,13 +124,16 @@ async function inputDigest(gate: Gate, directory: string, signal?: AbortSignal):
 function sweepInputReader(directory: string, signal?: AbortSignal) {
   const files = new Map<string, Buffer>()
   const closures = new Map<string, Awaited<ReturnType<typeof hashedInputs>>>()
-  const read = async (gate: Gate): Promise<string> => {
+  const read = async (
+    gate: Gate,
+    observed?: ReadonlyMap<string, RegularFileHash>,
+  ): Promise<string> => {
     signal?.throwIfAborted()
     const patterns = gate.inputs ?? []
     const key = JSON.stringify(patterns)
     let hashed = closures.get(key)
     if (!hashed) {
-      hashed = await hashedInputs(patterns, directory, signal, files)
+      hashed = await hashedInputs(patterns, directory, signal, { files, observed })
       closures.set(key, hashed)
     }
     return digestEntries(gate, directory, hashed)
@@ -130,7 +142,34 @@ function sweepInputReader(directory: string, signal?: AbortSignal) {
     closures.clear()
     files.clear()
   }
-  return { read, clear }
+  // Retain only path names through the command. Its guard can supply new
+  // measurements of those paths, never an earlier digest or a glob expansion.
+  function afterCommand(gate: Gate): AfterCommandInputs | undefined {
+    const previous = closures.get(JSON.stringify(gate.inputs))
+    clear()
+    if (!previous || previous.length < SNAPSHOT_HASH_CONCURRENCY) {
+      return
+    }
+    const paths = new Set(previous.slice(0, MAX_OBSERVED_INPUTS).map(({ path }) => path))
+    const observed = new Map<string, RegularFileHash>()
+    const onFile: FileObserver = (path, measured) => {
+      if (paths.has(path)) {
+        observed.set(path, measured)
+      }
+    }
+    return {
+      onFile,
+      async read() {
+        paths.clear()
+        try {
+          return await read(gate, observed)
+        } finally {
+          observed.clear()
+        }
+      },
+    }
+  }
+  return { read, clear, afterCommand }
 }
 
 async function digestEntries(
@@ -155,5 +194,11 @@ async function digestEntries(
   return hash.digest("hex")
 }
 
-export type { CheckoutProofRead, ProofRead }
+/** Only the post-command guard feeds this reader, and only until the next possible write. */
+interface AfterCommandInputs {
+  onFile: FileObserver
+  read: () => Promise<string>
+}
+
+export type { AfterCommandInputs, CheckoutProofRead, ProofRead }
 export { checkoutProofRead, proofDigest, proofRead, sortedProcessEnvironment, sweepInputReader }

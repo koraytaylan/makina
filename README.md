@@ -2429,19 +2429,23 @@ Whole-checkout proofs still read every relevant file, even on cache hits.
 A scan hashes up to 32 files at a time. Whole-checkout scans process sorted
 paths in groups of 2,048 so completed file digests can be released as the
 scan advances. If a declared input cannot be read,
-the host cancels the other hashes in that scan. Overlapping declared inputs
-share file hashes during read-only lookups. A possible write ends that reuse,
-and acceptance reads the files again.
+the host cancels the other hashes in that scan. For broad declared inputs
+such as `src/**`, a checked sweep with read-only observers can use the file
+hashes from the checkout scan after each command. Makina expands the inputs
+again, verifies the matching files and reads ignored files separately.
+Overlapping read-only lookups share these hashes until a possible write.
+Acceptance reads the files again.
 Makina collects untracked paths in the same Git status call, so an existing
 proof for a checkout with untracked directories may need one fresh run.
 Declare `inputs` only when they cover every input that can affect the check.
 To measure the difference, run
 `bun test ./packages/core/test/verification.bench.ts` at the repository root.
 It runs five checks on 2,000, 20,000 and 100,000 tracked files plus 100
-untracked files. It compares declared inputs, whole-checkout inputs and shared
-setup, reporting scan stages, cache hits, elapsed time and gate command time
-per sweep. It also runs two independent 20,000-file checkouts concurrently
-and reports each checkout's time and the elapsed time for the pair.
+untracked files. It compares individual file inputs, `src/**`, whole-checkout
+inputs and shared setup. It reports scan stages, cache hits and elapsed time
+for each sweep and its commands. It also runs two independent 20,000-file
+checkouts concurrently and reports each checkout's time and the elapsed time
+for the pair.
 The benchmark checks scan stages and cache hits on every sweep. It also
 measures how many promises the worker pool retains near the end of a
 synthetic 100,000-item scan.

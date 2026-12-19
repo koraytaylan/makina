@@ -12,12 +12,14 @@ import {
   storeProof,
 } from "./proofCache.ts"
 import {
+  type AfterCommandInputs,
   type CheckoutProofRead,
   checkoutProofRead,
   type ProofRead,
   proofDigest,
   proofRead,
 } from "./proofDigest.ts"
+import type { FileObserver } from "./snapshotEntries.ts"
 import type { Gate } from "./types.ts"
 import { settledProof, verificationRegistry, waitForProof } from "./verificationRegistry.ts"
 
@@ -45,6 +47,7 @@ interface VerifiedGateOptions extends ProofOptions {
   onDigest?: (digest: string) => void
   onProofWait?: () => Promise<void> | void
   precomputedDigest?: string
+  afterInputs?: AfterCommandInputs
   onAfterSnapshot?: (snapshot: string) => void
 }
 
@@ -55,7 +58,8 @@ interface VerifiedGateOptions extends ProofOptions {
  */
 interface ProofCheckout {
   readonly before?: string
-  readonly read: () => Promise<CheckoutProofRead>
+  readonly read: (onFile?: FileObserver) => Promise<CheckoutProofRead>
+  readonly onAfterFile?: FileObserver
 }
 
 /**
@@ -139,16 +143,13 @@ async function verifiedGate(
   execute: (checkout: ProofCheckout) => Promise<VerifiedExecution>,
   options: VerifiedGateOptions = {},
 ): Promise<GateResult> {
-  const { precomputedDigest, precomputedSnapshot, onAfterSnapshot, ...proof } = options
+  const { precomputedDigest, precomputedSnapshot, onAfterSnapshot, afterInputs, ...proof } = options
   const { signal, checked = false } = proof
   signal?.throwIfAborted()
-  const read = () => checkoutProofRead(gate, directory, signal)
+  const read = (onFile?: FileObserver) => checkoutProofRead(gate, directory, signal, onFile)
   let keyed: ProofRead
   try {
-    keyed = await proofReadOnce(gate, directory, signal, {
-      digest: precomputedDigest,
-      snapshot: precomputedSnapshot,
-    })
+    keyed = await proofReadOnce(gate, directory, signal, { precomputedDigest, precomputedSnapshot })
   } catch (error) {
     if (signal?.aborted) {
       throw error
@@ -162,9 +163,10 @@ async function verifiedGate(
   const { digest, snapshot: before } = keyed
   proof.onDigest?.(digest)
   signal?.throwIfAborted()
-  const command = () => execute({ before, read })
+  const command = () => execute({ before, read, onAfterFile: afterInputs?.onFile })
+  const observed = { digest, signal, onAfterSnapshot, afterInputs }
   const run = (cacheKey?: string) =>
-    executeVerified(gate, directory, command, { digest, key: cacheKey, signal, onAfterSnapshot })
+    executeVerified(gate, directory, command, { ...observed, key: cacheKey })
   if (proof.bypassCache) {
     return run()
   }
@@ -208,12 +210,12 @@ async function proofReadOnce(
   gate: Gate,
   directory: string,
   signal: AbortSignal | undefined,
-  precomputed: { digest?: string; snapshot?: string },
+  { precomputedDigest, precomputedSnapshot }: VerifiedGateOptions,
 ): Promise<ProofRead> {
-  if (precomputed.digest === undefined) {
-    return await proofRead(gate, directory, signal, precomputed.snapshot)
+  if (precomputedDigest === undefined) {
+    return await proofRead(gate, directory, signal, precomputedSnapshot)
   }
-  return { digest: precomputed.digest, snapshot: precomputed.snapshot }
+  return { digest: precomputedDigest, snapshot: precomputedSnapshot }
 }
 
 /**
@@ -244,6 +246,7 @@ async function executeVerified(
     key?: string
     signal?: AbortSignal
     onAfterSnapshot?: (snapshot: string) => void
+    afterInputs?: AfterCommandInputs
   },
 ): Promise<GateResult> {
   const { digest, key, signal, onAfterSnapshot } = options
@@ -254,7 +257,7 @@ async function executeVerified(
   signal?.throwIfAborted()
   let change: string | undefined
   try {
-    if ((await digestAfter(gate, directory, execution, signal)) !== digest) {
+    if ((await digestAfter(gate, directory, execution, options)) !== digest) {
       change = INPUTS_CHANGED_MESSAGE
     }
   } catch (error) {
@@ -284,8 +287,11 @@ function digestAfter(
   gate: Gate,
   directory: string,
   execution: VerifiedExecution,
-  signal?: AbortSignal,
+  { signal, afterInputs }: VerifiedGateOptions,
 ): Promise<string> {
+  if (afterInputs && execution.after !== undefined) {
+    return afterInputs.read()
+  }
   if (!gate.inputs && execution.after !== undefined) {
     return Promise.resolve(execution.after.digest)
   }
