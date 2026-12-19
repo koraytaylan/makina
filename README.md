@@ -736,6 +736,10 @@ A mode waits for competing runs or open requests when required.
 Each host process shares dashboard listings across views and keeps the
 16 most recently used tracker selections. It retains only keys, shortened
 titles and links. Returning to an evicted selection requests a fresh listing.
+The dashboard and watch share validated records of completed tracker
+items. Each scan checks file identities, sizes and timestamps again.
+The watch reads active records afresh before taking action. Naming one
+item directly still reads just that item’s record.
 
 The Now view reads scope and status for quiet plans. It also reads task
 packets for proposals, unfinished runs and open task tabs. A refresh reports

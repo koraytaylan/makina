@@ -11,12 +11,8 @@ import { approvalBackoffScan, continueReady } from "./intakeApprove.ts"
 import { closeItem } from "./intakeClose.ts"
 import { type IntakeContext, nameOf, recordItem, tell } from "./intakeContext.ts"
 import { type PreparedItem, prepareCandidate } from "./intakeDependencies.ts"
-import {
-  intakeDirectory,
-  listIntakeRecords,
-  readIntakeRecord,
-  saveIntakeRecord,
-} from "./intakeRecord.ts"
+import type { IntakeQueue } from "./intakeHistory.ts"
+import { intakeDirectory, saveIntakeRecord, stepQueue } from "./intakeRecord.ts"
 import {
   type IntakeRecord,
   type IntakeRetry,
@@ -131,9 +127,8 @@ async function tryItem<T>(
 async function nextItem(
   context: IntakeContext,
   items: readonly WorkItem[],
-  records: readonly IntakeRecord[],
+  queue: IntakeQueue,
 ): Promise<{ prepared: PreparedItem; previous?: IntakeRecord } | undefined> {
-  const byKey = new Map(records.map((record) => [record.key, record]))
   const seen = new Set<string>()
   const hydrate = (candidate: WorkItem): Promise<WorkItem | undefined> => {
     if (context.source.withParts === undefined) {
@@ -142,14 +137,11 @@ async function nextItem(
     return context.source.withParts(candidate, context.signal)
   }
   const found = await findSequentially(items, async (candidate) => {
-    if (seen.has(candidate.key)) {
+    if (queue.taken.has(candidate.key) || seen.has(candidate.key)) {
       return
     }
     seen.add(candidate.key)
-    const previous = byKey.get(candidate.key)
-    if (previous !== undefined && previous.state !== "blocked" && previous.state !== "deferred") {
-      return
-    }
+    const previous = queue.retryable.get(candidate.key)
     return await tryItem(context, candidate, previous, async () => {
       const hydrated = await hydrate(candidate)
       context.signal.throwIfAborted()
@@ -164,29 +156,14 @@ async function nextItem(
   return found
 }
 
-async function stepRecords({ root, source, only }: IntakeContext): Promise<IntakeRecord[]> {
-  if (only === undefined) {
-    return await listIntakeRecords(root, source.target)
-  }
-  const record = await readIntakeRecord(root, source.target, only)
-  if (record === undefined) {
-    return []
-  }
-  return [record]
-}
-
 async function continueOrTake(
   context: IntakeContext,
-  records: readonly IntakeRecord[],
+  queue: IntakeQueue,
   waiting: IntakeRecord | undefined,
 ): Promise<IntakeStep | undefined> {
-  const pending = [
-    ...records.filter((record) => record.state === "ready"),
-    ...records.filter((record) => record.state === "planning"),
-  ]
   const approvalInBackoff = approvalBackoffScan(context)
   let refused: IntakeStep | undefined
-  const continued = await findSequentially(pending, async (record) => {
+  const continued = await findSequentially(queue.pending, async (record) => {
     const result = await tryItem(context, recordItem(record), record, async () => {
       const backoff = await approvalInBackoff(record)
       if (backoff !== undefined) {
@@ -219,7 +196,7 @@ async function continueOrTake(
   const items = (await source.items(signal, { includeParts, only, scan: cursor?.scan })).filter(
     (item) => only === undefined || item.key === only,
   )
-  const next = await nextItem(context, items, records)
+  const next = await nextItem(context, items, queue)
   context.signal.throwIfAborted()
   if (next !== undefined) {
     return await takeItem(context, next.prepared, next.previous)
@@ -234,8 +211,8 @@ async function continueOrTake(
 
 /** A refused close never takes another item's turn. Only an explicit retry skips the delay. */
 async function step(context: IntakeContext): Promise<IntakeStep> {
-  const records = await stepRecords(context)
-  const approved = records.filter((record) => record.state === "approved")
+  const queue = await stepQueue(context.root, context.source.target, context.only)
+  const { approved } = queue
   const finished = await completedItem(context, approved)
   context.signal.throwIfAborted()
   const retry = finished?.closeRetry
@@ -248,7 +225,7 @@ async function step(context: IntakeContext): Promise<IntakeStep> {
     return await closeItem(context, finished)
   }
   const waiting = finished ?? approved[0]
-  const work = await continueOrTake(context, records, waiting)
+  const work = await continueOrTake(context, queue, waiting)
   if (work !== undefined && work.kind !== "scanning") {
     return work
   }

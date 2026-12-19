@@ -1,5 +1,5 @@
 /** Read-only views of the intake records: their status for a display, and the item a plan came from. */
-import { listIntakeRecords } from "./intakeRecord.ts"
+import { listDashboardIntake, listIntakeRecords } from "./intakeRecord.ts"
 import type { IntakeRecord } from "./intakeRecordShape.ts"
 import { resolveTracker } from "./services.ts"
 import type { FactoryConfig } from "./types.ts"
@@ -33,7 +33,7 @@ async function intakeStatus(root: string, config: FactoryConfig): Promise<Intake
     return []
   }
   const { target } = await resolveTracker({ root, config }, config.source)
-  const records = await listIntakeRecords(root, target)
+  const records = await listDashboardIntake(root, target)
   return records.map(
     ({
       source,

@@ -7,11 +7,12 @@ import { type DashboardPlanPoll, loadDashboardPlan, loadDashboardPlans } from ".
 import { MAX_CACHED_DOCUMENTS } from "../src/dashboardFiles.ts"
 import type { DashboardPlan } from "../src/dashboardTypes.ts"
 import { PRIVATE_FILE_MODE, writeFileAtomic } from "../src/fsPath.ts"
+import { MAX_DASHBOARD_RECORDS } from "../src/intakeHistory.ts"
 import {
   intakeDirectory,
   intakeFileName,
   listDashboardIntake,
-  MAX_DASHBOARD_RECORDS,
+  listIntakeRecords,
 } from "../src/intakeRecord.ts"
 import { autoImplementTargets } from "../src/modeRuns.ts"
 import { loadNowViewInputs } from "../src/nowViewLoad.ts"
@@ -39,7 +40,7 @@ const SLUG = "0001-history"
 const CHECKPOINT_COUNT = 640
 const DOCUMENTS_PER_SUMMARY = 2
 const SUMMARY_PLAN_COUNT = 1200
-const LARGE_DASHBOARD_RECORD_COUNT = 2400
+const LARGE_DASHBOARD_RECORD_COUNT = MAX_DASHBOARD_RECORDS * 2
 const MAX_WARM_SUMMARY_READS = SUMMARY_PLAN_COUNT * DOCUMENTS_PER_SUMMARY - MAX_CACHED_DOCUMENTS + 1
 
 async function writeHistory(root: string): Promise<void> {
@@ -146,7 +147,7 @@ test("ordered dashboard scans beyond the summary cache reuse most unchanged docu
     }
   }))
 
-test("ordered intake scans beyond the dashboard cache reuse most unchanged records", () =>
+test("a settled history shares its snapshots with the scheduler without evicting active items", () =>
   withDashboardState(scratch, "intake-cache", async ({ root }) => {
     const directory = await intakeDirectory(root, JIRA, root)
     await mkdir(directory, { recursive: true })
@@ -158,7 +159,10 @@ test("ordered intake scans beyond the dashboard cache reuse most unchanged recor
         url: `https://example.atlassian.net/browse/${key}`,
         title: "Item title",
         digest: sha256Hex(key),
-        state: "planning",
+        state: "done",
+        ...(key === "item-999" && { state: "planning" }),
+        branch: "plans/item",
+        plans: [SLUG],
         attempts: 1,
       }
       return writeFileAtomic(join(directory, intakeFileName(key)), JSON.stringify(record), {
@@ -167,11 +171,20 @@ test("ordered intake scans beyond the dashboard cache reuse most unchanged recor
     })
     const first = await listDashboardIntake(root, JIRA, root)
     expect(first).toHaveLength(LARGE_DASHBOARD_RECORD_COUNT)
-    const second = await listDashboardIntake(root, JIRA, root)
-    expect(second).toHaveLength(first.length)
-    expect(second.filter((record, index) => record === first[index]).length).toBe(
-      MAX_DASHBOARD_RECORDS,
-    )
+    const opens = spyOn(fs, "open")
+    try {
+      const second = await listDashboardIntake(root, JIRA, root)
+      expect(second).toHaveLength(first.length)
+      expect(second.every((record, index) => record === first[index])).toBe(true)
+      expect(opens).not.toHaveBeenCalled()
+      const records = await listIntakeRecords(root, JIRA, root)
+      expect(records).toHaveLength(first.length)
+      expect(opens.mock.calls.map(([path]) => path)).toEqual([
+        join(directory, intakeFileName("item-999")),
+      ])
+    } finally {
+      opens.mockRestore()
+    }
   }))
 
 async function writeCheckpoints(root: string): Promise<void> {

@@ -11,11 +11,16 @@ import { readBoundedStateFile } from "./fsBoundedRead.ts"
 import {
   PRIVATE_DIRECTORY_MODE,
   PRIVATE_FILE_MODE,
-  statSignature,
   unlessMissing,
   writeFileAtomic,
 } from "./fsPath.ts"
-import { boundedCacheScan, reloadSafeRegistry } from "./hostRegistry.ts"
+import { reloadSafeRegistry } from "./hostRegistry.ts"
+import {
+  type DashboardRecord,
+  intakeHistory,
+  intakeQueue,
+  type ScanPurpose,
+} from "./intakeHistory.ts"
 import { type IntakeRecord, intakeRecordIssue, withPostedId } from "./intakeRecordShape.ts"
 import { parseJsonTextOrError } from "./jsonSpans.ts"
 import { createKeyedSerializer, type KeyedSerializer, mapBounded } from "./sequential.ts"
@@ -150,75 +155,71 @@ async function readIntakeRecord(
 }
 
 const INTAKE_READ_WIDTH = 32
-const MAX_DASHBOARD_RECORDS = 2048
-const MAX_CACHED_RECORD_BYTES = 4096
-const NS_PER_MS = 1_000_000
 
-type DashboardRecord = IntakeRecord & { readonly savedAt: number }
-
-async function listRecords<T>(
+/** Recheck every name and file signature, including settled items edited in place. */
+async function scanIntake(
   root: string,
   target: TrackerTarget,
   repository: string | undefined,
-  read: (directory: string, file: string, target: TrackerTarget) => Promise<T | undefined>,
-): Promise<T[]> {
+  purpose: ScanPurpose,
+) {
   const directory = await intakeDirectory(root, target, repository)
   const entries = await unlessMissing(readdir(directory), [])
   const files = entries
     .filter((entry) => entry.endsWith(INTAKE_RECORD_EXTENSION))
     .toSorted(compareCodeUnits)
-  const records = await mapBounded(files, INTAKE_READ_WIDTH, (file) =>
-    read(directory, file, target),
-  )
-  return records.filter((record): record is T => record !== undefined)
+  const history = intakeHistory(purpose)
+  const records = await mapBounded(files, INTAKE_READ_WIDTH, async (file) => {
+    const path = join(directory, file)
+    const info = await unlessMissing(lstat(path, { bigint: true }))
+    if (info === undefined) {
+      return
+    }
+    const cached = history.get(path, info)
+    if (cached !== undefined) {
+      return cached
+    }
+    const record = await readRecordFile(directory, file, target)
+    if (record !== undefined) {
+      return history.remember(path, info, record)
+    }
+  })
+  history.publish()
+  return records.filter((record) => record !== undefined)
 }
 
 /**
  * Every record of the source, in file-name order; a directory that does not exist holds none.
  * @throws {Error} Naming the first record that cannot be read or is invalid.
  */
-function listIntakeRecords(
+async function listIntakeRecords(
   root: string,
   target: TrackerTarget,
   repository?: string,
 ): Promise<IntakeRecord[]> {
-  return listRecords(root, target, repository, readRecordFile)
+  return (await scanIntake(root, target, repository, "records")).map(({ record }) => record)
 }
 
-/** Only the display path may reuse validated records. Keep large histories of comments out of the cache. */
+/** Named work always reads just its own record, even when it is settled. */
+async function stepQueue(root: string, target: TrackerTarget, only: string | undefined) {
+  if (only === undefined) {
+    const snapshots = await scanIntake(root, target, undefined, "step")
+    return intakeQueue(snapshots.map((snapshot) => snapshot.record))
+  }
+  const record = await readIntakeRecord(root, target, only)
+  if (record === undefined) {
+    return intakeQueue([])
+  }
+  return intakeQueue([record])
+}
+
+/** Display only. The save time never becomes a field of a record a step could write. */
 async function listDashboardIntake(
   root: string,
   target: TrackerTarget,
   repository?: string,
 ): Promise<DashboardRecord[]> {
-  const cache = boundedCacheScan<{ signature: string; record: DashboardRecord }>(
-    "dashboard.intakeScan",
-    MAX_DASHBOARD_RECORDS,
-  )
-  const records = await listRecords(root, target, repository, async (directory, file) => {
-    const path = join(directory, file)
-    const info = await unlessMissing(lstat(path, { bigint: true }))
-    if (info === undefined) {
-      return
-    }
-    const signature = statSignature(info)
-    const cached = cache.get(path)
-    if (info.isFile() && cached?.signature === signature) {
-      cache.keep(path, cached)
-      return cached.record
-    }
-    const value = await readRecordFile(directory, file, target)
-    if (value === undefined) {
-      return
-    }
-    const record = { ...value, savedAt: Number(info.mtimeNs) / NS_PER_MS }
-    if (info.isFile() && info.size <= MAX_CACHED_RECORD_BYTES) {
-      cache.keep(path, { signature, record })
-    }
-    return record
-  })
-  cache.publish()
-  return records
+  return (await scanIntake(root, target, repository, "display")).map(({ display }) => display)
 }
 
 /** The writes of {@link rememberPostedComment} in this process, one queue per record file. */
@@ -253,9 +254,9 @@ export {
   intakeFileName,
   listDashboardIntake,
   listIntakeRecords,
-  MAX_DASHBOARD_RECORDS,
   MAX_INTAKE_RECORD_BYTES,
   readIntakeRecord,
   rememberPostedComment,
   saveIntakeRecord,
+  stepQueue,
 }

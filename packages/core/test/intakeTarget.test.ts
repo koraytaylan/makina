@@ -1,22 +1,29 @@
 /** The tracker that owns a saved item, including where a remote selects its project. */
-import { expect, test } from "bun:test"
+import { describe, expect, spyOn, test } from "bun:test"
 import { mkdir, writeFile } from "node:fs/promises"
 import { dirname, join } from "node:path"
+import process from "node:process"
 import { loadDashboardWork } from "../src/dashboardWork.ts"
 import { gitOk } from "../src/git.ts"
 import { intakeStep } from "../src/intake.ts"
 import {
   intakeDirectory,
   intakeFileName,
+  listDashboardIntake,
+  listIntakeRecords,
   readIntakeRecord,
   saveIntakeRecord,
+  stepQueue,
 } from "../src/intakeRecord.ts"
+import { MAX_INTAKE_POSTED } from "../src/intakeRecordShape.ts"
 import { intakeStatus, planItem } from "../src/intakeStatus.ts"
 import { planFollowers } from "../src/planFollowers.ts"
 import { workSourceOf } from "../src/services.ts"
+import { sha256Hex } from "../src/sha256.ts"
 import { ROLLUP_COMPLETE } from "../src/statusRollup.ts"
 import { trackerTarget } from "../src/workSource.ts"
 import { parsedLines } from "./configRefusal.ts"
+import { withoutAccess } from "./dashboardFixtures.ts"
 import { withEnv } from "./env.ts"
 import { withFakeGithub } from "./fakeGithub.ts"
 import {
@@ -190,3 +197,85 @@ test.each([
     expect(await tracker(first)).not.toEqual(await tracker(second))
   },
 )
+
+test("the watch skips settled keys from immutable snapshots but refuses damaged history and notices a replacement", async () => {
+  await withFakeGithub(GITHUB, async (github) => {
+    const issue = admittedIssue(github, "Still listed")
+    const { root, inputs, reader } = await intakeHarness(github)
+    const record = approvedRecord(github, issue, PLAN)
+    const posted = Array.from({ length: MAX_INTAKE_POSTED }, (_, index) => String(index))
+    const done = { ...record, state: "completed" as const, posted, noted: [sha256Hex("note")] }
+    await saveIntakeRecord(root, done)
+    const [snapshot] = await listDashboardIntake(root, record)
+    expect(Object.isFrozen(snapshot)).toBe(true)
+    expect(Object.isFrozen(snapshot?.plans)).toBe(true)
+    const path = join(await intakeDirectory(root, record), intakeFileName(record.key))
+    const fs = await import("node:fs/promises")
+    const opens = spyOn(fs, "open")
+    try {
+      expect(await intakeStep(inputs)).toEqual({ kind: "idle" })
+      expect((await listDashboardIntake(root, record))[0]).toBe(snapshot)
+      expect(opens.mock.calls.some(([file]) => file === path)).toBe(false)
+    } finally {
+      opens.mockRestore()
+    }
+    expect(await listIntakeRecords(root, record)).toEqual([done])
+    const damage = JSON.stringify({ ...done, state: "corrupted" })
+    await writeFile(path, damage)
+    const reason = `invalid intake record ${path}: intake record.state is not one of`
+    await expect(intakeStep(inputs)).rejects.toThrow(reason)
+    await expect(listDashboardIntake(root, record)).rejects.toThrow(reason)
+    expect(await Bun.file(path).text()).toBe(damage)
+    expect(reader.requests).toEqual([])
+    expect(github.comments(issue)).toEqual([])
+    await saveIntakeRecord(root, record)
+    expect(await intakeStep(inputs)).toMatchObject({
+      kind: "in-progress",
+      item: { key: record.key },
+    })
+    expect((await listDashboardIntake(root, record))[0]?.state).toBe("approved")
+  })
+})
+
+test("a step keeps the approved, pending, blocked and deferred records whole and only keys for settled items", async () => {
+  await withFakeGithub(GITHUB, async (github) => {
+    const { root } = await intakeHarness(github)
+    const approved = approvedRecord(github, 1, PLAN)
+    const planning = { ...approved, key: "2", state: "planning" as const }
+    const ready = { ...approved, key: "3", state: "ready" as const }
+    const blocked = { ...approved, key: "4", state: "blocked" as const, cause: "blocked" }
+    const deferred = {
+      ...approved,
+      key: "5",
+      state: "deferred" as const,
+      partsRetry: { at: 1, failures: 1, cause: "later" },
+    }
+    const done = { ...approved, key: "6", state: "done" as const }
+    const all = [approved, planning, ready, blocked, deferred, done]
+    await Promise.all(all.map((record) => saveIntakeRecord(root, record)))
+    await listDashboardIntake(root, approved)
+    const queue = await stepQueue(root, approved, undefined)
+    expect(queue.approved).toEqual([approved])
+    expect(queue.pending).toEqual([ready, planning])
+    expect([...queue.retryable.values()]).toEqual([blocked, deferred])
+    expect([...queue.taken]).toEqual([approved.key, planning.key, ready.key, done.key])
+    expect(await listIntakeRecords(root, approved)).toEqual(all)
+  })
+})
+
+describe.skipIf(process.getuid?.() === 0)("intake file permissions", () => {
+  test("an unreadable settled record stops a warm step before the tracker is asked", async () => {
+    await withFakeGithub(GITHUB, async (github) => {
+      const { root, inputs } = await intakeHarness(github)
+      const done = { ...approvedRecord(github, 1, PLAN), state: "done" as const }
+      await saveIntakeRecord(root, done)
+      expect((await stepQueue(root, done, undefined)).taken.has(done.key)).toBe(true)
+      const path = join(await intakeDirectory(root, done), intakeFileName(done.key))
+      await withoutAccess([path], async () => {
+        await expect(intakeStep(inputs)).rejects.toThrow(`invalid intake record ${path}`)
+      })
+      expect(github.requests).toEqual([])
+      expect(await Bun.file(path).json()).toEqual(done)
+    })
+  })
+})
