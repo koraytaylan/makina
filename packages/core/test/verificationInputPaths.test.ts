@@ -126,6 +126,49 @@ test("overlapping declarations enumerate each glob and validate each file once p
   }
 })
 
+test("five distinct checks expand their common glob closure once per read interval", async () => {
+  const root = await sourceCheckout()
+  const reader = sweepInputReader(root)
+  const gates = ["a", "b", "c", "t", "z"].map((literal) => ({
+    name: literal,
+    command: "cat src/0",
+    inputs: ["src/**", literal],
+  }))
+  await mapSequentially(gates, (gate) => writeFile(join(root, gate.name), gate.name))
+  const expected = await mapSequentially(gates, (gate) => proofDigest(gate, root))
+  const expansions = spyOn(await import("../src/proofInputs.ts"), "hashedInputs")
+  try {
+    const read = async () => {
+      expect(await mapSequentially(gates, (gate) => reader.read(gate))).toEqual(expected)
+      expect(
+        expansions.mock.calls.filter(([patterns]) => patterns.includes("src/**")),
+      ).toHaveLength(1)
+    }
+    await read()
+    reader.clear()
+    expansions.mockClear()
+    await read()
+  } finally {
+    expansions.mockRestore()
+  }
+})
+
+test("mixed input ranges retain one-shot digest ordering and deduplication", async () => {
+  const root = await sourceCheckout()
+  const reader = sweepInputReader(root)
+  const inputs = [
+    ["src/**", "src/0"],
+    ["src/0*", "src"],
+    ["src/1*", "src/0", "src/2"],
+    ["missing/**", "src/0"],
+    ["src/**", "missing"],
+  ]
+  await mapSequentially(inputs, async (patterns) => {
+    const gate = { name: "check", command: "cat src/0", inputs: patterns }
+    expect(await reader.read(gate)).toBe(await proofDigest(gate, root))
+  })
+})
+
 test("five cached recursive checks read tracked, untracked and ignored inputs once per boundary", async () => {
   const root = await sourceCheckout()
   const checkout = await import("../src/checkoutSnapshot.ts")

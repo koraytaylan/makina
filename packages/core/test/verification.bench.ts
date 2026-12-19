@@ -131,7 +131,11 @@ async function measure(roots: string[], gates: Gate[], scope: string, tracked: n
               Math.round(stages.reduce((sum, s) => sum + Number(s[key]), 0)),
             ]),
           )
+          const inputEntries = reads.mock.calls
+            .filter(([type, root]) => type === "proof.inputs" && root === roots[index])
+            .reduce((count, call) => count + Number(call[3].entries), 0)
           const row = {
+            inputEntries,
             tracked,
             scope,
             checkouts,

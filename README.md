@@ -2470,7 +2470,10 @@ scan and the next input read. Acceptance expands the inputs afresh and
 shares those new hashes with its checkout scan. Each reuse checks file
 identity, mode, size and timestamps. Ignored inputs are read separately.
 Checks with overlapping inputs share matching glob expansions and regular
-file validation until a command can write. Acceptance starts fresh. Broad
+file validation until a command can write. When all glob matches sort before
+or after the literal inputs, checks also reuse the sorted, encoded matches.
+Acceptance reads the inputs afresh. The benchmark’s `inputEntries` counts
+paths processed across all lookups and revalidation reads in a sweep. Broad
 globs still require a directory walk and can cost more than a whole-checkout
 lookup. If the checkout covers all dependencies, omitting `inputs` avoids
 that extra walk. Include ignored dependencies explicitly when needed.

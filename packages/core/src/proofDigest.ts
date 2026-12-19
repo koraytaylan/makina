@@ -6,7 +6,12 @@ import { buildDirectory, executionVariables } from "./execution.ts"
 import { gateExecutionIdentity } from "./gateFingerprint.ts"
 import { withoutGitOverrides } from "./gitProcess.ts"
 import { type HostEnvironment, hostEnvironment } from "./hostEnvironment.ts"
-import { hashedInputs, type InputInventory, MAX_OBSERVED_INPUTS } from "./proofInputs.ts"
+import {
+  GLOB_METACHARACTER,
+  hashedInputs,
+  type InputInventory,
+  MAX_OBSERVED_INPUTS,
+} from "./proofInputs.ts"
 import { executionPathVariables } from "./runShell.ts"
 import { withoutServiceSecrets } from "./serviceSecrets.ts"
 import { SNAPSHOT_FRAME_WINDOW, SNAPSHOT_HASH_CONCURRENCY } from "./snapshotEntries.ts"
@@ -124,10 +129,8 @@ function sweepInputReader(directory: string, signal?: AbortSignal) {
     }
   }
   const inventory: InputInventory = { globs: new Map(), paths: 0, validated: new Map() }
-  const closures = new Map<string, ReturnType<typeof encodedInputs>>()
-  const read = async (gate: Gate): Promise<string> => {
-    signal?.throwIfAborted()
-    const patterns = gate.inputs ?? []
+  const closures = new Map<string, EncodedInputs>()
+  const closure = async (patterns: string[]) => {
     const key = JSON.stringify(patterns)
     let hashed = closures.get(key)
     if (!hashed) {
@@ -136,9 +139,21 @@ function sweepInputReader(directory: string, signal?: AbortSignal) {
       )
       closures.set(key, hashed)
     }
-    return digestEntries(gate, directory, hashed.chunks)
+    return hashed
+  }
+  let previous: { gate: Gate; parts: EncodedInputs[] } | undefined
+  const read = async (gate: Gate): Promise<string> => {
+    signal?.throwIfAborted()
+    const parts = await inputParts(gate.inputs ?? [], closure)
+    previous = { gate, parts }
+    return digestEntries(
+      gate,
+      directory,
+      parts.flatMap((part) => part.chunks),
+    )
   }
   function clear(): void {
+    previous = undefined
     closures.clear()
     observed.clear()
     inventory.globs.clear()
@@ -148,12 +163,16 @@ function sweepInputReader(directory: string, signal?: AbortSignal) {
   // Retain only path names through the command. Its guard can supply new
   // measurements of those paths, never an earlier digest or a glob expansion.
   function afterCommand(gate: Gate): AfterCommandInputs | undefined {
-    const previous = closures.get(JSON.stringify(gate.inputs))
+    const last = previous
     clear()
-    if (!previous || previous.paths.length < SNAPSHOT_HASH_CONCURRENCY) {
+    if (last?.gate !== gate) {
       return
     }
-    const paths = new Set(previous.paths)
+    const { parts } = last
+    if (parts.reduce((count, part) => count + part.paths.length, 0) < SNAPSHOT_HASH_CONCURRENCY) {
+      return
+    }
+    const paths = new Set(parts.flatMap((part) => part.paths).slice(0, MAX_OBSERVED_INPUTS))
     return {
       onFile(path, measured) {
         if (paths.has(path)) {
@@ -164,6 +183,27 @@ function sweepInputReader(directory: string, signal?: AbortSignal) {
     }
   }
   return { read, clear, afterCommand, observed, onFile }
+}
+
+type EncodedInputs = ReturnType<typeof encodedInputs>
+
+/** Disjoint sorted ranges concatenate byte-for-byte. Interleaved ranges need the full sorted union. */
+async function inputParts(
+  patterns: string[],
+  closure: (patterns: string[]) => Promise<EncodedInputs>,
+): Promise<EncodedInputs[]> {
+  const globs = patterns.filter((pattern) => GLOB_METACHARACTER.test(pattern))
+  if (globs.length > 0 && globs.length < patterns.length) {
+    const common = await closure(globs)
+    const extra = await closure(patterns.filter((pattern) => !GLOB_METACHARACTER.test(pattern)))
+    if (common.last === undefined || extra.first === undefined || common.last < extra.first) {
+      return [common, extra]
+    }
+    if (extra.last !== undefined && common.first !== undefined && extra.last < common.first) {
+      return [extra, common]
+    }
+  }
+  return [await closure(patterns)]
 }
 
 /** Serialize a closure once, preserving the exact bytes of previously saved proof keys. */
@@ -183,7 +223,7 @@ function encodedInputs(entries: Awaited<ReturnType<typeof hashedInputs>>) {
     }
     chunks.push(new Uint8Array(sink.end()))
   }
-  return { paths, chunks }
+  return { paths, chunks, first: entries[0]?.path, last: entries.at(-1)?.path }
 }
 
 async function digestEntries(gate: Gate, directory: string, chunks: Uint8Array[]): Promise<string> {
