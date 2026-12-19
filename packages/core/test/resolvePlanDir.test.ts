@@ -7,6 +7,18 @@ import { scratchDirectories } from "./execution.ts"
 
 const scratch = scratchDirectories("makina-resolution-")
 
+test("a bare published slug wins over a same-named checkout directory, but an explicit path stays literal", async () => {
+  const root = await scratch()
+  const slug = "0001-a"
+  const published = join(root, "docs/plans", slug)
+  const local = join(root, slug)
+  await mkdir(local)
+  expect(await resolvePlanDir(root, slug)).toBe(local)
+  await mkdir(published, { recursive: true })
+  expect(await resolvePlanDir(root, slug)).toBe(published)
+  expect(await resolvePlanDir(root, `./${slug}`)).toBe(local)
+})
+
 test("plan resolution refuses external paths and symlink escapes", async () => {
   const base = await scratch()
   const root = join(base, "repo")

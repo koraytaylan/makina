@@ -36,6 +36,7 @@ function namesNoDirectory(error: unknown): boolean {
 
 /**
  * Resolve a path, slug, or decimal number to a canonical plan directory.
+ * A bare slug prefers its published record. An explicit path wins as written.
  * A number matches the `NNNN-slug` plan directory under docs/plans with the
  * same numeric value, so `1`, `0001` and `00001` are equivalent.
  * Refuse the repository root and paths escaping it, including through symlinks.
@@ -44,13 +45,16 @@ function namesNoDirectory(error: unknown): boolean {
  */
 async function resolvePlanDir(root: string, arg: string): Promise<string> {
   const direct = resolve(root, arg)
-  const directMatch = await tryDirectory(direct)
-  if (directMatch) {
-    return containedPlan(root, directMatch)
+  const published = planDirPath(root, arg)
+  let first = direct
+  let fallback = published
+  if (planDirectoryPattern.test(arg)) {
+    first = published
+    fallback = direct
   }
-  const planMatch = await tryDirectory(planDirPath(root, arg))
-  if (planMatch) {
-    return containedPlan(root, planMatch)
+  const match = (await tryDirectory(first)) ?? (await tryDirectory(fallback))
+  if (match) {
+    return containedPlan(root, match)
   }
   const decimal = decimalArgumentPattern.test(arg)
   let numbered: string | undefined
