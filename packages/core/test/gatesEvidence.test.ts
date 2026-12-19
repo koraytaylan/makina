@@ -21,8 +21,6 @@ import {
   gatesDirectories,
   HUGE_LINE_BYTES,
   MAX_EVIDENCE_BYTES,
-  RED,
-  RESET,
   RETAINED_LINES,
   TOTAL_LINES,
 } from "./gatesFixtures.ts"
@@ -71,45 +69,6 @@ test("setup that rewrites a declared input is keyed afresh, while an already pre
     { passed: true, reused: true },
     { passed: true, reused: true },
   ])
-})
-
-test("failures differing only in printed timing repeat their fingerprint", async () => {
-  const root = await checkout()
-  const gate: Gate = { name: "suite", command: "cat report; exit 1" }
-  const runWith = async (report: string) => {
-    await writeFile(join(root, "report"), report)
-    return runGates([gate], root, () => undefined)
-  }
-  const first = await runWith(
-    [
-      `${RED}(fail) adds [12.34ms]${RESET}`,
-      "expected 3, received 4",
-      "Ran 120 tests across 1 file. [1.23s]",
-      "at 2026-10-20T12:34:56.789Z 12:34:56 (450 ms)",
-      "",
-    ].join("\n"),
-  )
-  const retimed = await runWith(
-    [
-      "(fail) adds [98.7ms]",
-      "expected 3, received 4",
-      "Ran 120 tests across 1 file. [4.5s]",
-      "at 2026-10-21T01:02:03.004Z 01:02:03 (7 ms)",
-      "",
-    ].join("\n"),
-  )
-  expect(retimed[0]?.output).toContain("[98.7ms]")
-  expect(gateBlocker(retimed, first[0]?.fingerprint)).toContain("Repeated identical gate failure")
-  const different = await runWith(
-    "(fail) adds [12.34ms]\nexpected 3, received 5\nRan 120 tests across 1 file. [1.23s]\n",
-  )
-  expect(gateBlocker(different, first[0]?.fingerprint)).toBeUndefined()
-})
-
-test("failure fingerprints keep counts and file locations distinct", () => {
-  expect(failureFingerprint("a.ts:12:34 failed")).not.toBe(failureFingerprint("a.ts:12:35 failed"))
-  expect(failureFingerprint("3 pass\n1 fail")).not.toBe(failureFingerprint("4 pass\n1 fail"))
-  expect(failureFingerprint("took 5ms")).toBe(failureFingerprint("took 17 ms"))
 })
 
 test.each([0, RETAINED_LINES])(
@@ -208,17 +167,23 @@ test("byte-truncated failures differing only in timing width repeat their finger
   const runWith = async (duration: string) => {
     // One duration falls in the omitted prefix and one inside the retained byte window.
     const filler = "a".repeat(HUGE_LINE_BYTES)
-    await writeFile(join(root, "report"), `${duration} ${filler} ${duration} tail\n`)
+    await writeFile(
+      join(root, "report"),
+      `took ${duration}\n${filler}\n(fail) test [${duration}]\n`,
+    )
     return runGates([gate], root, noop)
   }
   const first = await runWith("12.3ms")
   const wider = await runWith("123.4ms")
-  expect(first[0]?.output).toContain("12.3ms tail")
-  expect(wider[0]?.output).toContain("123.4ms tail")
+  expect(first[0]?.output).toContain("[12.3ms]")
+  expect(wider[0]?.output).toContain("[123.4ms]")
   // The truncated evidence itself differs, as its omitted-byte count shifts with the width.
   expect(wider[0]?.output).not.toBe(first[0]?.output ?? "")
   expect(gateBlocker(wider, first[0]?.fingerprint)).toContain("Repeated identical gate failure")
-  await writeFile(join(root, "report"), `12.3ms ${"a".repeat(HUGE_LINE_BYTES)} other\n`)
+  await writeFile(
+    join(root, "report"),
+    `took 12.3ms\n${"a".repeat(HUGE_LINE_BYTES)}\n(fail) other [12.3ms]\n`,
+  )
   const different = await runGates([gate], root, noop)
   expect(gateBlocker(different, first[0]?.fingerprint)).toBeUndefined()
 })

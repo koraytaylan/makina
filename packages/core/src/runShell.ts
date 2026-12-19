@@ -77,13 +77,15 @@ interface ShellCommandOptions {
   readonly timeoutMs?: number
   /** Each decoded chunk of stdout or stderr as it arrives; display only, never a result. */
   readonly onOutput?: (text: string) => void
+  /** The host-allocated scratch path for this command, for internal evidence identity. */
+  readonly onScratch?: (path: string) => void
 }
 
 /** {@link runShell} with its options as one object, so a live observer can be passed. */
 async function runShellWith(
   workdir: string,
   command: string,
-  { signal, timeoutMs = DEFAULT_GATE_TIMEOUT_MS, onOutput }: ShellCommandOptions = {},
+  { signal, timeoutMs = DEFAULT_GATE_TIMEOUT_MS, onOutput, onScratch }: ShellCommandOptions = {},
 ): Promise<ShellResult> {
   if (signal?.aborted) {
     return { code: INTERRUPTED_EXIT_CODE, output: "gate interrupted" }
@@ -93,6 +95,7 @@ async function runShellWith(
   }
   const environment = await executionEnvironment(workdir)
   try {
+    onScratch?.(environment.scratch)
     const variables = { ...environment.variables, ...(await executionPathVariables()) }
     if (signal?.aborted) {
       return { code: INTERRUPTED_EXIT_CODE, output: "gate interrupted" }

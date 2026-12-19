@@ -362,7 +362,11 @@ keeps everything it already read, for an in-place correction
 (`caps.gate_corrections`, default three) before it spends a fresh retry. A
 session lost during that correction restarts the implementation in a fresh
 session within the task's session recovery budget, and neither it nor a stop
-counts as a correction. Every
+counts as a correction. When comparing failures after a correction, the
+host ignores recognizable runner timings and the temporary directory it
+allocated for that command. A change in an assertion such as `received 2s`
+to `received 25s` counts as a different failure. The displayed evidence
+keeps the original output within the usual limits. Every
 failure in that sweep is charged to the task: the task tier is the task's own
 contract, so a gate that was already red before the task is a plan-level fact
 the plan's repo-wide gates record at the plan tier, not a task finding. Proof

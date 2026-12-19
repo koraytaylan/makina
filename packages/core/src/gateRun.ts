@@ -37,15 +37,23 @@ async function runGate(
     onRun?.()
     log(`gate '${gate.name}': started in ${worktree}`)
     const started = Date.now()
+    let scratch: string | undefined
     const result = await runShellWith(worktree, gate.command, {
       signal,
       timeoutMs: gate.timeoutMs,
       onOutput,
+      onScratch: (path) => {
+        scratch = path
+      },
     })
     // runShell reports cancellation as exit 130; it must not consume retries or fail a task.
     signal?.throwIfAborted()
     const header = `gate '${gate.name}' (${gate.command}) -> exit ${result.code}`
-    const basis = [header, result.output].filter(Boolean).join("\n")
+    let diagnostic = result.output
+    if (scratch) {
+      diagnostic = diagnostic.replaceAll(scratch, "<scratch>")
+    }
+    const basis = [header, diagnostic].filter(Boolean).join("\n")
     const detail = byteBounded(headAndTailLines(result.output))
     const passed = result.code === 0
     const evidence = {

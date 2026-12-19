@@ -23,8 +23,9 @@ function gateExecutionIdentity(gate: Gate): GateExecutionIdentity {
 /**
  * One gate execution: its published evidence plus `basis`, the host-internal text its
  * failure identity derives from: the gate header and the runner's bounded capture,
- * plus any violation the gate layer appended. Fingerprints use that text before
- * the presentation limits omit lines or bytes. `basis` is never published or cached.
+ * plus any violation the gate layer appended, with its private scratch path normalized.
+ * Fingerprints use that text before the presentation limits omit lines or bytes.
+ * `basis` is never published or cached.
  */
 interface GateExecution {
   result: GateResult
@@ -56,25 +57,29 @@ const ANSI_ESCAPE_PATTERN = new RegExp(
   `${String.fromCodePoint(ESCAPE_CODE_POINT)}\\[[0-9;?]*[ -/]*[@-~]`,
   "gu",
 )
-/** ISO-8601 date-times such as `2026-10-20T12:34:56.789Z` or `2026-10-20 12:34`. */
+/** Explicit ISO-8601 log timestamps, including bracketed log prefixes. */
 const ISO_TIMESTAMP_PATTERN =
-  /\b\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}(?::\d{2}(?:[.,]\d+)?)?(?:Z|[+-]\d{2}:?\d{2})?/gu
-/** Wall-clock times such as `12:34:56.789`, excluding `file:line:column` locations. */
-const CLOCK_TIME_PATTERN = /(?<![\d:])\d{1,2}:\d{2}:\d{2}(?:[.,]\d+)?(?![\d:])/gu
-/** Elapsed durations such as bun's `[12.34ms]`, `1.23s` or `(450 ms)`. */
-const DURATION_PATTERN = /\b\d+(?:\.\d+)? ?(?:ns|µs|μs|us|ms|min|s|m)\b/gu
+  /^(?<prefix>at |\[)\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}(?::\d{2}(?:[.,]\d+)?)?(?:Z|[+-]\d{2}:?\d{2})?(?=[ \t\]]|$)/gmu
+/** Wall-clock log prefixes, excluding `file:line:column` locations and assertion values. */
+const CLOCK_TIME_PATTERN =
+  /^(?<prefix>at (?:<timestamp> )?|\[)\d{1,2}:\d{2}:\d{2}(?:[.,]\d+)?(?=[ \t\]]|$)/gmu
+/** Recognizable timing diagnostics: Bun tests/summary, Cargo summary/build, or explicit elapsed lines. */
+const DURATION_PATTERN =
+  /^(?<prefix>\((?:pass|fail|skip)\) .+ \[|Ran \d+ tests? across \d+ files?\. \[|took |test result: .+ finished in |[ \t]*Finished .+ in |(?:at )?<timestamp> <time> \()\d+(?:\.\d+)? ?(?:ns|µs|μs|us|ms|min|s|m)(?<suffix>[\])]?)(?=\r?$)/gmu
 
 /**
- * Identify a failure independently of elapsed-time diagnostics: the hash covers the
- * output with ANSI escapes removed and only timestamps and durations replaced, so an
- * unchanged failure repeats its fingerprint while different assertions stay distinct.
+ * Normalize recognizable timing diagnostics and invisible terminal escapes, preserving
+ * the rest of the gate's diagnostic text, including time values used in assertions.
  */
 function failureFingerprint(output: string): string {
   const normalized = output
     .replace(ANSI_ESCAPE_PATTERN, "")
-    .replace(ISO_TIMESTAMP_PATTERN, "<timestamp>")
-    .replace(CLOCK_TIME_PATTERN, "<time>")
-    .replace(DURATION_PATTERN, "<duration>")
+    .replace(ISO_TIMESTAMP_PATTERN, (_, prefix: string) => `${prefix}<timestamp>`)
+    .replace(CLOCK_TIME_PATTERN, (_, prefix: string) => `${prefix}<time>`)
+    .replace(
+      DURATION_PATTERN,
+      (_, prefix: string, suffix: string) => `${prefix}<duration>${suffix}`,
+    )
   return sha256Hex(normalized)
 }
 

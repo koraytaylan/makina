@@ -9,7 +9,7 @@ const MAX_GATE_OUTPUT_BYTES = 65_536
 
 /**
  * Gate evidence: `output` shows bounded diagnostics, while a failure's `fingerprint`
- * hashes the runner's capture with timestamps and durations normalized.
+ * hashes the runner's capture with timing diagnostics and its host scratch path normalized.
  */
 interface GateResult {
   passed: boolean
