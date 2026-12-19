@@ -287,7 +287,10 @@ The commit that publishes a legacy draft runs no Git hook of the repository.
 
 1. The host selects dependency-ready tasks, bounded by the configured
    `concurrency`. The invoking chat starts the run and stays free for steering;
-   it drives nothing.
+   it drives nothing. Independent tasks can continue after a task fails its
+   checks or review. If a worker throws an unexpected error, the host stops
+   assigning work, interrupts the other workers and waits for cleanup before
+   reporting the original error. Landed work stays on the plan branch.
 2. For each task the host itself advances the stages: scripted setup, develop,
    the task's gates, independent review, landing and scripted teardown, with the
    retry, recovery and merge budgets described below. No model session stands

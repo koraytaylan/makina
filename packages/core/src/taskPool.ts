@@ -1,6 +1,6 @@
 import type { Checkpoint } from "./checkpointTypes.ts"
-import { settleAll } from "./dispose.ts"
-import { runStopRequested } from "./factoryStop.ts"
+import { errorMessage } from "./errorMessage.ts"
+import { isStopFallout, runStopRequested } from "./factoryStop.ts"
 import type { FactoryDeps, TaskOutcome, TaskPoolContext, TaskPoolState } from "./factoryTypes.ts"
 import { type LiveTaskRetryOutcome, registerLiveTaskRetry } from "./liveTaskRetry.ts"
 import type { ConcurrencyScaler } from "./loadScaling.ts"
@@ -59,10 +59,9 @@ function landedCount(runnable: readonly Task[], isDone: (task: Task) => boolean)
 }
 
 /**
- * Bound worker count and await every worker's settlement before reporting
- * aggregate failures. The caller persists the failed (or stopped) phase with
- * its actual cause, so no causeless failed checkpoint is ever published here.
- * While the workers claim tasks, a person may retry a failed one in this run.
+ * A judged failure leaves independent tasks runnable. A thrown worker fault closes the pool,
+ * interrupts its siblings and propagates unchanged once they drain. The run's own signal stays
+ * independent so the factory records the fault unless a stop was also requested.
  */
 async function runTaskWorkers(deps: FactoryDeps, context: TaskPoolContext): Promise<void> {
   const { config } = deps
@@ -71,17 +70,33 @@ async function runTaskWorkers(deps: FactoryDeps, context: TaskPoolContext): Prom
     reportTaskStage(deps, task.id, "queued")
   }
   pool.workers = Math.min(config.concurrency, pool.queue.length)
+  const siblings = new AbortController()
+  const signal = (deps.signal && AbortSignal.any([deps.signal, siblings.signal])) || siblings.signal
+  const workerDeps = { ...deps, signal }
+  let failure: { error: unknown } | undefined
+  const fail = (error: unknown): void => {
+    if (!failure) {
+      failure = { error }
+      siblings.abort(new Error(`a task worker failed: ${errorMessage(error)}`, { cause: error }))
+      wakeWorkers(pool)
+    } else if (!isStopFallout(error, signal)) {
+      deps.log(`another task worker failed while draining: ${errorMessage(error)}`)
+    }
+  }
   const unregister = await registerLiveTaskRetry(deps.root, deps.plan.slug, (taskId) =>
-    retryFailedTask(deps, context, taskId),
+    retryFailedTask(workerDeps, context, taskId),
   )
   try {
-    await using notices = workerMilestones(deps.signal, (warning) =>
+    await using notices = workerMilestones(signal, (warning) =>
       recordActivityWarning(deps.api, deps.invokingSessionID, warning),
     )
     const workers = Array.from({ length: pool.workers }, () =>
-      runTaskWorker(deps, context, notices.during),
+      runTaskWorker(workerDeps, context, notices.during, fail),
     )
-    await settleAll(workers, "factory workers failed")
+    await Promise.all(workers)
+    if (failure) {
+      throw failure.error
+    }
   } finally {
     unregister()
   }
@@ -122,7 +137,7 @@ async function retryFailedTask(
       return { refused }
     }
   }
-  if ((await runStopRequested(deps)) || pool.workers === 0) {
+  if ((await runStopRequested(deps)) || deps.signal?.aborted || pool.workers === 0) {
     return "not-live"
   }
   const failedAt = pool.failed.indexOf(taskId)
@@ -134,10 +149,14 @@ async function retryFailedTask(
   pool.queue.push(task)
   reportTaskStage(deps, taskId, "queued")
   deps.log(`task ${taskId}: retry requested; queued again with a fresh budget`)
+  wakeWorkers(pool)
+  return "retried"
+}
+
+function wakeWorkers(pool: TaskPoolState): void {
   for (const wake of pool.wakeups.splice(0)) {
     wake()
   }
-  return "retried"
 }
 
 /**
@@ -146,44 +165,31 @@ async function retryFailedTask(
  * worker counted is always claimed by one. A worker waits while the machine's load keeps the pool
  * below the bound it may run at.
  */
-async function runTaskWorker(
+function runTaskWorker(
   deps: FactoryDeps,
   context: TaskPoolContext,
   during: ReturnType<typeof workerMilestones>["during"],
+  fail: (error: unknown) => void,
 ): Promise<void> {
   const { pool, contract, scaler } = context
-  let counted = true
-  const leave = (): void => {
-    if (counted) {
-      counted = false
-      pool.workers -= 1
-    }
-  }
-  try {
-    // A worker must recheck the stop flag before claiming each task.
-    await repeatSequentially(async () => {
-      if (await runStopRequested(deps)) {
-        leave()
+  return repeatSequentially(async () => {
+    try {
+      // Cancellation can arrive during the asynchronous stop-marker read.
+      if ((await runStopRequested(deps)) || deps.signal?.aborted) {
+        pool.workers -= 1
         return
       }
       const outcome = claimOutcome(pool, scaler, contract)
       if (outcome.kind === "idle") {
         if (pool.active === 0) {
-          leave()
+          pool.workers -= 1
           return
         }
         await waitForTaskCompletion(pool)
         return REPEAT
       }
       if (outcome.kind === "bound") {
-        // The bound is reached: wait for a task to finish or for the machine's load to change.
-        const note = scaler.holdNote()
-        if (pool.holding !== note) {
-          pool.holding = note
-          reportTaskStage(deps, outcome.task.id, "queued", { note })
-          await during(outcome.task.id, () => pool.onHold?.(pool.queue.length, pool.active, note))
-        }
-        await waitForLoadWindow(pool)
+        await holdTask(deps, { ...context, task: outcome.task }, during)
         return REPEAT
       }
       pool.holding = undefined
@@ -191,10 +197,28 @@ async function runTaskWorker(
       pool.queue.splice(pool.queue.indexOf(task), 1)
       pool.active += 1
       await executePoolTask(deps, { ...context, task }, during)
+      wakeWorkers(pool)
       return REPEAT
-    })
-  } finally {
-    leave()
+    } catch (error) {
+      pool.workers -= 1
+      fail(error)
+    }
+  })
+}
+
+async function holdTask(
+  deps: FactoryDeps,
+  { pool, scaler, task }: ClaimedTask,
+  during: ReturnType<typeof workerMilestones>["during"],
+): Promise<void> {
+  const note = scaler.holdNote()
+  if (pool.holding !== note) {
+    pool.holding = note
+    reportTaskStage(deps, task.id, "queued", { note })
+    await during(task.id, () => pool.onHold?.(pool.queue.length, pool.active, note))
+  }
+  if (!deps.signal?.aborted) {
+    await waitForLoadWindow(pool)
   }
 }
 
@@ -233,7 +257,7 @@ function waitForLoadWindow(pool: TaskPoolState): Promise<void> {
   })
 }
 
-/** Always decrement active work and wake blocked workers, including after task execution throws. */
+/** Release the slot even on a throw. Only the pool may wake waiters once it has closed claims. */
 async function executePoolTask(
   deps: FactoryDeps,
   context: ClaimedTask,
@@ -245,9 +269,6 @@ async function executePoolTask(
     }
   } finally {
     context.pool.active -= 1
-    for (const wake of context.pool.wakeups.splice(0)) {
-      wake()
-    }
   }
 }
 

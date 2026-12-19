@@ -1,11 +1,14 @@
-import { afterEach, expect, test } from "bun:test"
+import { afterEach, expect, spyOn, test } from "bun:test"
 import { INVOKING_SESSION_ID_KEY } from "../src/externalKeys.ts"
 import type { FactoryDeps, TaskPoolContext } from "../src/factoryTypes.ts"
-import { runTaskWorkers } from "../src/taskPool.ts"
+import { retryLiveTask } from "../src/liveTaskRetry.ts"
+import { createSerializer } from "../src/sequential.ts"
+import { createTaskPool, runTaskWorkers } from "../src/taskPool.ts"
 import { MAX_TASK_RETRIES } from "../src/taskRetryHistory.ts"
 import { requestTaskRetry } from "../src/taskRetryRequest.ts"
+import { baseCheckpoint } from "./checkpointFixtures.ts"
 import { initTestRepository, removeFixtures, scratchDirectories } from "./execution.ts"
-import { taskFixture } from "./planFixture.ts"
+import { architectScopeDeps, taskFixture } from "./planFixture.ts"
 import { within } from "./timing.ts"
 
 const scratch = scratchDirectories("makina-task-pool-hold-")
@@ -13,6 +16,64 @@ const directories: string[] = []
 afterEach(() => removeFixtures(directories.splice(0)))
 
 const HOLD_GUARD_MS = 5000
+const runner = await import("../src/taskRun.ts")
+
+test("the first worker exception cancels and drains its sibling and closes claims and live retries", async () => {
+  const root = await scratch()
+  directories.push(root)
+  const checkpoint = baseCheckpoint(root)
+  const parent = new AbortController()
+  const logs: string[] = []
+  const deps = architectScopeDeps({
+    root,
+    slug: checkpoint.slug,
+    relPath: checkpoint.planDir,
+    signal: parent.signal,
+    logs,
+    api: {} as FactoryDeps["api"],
+  })
+  const workers = 2
+  deps.config.concurrency = workers
+  const plan = {
+    ...deps.plan,
+    tasks: ["active", "crash", "waiting"].map((id) => taskFixture({ id })),
+  }
+  const pool = createTaskPool(plan, checkpoint)
+  const context = {
+    pool,
+    checkpoint,
+    serialized: createSerializer(),
+    contract: { plan },
+    scaler: { allows: () => true, target: () => workers, holdNote: () => "" },
+  }
+  const crash = new Error("checkout registration failed")
+  const claims: string[] = []
+  const aborted = Promise.withResolvers<void>()
+  let retry: unknown
+  const run = spyOn(runner, "runTask").mockImplementation(async ({ signal }, { task }) => {
+    claims.push(task.id)
+    if (task.id === "crash") {
+      throw crash
+    }
+    signal?.addEventListener("abort", () => aborted.resolve(), { once: true })
+    await within(aborted.promise, "worker cancellation", HOLD_GUARD_MS)
+    retry = await retryLiveTask(root, checkpoint.slug, "waiting")
+    throw new Error("sibling cleanup failed")
+  })
+  try {
+    await expect(within(runTaskWorkers({ ...deps, plan }, context), "pool drain")).rejects.toBe(
+      crash,
+    )
+  } finally {
+    run.mockRestore()
+  }
+  expect(retry).toBe("not-live")
+  expect(logs).toContainEqual(expect.stringContaining("sibling cleanup failed"))
+  expect(claims).toEqual(["active", "crash"])
+  expect(pool.queue.map(({ id }) => id)).toEqual(["waiting"])
+  expect(pool).toMatchObject({ active: 0, workers: 0, wakeups: [], failed: [] })
+  expect(parent.signal.aborted).toBe(false)
+})
 
 test("a load bound that holds queued tasks back is announced once, then the queue drains", async () => {
   const queued = taskFixture({ id: "held-task" })
