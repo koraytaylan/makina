@@ -83,8 +83,8 @@ async function sweep(root: string, gates: Gate[], signal: AbortSignal) {
     signal,
     rejectCheckoutChanges: true,
     readOnlyObservers: true,
-    beforePass: async () => {
-      const baseline = await checkoutSnapshot(root, signal, "task baseline")
+    beforePass: async (onFile) => {
+      const baseline = await checkoutSnapshot(root, signal, "task baseline", { onFile })
       baselineMs = Math.round(performance.now() - started)
       return baseline
     },

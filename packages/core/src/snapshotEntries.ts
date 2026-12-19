@@ -8,6 +8,12 @@ import { BOUNDED_READ_FLAGS, READ_DESCRIPTOR, readSizedBytes } from "./fsBounded
 import { isAbsentPathError, lstatIfPresent, unlessAbsent } from "./fsPath.ts"
 import { mapBounded, REPEAT, repeatSequentially } from "./sequential.ts"
 import { sha256Hex } from "./sha256.ts"
+import {
+  type FileMeasurements,
+  type FileObserver,
+  matchingFile,
+  type RegularFileHash,
+} from "./snapshotMeasurements.ts"
 
 const READ_CHUNK_BYTES = 65_536
 const SNAPSHOT_HASH_CONCURRENCY = 32
@@ -19,7 +25,7 @@ const OPEN_DESCRIPTOR = promisify(open)
 function checkoutEntryReader(
   directory: string,
   needsLstat?: ReadonlySet<string>,
-  onFile?: FileObserver,
+  measurements: FileMeasurements = {},
 ) {
   const parents = new Map([[".", Promise.resolve(true)]])
   const present = (path: string): Promise<boolean> => {
@@ -37,10 +43,10 @@ function checkoutEntryReader(
     if (!(await present(dirname(path)))) {
       return { path, kind: "missing" }
     }
-    if (needsLstat && !needsLstat.has(path)) {
-      return regularFileEntry(join(directory, path), path, signal, onFile)
+    if (needsLstat && !needsLstat.has(path) && !measurements.observed?.has(path)) {
+      return regularFileEntry(join(directory, path), path, signal, measurements.onFile)
     }
-    return snapshotEntry(directory, path, signal, onFile)
+    return snapshotEntry(directory, path, signal, measurements)
   }
 }
 
@@ -72,7 +78,7 @@ async function snapshotEntry(
   root: string,
   path: string,
   signal?: AbortSignal,
-  onFile?: FileObserver,
+  { onFile, observed }: FileMeasurements = {},
 ): Promise<SnapshotEntry> {
   const file = join(root, path)
   // A parent replaced by a file (`ENOTDIR`) vanished the entry just as `ENOENT` does.
@@ -88,6 +94,10 @@ async function snapshotEntry(
   }
   if (!info.isFile()) {
     return { path, kind: "special", mode: info.mode }
+  }
+  const measured = matchingFile(observed?.get(path), info)
+  if (measured) {
+    return measuredEntry(path, measured)
   }
   return regularFileEntry(file, path, signal, onFile)
 }
@@ -136,15 +146,14 @@ async function frameEntries(
   hash: HashSink,
   directory: string,
   paths: Iterable<string>,
-  options: {
+  options: FileMeasurements & {
     visit: EntryVisitor
     signal?: AbortSignal
     needsLstat?: ReadonlySet<string>
-    onFile?: FileObserver
   },
 ): Promise<void> {
   const sorted = [...paths].sort(compareCodeUnits)
-  const reader = checkoutEntryReader(directory, options.needsLstat, options.onFile)
+  const reader = checkoutEntryReader(directory, options.needsLstat, options)
   await framePathEntries(hash, sorted, reader, options)
 }
 
@@ -195,6 +204,10 @@ function frameMeasuredEntries(
   })
 }
 
+function measuredEntry(path: string, { info, bytes, digest }: RegularFileHash): SnapshotEntry {
+  return { path, kind: "file", mode: info.mode, bytes, digest: digest.toString("hex") }
+}
+
 async function regularFileEntry(
   file: string,
   path: string,
@@ -204,8 +217,7 @@ async function regularFileEntry(
   try {
     const measured = await hashRegularFile(file, { signal })
     onFile?.(path, measured)
-    const { info, bytes, digest } = measured
-    return { path, kind: "file", mode: info.mode, bytes, digest: digest.toString("hex") }
+    return measuredEntry(path, measured)
   } catch (error) {
     if (error instanceof RegularFileMismatchError) {
       if (error.info.isDirectory()) {
@@ -235,15 +247,6 @@ class RegularFileMismatchError extends Error {
     super(`'${path}' is not the expected regular file`)
     this.info = info
   }
-}
-
-type FileObserver = (path: string, measured: RegularFileHash) => void
-
-/** Status, length and SHA-256 digest of one regular file read through a single handle. */
-interface RegularFileHash {
-  info: Stats
-  bytes: number
-  digest: Buffer
 }
 
 /**
@@ -301,7 +304,7 @@ async function hashRegularFile(
   }
 }
 
-export type { EntryVisitor, FileObserver, HashSink, RegularFileHash, SnapshotEntry }
+export type { EntryVisitor, HashSink, SnapshotEntry }
 export {
   checkoutEntryReader,
   frameEntries,

@@ -12,8 +12,10 @@ import { type GateCommandOptions, runGate } from "./gateRun.ts"
 import { journalTiming } from "./journal.ts"
 import { noop } from "./noop.ts"
 import { sweepInputReader } from "./proofDigest.ts"
+import { GLOB_METACHARACTER } from "./proofInputs.ts"
 import { recordRunWork } from "./runTiming.ts"
 import { findSequentially } from "./sequential.ts"
+import type { FileObserver } from "./snapshotMeasurements.ts"
 import type { Gate } from "./types.ts"
 import { coordinatedPreparation, type PreparedProof } from "./verificationRegistry.ts"
 import { reusableProof, type VerifiedGateOptions, verifiedGate } from "./verifiedGate.ts"
@@ -41,13 +43,25 @@ async function runGates(
 ): Promise<GateResult[]> {
   const { signal, onProgress, onResult, onRunning, continueAfterFailure } = options
   const { rejectCheckoutChanges = false, bypassCache = false } = options
-  const started = performance.now()
   const results: GateResult[] = []
   const readOnly =
     options.readOnlyObservers ?? (!(onProgress || onResult || onRunning) && log === noop)
   const lookupInputs = lookupInputReader(worktree, options, readOnly)
+  let onFile: FileObserver | undefined
+  if (
+    lookupInputs &&
+    gates.some((gate) => gate.inputs?.some((input) => GLOB_METACHARACTER.test(input)))
+  ) {
+    ;({ onFile } = lookupInputs)
+  }
+  const pass = await options.beforePass?.(onFile)
+  let { initialSnapshot } = options
+  if (typeof pass === "string") {
+    initialSnapshot = pass
+  }
+  const started = performance.now()
   using preparation = coordinatedPreparation(worktree, signal)
-  const guard = sweepGuard(worktree, options, readOnly)
+  const guard = sweepGuard(worktree, { ...options, initialSnapshot }, readOnly)
   // Gate commands can depend on earlier gate effects, so they run in order.
   await findSequentially(gates, async (gate, offset) => {
     signal?.throwIfAborted()

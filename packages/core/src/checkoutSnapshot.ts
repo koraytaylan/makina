@@ -11,12 +11,12 @@ import { inPathTree } from "./planPaths.ts"
 import { recordRunWork } from "./runTiming.ts"
 import {
   type EntryVisitor,
-  type FileObserver,
   frameEntries,
   frameRecord,
   frameTree,
   type HashSink,
 } from "./snapshotEntries.ts"
+import type { FileMeasurements } from "./snapshotMeasurements.ts"
 
 /**
  * Porcelain diff invocation for snapshots: binary output with no colour,
@@ -68,10 +68,15 @@ async function checkoutSnapshot(
   directory: string,
   signal?: AbortSignal,
   stage = "checkout",
-  onFile?: FileObserver,
+  measurements?: FileMeasurements,
 ): Promise<string> {
   const hash = createHash("sha256")
-  await frameSummarized(hash, directory, await summaryRecords(directory, signal, stage), onFile)
+  await frameSummarized(
+    hash,
+    directory,
+    await summaryRecords(directory, signal, stage),
+    measurements,
+  )
   return hash.digest("hex")
 }
 
@@ -144,7 +149,7 @@ async function frameSummarized(
   hash: HashSink,
   directory: string,
   { records, entries, started, signal, stage }: Awaited<ReturnType<typeof summaryRecords>>,
-  onFile?: FileObserver,
+  measurements?: FileMeasurements,
 ): Promise<void> {
   if (records.includes(UNBORN_SUMMARY)) {
     throw new Error(`checkout has no HEAD commit: ${directory}`)
@@ -171,7 +176,7 @@ async function frameSummarized(
   await frameEntries(hash, directory, paths, {
     needsLstat,
     signal,
-    onFile,
+    ...measurements,
     visit: (path, entry) => {
       bytes += entry.bytes ?? 0
       if (entry.kind === "directory" && trees.has(path)) {
@@ -260,10 +265,14 @@ interface CheckoutState {
 }
 
 /** Read a checkout's HEAD, branch, cleanliness and content snapshot. */
-async function checkoutState(worktree: string, signal?: AbortSignal): Promise<CheckoutState> {
+async function checkoutState(
+  worktree: string,
+  signal?: AbortSignal,
+  measurements?: FileMeasurements,
+): Promise<CheckoutState> {
   const summary = await summaryRecords(worktree, signal)
   const hash = createHash("sha256")
-  await frameSummarized(hash, worktree, summary)
+  await frameSummarized(hash, worktree, summary, measurements)
   const changes = summary.records.filter((record) => !record.startsWith(SUMMARY_HEADER_PREFIX))
   // A summary without any change is clean; changes outside `.makina` are dirty without re-running `statusClean`.
   const clean =

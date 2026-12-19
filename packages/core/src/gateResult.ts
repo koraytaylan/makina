@@ -1,3 +1,4 @@
+import type { FileObserver } from "./snapshotMeasurements.ts"
 import type { Gate } from "./types.ts"
 import { isUtf8Continuation } from "./utf8.ts"
 
@@ -84,6 +85,8 @@ interface GateRunOptions {
   inputDigests?: Map<number, string>
   /** Precomputed checkout snapshot for the first gate's cache/checkout guard, when just measured. */
   initialSnapshot?: string
+  /** A fresh baseline for this pass. Only report files measured in that scan. */
+  beforePass?: (onFile?: FileObserver) => Promise<string | undefined> | Promise<void>
   /** Receives the latest unchanged checkout snapshot when the sweep finishes, or undefined when stale. */
   onFinalSnapshot?: (snapshot: string | undefined) => void
 }

@@ -30,8 +30,6 @@ interface FixedSweep {
 interface FixingSweepOptions extends GateRunOptions {
   /** Reconcile a task fix even if the command failed or was interrupted. */
   checkFix?: (fix: AppliedFix) => Promise<string | undefined>
-  /** Runs before every pass of the sweep, optionally returning a fresh initial checkout snapshot. */
-  beforePass?: () => Promise<string | undefined> | Promise<void>
   /** Runs before the first fix of a pass is applied, so a caller can record that fixes are under way. */
   beforeFixes?: () => Promise<void>
   /**
@@ -160,16 +158,11 @@ function runGatesApplyingFixes(
   log: (message: string) => void,
   options: FixingSweepOptions = {},
 ): Promise<FixedSweep> {
-  const { beforePass, beforeFixes, checkFix, settleFixes, ...sweep } = options
+  const { beforeFixes, checkFix, settleFixes, ...sweep } = options
   const fixes: AppliedFix[] = []
   const attempted = new Set<string>()
   return repeatSequentially(async () => {
-    const passSnapshot = await beforePass?.()
-    let passSweep = sweep
-    if (typeof passSnapshot === "string") {
-      passSweep = { ...sweep, initialSnapshot: passSnapshot }
-    }
-    const results = await runGates(gates, worktree, log, passSweep)
+    const results = await runGates(gates, worktree, log, sweep)
     // A later violation invalidates the entire pass. A fix commit would also take the stray edits.
     if (results.some((result) => result.violation)) {
       return { results: notedFixes(gates, results, fixes), fixes }

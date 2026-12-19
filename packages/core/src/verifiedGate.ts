@@ -19,7 +19,7 @@ import {
   proofDigest,
   proofRead,
 } from "./proofDigest.ts"
-import type { FileObserver } from "./snapshotEntries.ts"
+import type { FileObserver } from "./snapshotMeasurements.ts"
 import type { Gate } from "./types.ts"
 import { settledProof, verificationRegistry, waitForProof } from "./verificationRegistry.ts"
 

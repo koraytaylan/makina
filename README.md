@@ -2429,12 +2429,14 @@ Whole-checkout proofs still read every relevant file, even on cache hits.
 A scan hashes up to 32 files at a time. Whole-checkout scans process sorted
 paths in groups of 2,048 so completed file digests can be released as the
 scan advances. If a declared input cannot be read,
-the host cancels the other hashes in that scan. For broad declared inputs
-such as `src/**`, a checked sweep with read-only observers can use the file
-hashes from the checkout scan after each command. Makina expands the inputs
-again, verifies the matching files and reads ignored files separately.
-Overlapping read-only lookups share these hashes until a possible write.
-Acceptance reads the files again.
+the host cancels the other hashes in that scan. For glob inputs such as `src/**`, task and plan
+sweeps with read-only observers share file hashes between the baseline
+checkout scan and the first lookup, and between each command’s checkout
+scan and the next input read. Acceptance expands the inputs afresh and
+shares those new hashes with its checkout scan. Each reuse checks file
+identity, mode, size and timestamps. Ignored inputs are read separately.
+Broad globs still require a directory walk and can cost more than a
+whole-checkout lookup.
 Makina collects untracked paths in the same Git status call, so an existing
 proof for a checkout with untracked directories may need one fresh run.
 Declare `inputs` only when they cover every input that can affect the check.

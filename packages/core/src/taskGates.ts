@@ -190,8 +190,10 @@ async function checkTaskGates(context: TaskRunContext, gates: Gate[]) {
         afterSnapshot = snapshot
       },
       ...observers,
-      beforePass: async () => {
-        before = await checkoutSnapshot(worktree, context.deps.taskSignal, "task baseline")
+      beforePass: async (onFile) => {
+        before = await checkoutSnapshot(worktree, context.deps.taskSignal, "task baseline", {
+          onFile,
+        })
         afterSnapshot = undefined
         return before
       },

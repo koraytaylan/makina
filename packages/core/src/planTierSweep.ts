@@ -247,8 +247,8 @@ async function runTierGates(
       onRunning: rows?.running,
       rejectCheckoutChanges: true,
       continueAfterFailure: true,
-      beforePass: async () => {
-        pass = await checkoutState(integrationWorktree, deps.signal)
+      beforePass: async (onFile) => {
+        pass = await checkoutState(integrationWorktree, deps.signal, { onFile })
         return pass.snapshot
       },
       beforeFixes: async () => {

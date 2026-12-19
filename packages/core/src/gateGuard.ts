@@ -15,7 +15,7 @@ import {
   sharedGitStateChanges,
   sharedHostScratchRoot,
 } from "./sharedGitState.ts"
-import type { FileObserver } from "./snapshotEntries.ts"
+import type { FileObserver, RegularFileHash } from "./snapshotMeasurements.ts"
 import type { Gate } from "./types.ts"
 import type { ProofCheckout, VerifiedExecution } from "./verifiedGate.ts"
 
@@ -178,11 +178,11 @@ async function verifySweepInputs(
   results: GateResult[],
   worktree: string,
   { inputDigests, signal, onResult }: GateRunOptions,
-): Promise<void> {
+): Promise<ReadonlyMap<string, RegularFileHash> | undefined> {
   if (!inputDigests?.size) {
     return
   }
-  const { read, clear } = sweepInputReader(worktree, signal)
+  const { read, clear, observed } = sweepInputReader(worktree, signal)
   await forEachSequentially(inputDigests, async ([index, digest]) => {
     const gate = gates[index]
     const result = results[index]
@@ -206,6 +206,7 @@ async function verifySweepInputs(
     clear()
     onResult?.(gate, failure)
   })
+  return observed
 }
 
 interface SweepProof {
@@ -249,12 +250,16 @@ function sweepGuard(worktree: string, options: GateRunOptions, readOnly: boolean
       }
     },
     async finish(gates: readonly Gate[], results: GateResult[]) {
-      await verifySweepInputs(gates, results, worktree, { signal, inputDigests, onResult })
+      const observed = await verifySweepInputs(gates, results, worktree, {
+        signal,
+        inputDigests,
+        onResult,
+      })
       if (baseline !== undefined) {
         baseline = await verifiedSweepSnapshot(
           worktree,
           baseline,
-          { gates, results, finalRead },
+          { gates, results, finalRead, observed },
           options,
         )
       }
@@ -271,7 +276,13 @@ async function verifiedSweepSnapshot(
     gates,
     results,
     finalRead,
-  }: { gates: readonly Gate[]; results: GateResult[]; finalRead?: string },
+    observed,
+  }: {
+    gates: readonly Gate[]
+    results: GateResult[]
+    finalRead?: string
+    observed?: ReadonlyMap<string, RegularFileHash>
+  },
   { signal, onResult }: GateRunOptions,
 ): Promise<string | undefined> {
   const last = results.at(-1)
@@ -279,7 +290,8 @@ async function verifiedSweepSnapshot(
     return undefined
   }
   signal?.throwIfAborted()
-  const current = finalRead ?? (await checkoutSnapshot(worktree, signal, "acceptance"))
+  const current =
+    finalRead ?? (await checkoutSnapshot(worktree, signal, "acceptance", { observed }))
   if (current === baseline) {
     return current
   }

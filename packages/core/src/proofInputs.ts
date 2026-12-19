@@ -9,10 +9,14 @@ import { recordRunWork } from "./runTiming.ts"
 import { forEachSequentially, mapBounded } from "./sequential.ts"
 import {
   hashRegularFile,
-  type RegularFileHash,
   RegularFileMismatchError,
   SNAPSHOT_HASH_CONCURRENCY,
 } from "./snapshotEntries.ts"
+import {
+  type FileMeasurements,
+  matchingFile,
+  type RegularFileHash,
+} from "./snapshotMeasurements.ts"
 
 /** Concurrent path validations while expanding declared gate inputs. */
 const INPUT_PATH_CONCURRENCY = 16
@@ -25,13 +29,7 @@ async function hashedInputs(
   patterns: string[],
   directory: string,
   signal?: AbortSignal,
-  {
-    files,
-    observed,
-  }: {
-    files?: Map<string, Buffer>
-    observed?: ReadonlyMap<string, RegularFileHash>
-  } = {},
+  { observed, onFile }: FileMeasurements = {},
 ) {
   const started = performance.now()
   const matches = await inputPaths(patterns, directory, signal)
@@ -43,13 +41,11 @@ async function hashedInputs(
     async ([path, info], _, childSignal) => {
       let digest: Buffer | undefined
       if (info.isFile()) {
-        digest = files?.get(path)
-        if (!digest) {
-          digest =
-            observedDigest(observed?.get(path), info) ??
-            (await fileHash(resolve(directory, path), path, info, childSignal))
-          files?.set(path, digest)
-        }
+        const measured =
+          matchingFile(observed?.get(path), info) ??
+          (await fileHash(resolve(directory, path), path, info, childSignal))
+        onFile?.(path, measured)
+        ;({ digest } = measured)
       }
       return { path, mode: info.mode, digest }
     },
@@ -59,25 +55,6 @@ async function hashedInputs(
   recordRunWork({ inputMs: performance.now() - started })
   journalTiming("proof.inputs", directory, started, { entries: hashed.length })
   return hashed
-}
-
-/** A guard's open handle must describe the regular file just validated for this same read. */
-function observedDigest(measured: RegularFileHash | undefined, checked: Stats): Buffer | undefined {
-  if (!measured) {
-    return
-  }
-  const { info, bytes, digest } = measured
-  if (
-    info.dev === checked.dev &&
-    info.ino === checked.ino &&
-    info.mode === checked.mode &&
-    bytes === checked.size &&
-    info.size === checked.size &&
-    info.ctimeMs === checked.ctimeMs &&
-    info.mtimeMs === checked.mtimeMs
-  ) {
-    return digest
-  }
 }
 
 /**
@@ -269,9 +246,9 @@ async function fileHash(
   declared: string,
   checked: Stats,
   signal?: AbortSignal,
-): Promise<Buffer> {
+): Promise<RegularFileHash> {
   try {
-    return (await hashRegularFile(absolute, { expected: checked, signal })).digest
+    return await hashRegularFile(absolute, { expected: checked, signal })
   } catch (error) {
     if (!(error instanceof RegularFileMismatchError)) {
       throw error
@@ -282,4 +259,4 @@ async function fileHash(
   }
 }
 
-export { hashedInputs }
+export { GLOB_METACHARACTER, hashedInputs }
