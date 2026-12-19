@@ -23,6 +23,7 @@ import { settleAll } from "./dispose.ts"
 import { errorMessage, refusalReason } from "./errorMessage.ts"
 import { printableStart } from "./excerpt.ts"
 import { hostEnvironment } from "./hostEnvironment.ts"
+import { HttpRequestError } from "./httpRequestError.ts"
 import { readIntakeRecord } from "./intakeRecord.ts"
 import { secretValues, withoutSecrets } from "./journalRedaction.ts"
 import {
@@ -40,8 +41,17 @@ import { type ResolvedTracker, resolveTracker } from "./services.ts"
 import { sha256Hex } from "./sha256.ts"
 import { planSelected } from "./sourceFilter.ts"
 import { MAX_WATCH_STEP_CHARACTERS } from "./watchActivityRecord.ts"
-import { intakePass, NEXT_PASS, type PassStep } from "./watchIntake.ts"
-import { didLast, didSomething, doingNow, say, sayOnce, type WatchSession } from "./watchSession.ts"
+import { intakePass } from "./watchIntake.ts"
+import {
+  didLast,
+  didSomething,
+  doingNow,
+  NEXT_PASS,
+  type PassStep,
+  say,
+  sayOnce,
+  type WatchSession,
+} from "./watchSession.ts"
 
 /** A plan in review: its request's URL, when its checkpoint names it, and its delivery record's state. */
 interface PlanInReview {
@@ -215,7 +225,12 @@ function dueRequests(watch: WatchSession, reviews: PlanInReview[]): PlanInReview
   return reviews.filter(({ slug }) => (watch.requestRetries.get(slug)?.at ?? 0) <= now)
 }
 
-async function delayRequest(watch: WatchSession, plan: PlanInReview, cause: string): Promise<void> {
+async function delayRequest(
+  watch: WatchSession,
+  plan: PlanInReview,
+  cause: string,
+  retryAt = 0,
+): Promise<undefined> {
   if (watch.control.signal.aborted) {
     return
   }
@@ -230,11 +245,12 @@ async function delayRequest(watch: WatchSession, plan: PlanInReview, cause: stri
     state: plan.state,
     feedbackStopped: plan.feedbackStopped,
     failures,
-    at: Date.now() + delay,
+    at: Math.max(Date.now() + delay, retryAt),
     reason,
   })
   didLast(watch, reason, `could not look at the request of ${plan.slug}`)
   await sayOnce(watch, requestSubject(plan.slug), `${watch.name}: ${reason}`)
+  return undefined
 }
 
 /**
@@ -279,16 +295,15 @@ async function lookAtRequest(
   try {
     start = await watch.ports.start(slug, watch.control.signal, lookOnly, watch.config)
   } catch (error) {
-    await delayRequest(
+    return delayRequest(
       watch,
       plan,
       `could not look at the request of ${slug}: ${errorMessage(error)}`,
+      HttpRequestError.retryTime(error),
     )
-    return
   }
   if (start.lookFailed !== undefined) {
-    await delayRequest(watch, plan, refusalReason(start.lookFailed))
-    return
+    return delayRequest(watch, plan, refusalReason(start.lookFailed), start.retryAt)
   }
   watch.requestRetries.delete(slug)
   const text = start.result.content

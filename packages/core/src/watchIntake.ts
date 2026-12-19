@@ -3,10 +3,10 @@
  * is nothing to do. Intake gets the watch's control signal, so a stop interrupts the reading of an
  * item at once and leaves the item for the next watch.
  */
+import { isDeepStrictEqual } from "node:util"
 import { heldPlanReason } from "./autoModeUnderway.ts"
 import { APPROVE_COMMAND_NAME, IMPLEMENT_COMMAND_NAME } from "./commandText.ts"
 import type { DashboardPlan } from "./dashboardTypes.ts"
-import { errorMessage } from "./errorMessage.ts"
 import { printableStart } from "./excerpt.ts"
 import { intakeRetryTime, itemKeyName, itemName, TRACKER_STATE_UNCHANGED } from "./intakeText.ts"
 import type { IntakeInputs, IntakeStep } from "./intakeTypes.ts"
@@ -15,28 +15,17 @@ import type { ResolvedTracker } from "./services.ts"
 import { planSelected } from "./sourceFilter.ts"
 import { plansLeftOutText } from "./sourceSelection.ts"
 import { MAX_WATCH_STEP_CHARACTERS } from "./watchActivityRecord.ts"
-import { didSomething, doingNow, say, type WatchSession } from "./watchSession.ts"
+import {
+  didSomething,
+  doingNow,
+  intakeFailure,
+  NEXT_PASS,
+  type PassStep,
+  say,
+  type WatchSession,
+  waitFor,
+} from "./watchSession.ts"
 import type { WorkSource } from "./workSource.ts"
-
-/**
- * What one pass came to: the next pass at once, a wait first, the end of a run scoped to one item
- * with the notice it ends on, or a provider that halted a run. A wait that names a tracker item by
- * its title carries `keyed`, the same reason with the item named by key alone.
- */
-type PassStep =
-  | { readonly kind: "next" }
-  | { readonly kind: "ended"; readonly notice: string }
-  | { readonly kind: "wait"; readonly reason: string; readonly keyed?: string }
-  | { readonly kind: "scan"; readonly reason: string }
-  | { readonly kind: "halted"; readonly slug: string }
-
-/** The next pass starts at once. */
-const NEXT_PASS: PassStep = { kind: "next" }
-
-/** The wait of a step that names `reason`. */
-function waitFor(reason: string): Extract<PassStep, { kind: "wait" }> {
-  return { kind: "wait", reason }
-}
 
 /** A step of intake that changed something. */
 type ChangingStep = Extract<IntakeStep, { kind: "planned" | "blocked" | "closed" | "completed" }>
@@ -267,11 +256,16 @@ async function intakePass(
   scopedTracker?: ResolvedTracker,
 ): Promise<PassStep> {
   const { config, root, sessionId, log, control, ports } = watch
+  const retry = watch.intakeRetry
+  if (retry && retry.at > Date.now() && isDeepStrictEqual(config, retry.config)) {
+    return { kind: "wait", reason: retry.reason, intakeAt: retry.at }
+  }
+  watch.intakeRetry = undefined
   let source: WorkSource | undefined
   try {
     source = await ports.source(root, config, scopedTracker)
   } catch (error) {
-    return waitFor(`could not reach the work source: ${errorMessage(error)}`)
+    return intakeFailure(watch, "could not reach the work source", error)
   }
   if (source === undefined) {
     return await planSourceWait(watch, preloaded)
@@ -309,9 +303,8 @@ async function intakePass(
     if (control.signal.aborted) {
       return NEXT_PASS
     }
-    return waitFor(`could not take work from ${source.name}: ${errorMessage(error)}`)
+    return intakeFailure(watch, `could not take work from ${source.name}`, error)
   }
 }
 
-export type { PassStep }
-export { intakePass, NEXT_PASS }
+export { intakePass }

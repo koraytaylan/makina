@@ -118,6 +118,7 @@ interface ImplementationStart {
   readonly cancelled?: CancelCause
   /** The unframed reason a delivery lookup failed before admission, for the watch's retry. */
   readonly lookFailed?: string
+  readonly retryAt?: number
   readonly result: MakinaToolResult
   readonly settled: Promise<RunEnding>
 }
@@ -156,6 +157,7 @@ async function startImplementationRun(
       result: framed(answered.report),
       settled: SETTLED_WITHOUT_RUN,
       lookFailed: answered.lookFailed,
+      retryAt: answered.retryAt,
     }
   }
   // An automatic repair resumes the run itself; a second start would race it.

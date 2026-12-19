@@ -292,6 +292,9 @@ function successReply(
   }
 }
 
+/** Largest epoch millisecond value an HTTP deadline can name and still render as a date. */
+const MAX_DATE_MS = 8_640_000_000_000_000
+
 function statusFailure(
   request: ServiceRequest,
   label: RequestLabel,
@@ -299,7 +302,8 @@ function statusFailure(
   body: BoundedBody,
 ): AttemptFailure {
   const { status } = response
-  const waitMs = serviceWaitMs(response.headers, Date.now())
+  const now = Date.now()
+  const waitMs = serviceWaitMs(response.headers, now)
   const rateLimited =
     status === TOO_MANY_REQUESTS_STATUS ||
     (status === FORBIDDEN_STATUS && (primaryLimitSpent(response.headers) || waitMs !== undefined))
@@ -308,14 +312,19 @@ function statusFailure(
   if (quoted !== undefined) {
     message = `${message}: ${quoted}`
   }
+  const retried = rateLimited || RETRIED_STATUSES.has(status)
+  let retryAt: number | undefined
   if (waitMs !== undefined) {
-    const next = new Date(Date.now() + waitMs).toISOString()
+    const at = Math.min(MAX_DATE_MS, now + waitMs)
+    if (retried) {
+      retryAt = at
+    }
+    const next = new Date(at).toISOString()
     message = `${message}; ${label.service} allows the next request at ${next}`
   }
-  const retried = rateLimited || RETRIED_STATUSES.has(status)
   const unacted = rateLimited || UNACTED_STATUSES.has(status)
   return {
-    error: new HttpRequestError(label.service, "status", message, status),
+    error: new HttpRequestError(label.service, "status", message, { status, retryAt }),
     retryable: retried && (label.idempotent || unacted),
     waitMs,
   }

@@ -25,11 +25,11 @@ import { REPEAT, repeatSequentially } from "./sequential.ts"
 import { workSourceOf } from "./services.ts"
 import type { FactoryConfig } from "./types.ts"
 import { removeWatchActivity } from "./watchActivityRecord.ts"
-import type { PassStep } from "./watchIntake.ts"
 import { watchStep } from "./watchPass.ts"
 import {
   doingNow,
   noteActivity,
+  type PassStep,
   runName,
   sayOnce,
   WAIT_SUBJECT,
@@ -190,14 +190,15 @@ async function waitPoll(
   watch.activity.nextLookAt = undefined
   watch.activity.keyedNow = { said: reason, keyed }
   const delay = watch.ports.pollMs(watch.config)
-  const lookAt = Date.now() + delay
+  let lookAt = Date.now() + delay
+  let notice = `${watch.name}: ${reason}; it looks again every ${seconds} s.`
+  if (step.kind === "wait" && step.intakeAt !== undefined) {
+    lookAt = step.intakeAt
+    notice = `${watch.name}: ${reason}.`
+  }
   doingNow(watch, reason, { keyed, lookAt })
   if (step.kind === "wait") {
-    await sayOnce(
-      watch,
-      WAIT_SUBJECT,
-      `${watch.name}: ${reason}; it looks again every ${seconds} s.`,
-    )
+    await sayOnce(watch, WAIT_SUBJECT, notice)
   }
   await abortableDelay(Math.min(delay, Math.max(0, lookAt - Date.now())), watch.control.signal)
 }

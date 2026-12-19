@@ -3344,6 +3344,12 @@ a failed lookup holds that place, `/makina-watch status` and the dashboard's
 Now view show the lookup's cause and when the watch will retry it. The watch
 reports an unchanged failure to the conversation once.
 
+When a tracker or forge requests a longer wait, the watch respects that
+deadline and continues checking local work. The Now view and watch status
+show the retry time. Requests to the same origin with the same credential
+share the deadline across paths and watches. The host remembers up to 256
+such combinations until the process exits.
+
 - **Start:** `/makina-watch` answers one line that says where work comes
   from, how a finished plan is delivered and how often it looks. It is refused
   while the settings do not parse, while a watch of this repository already

@@ -4,12 +4,14 @@
  */
 import { doublingBackoffMs } from "./backoff.ts"
 import { asRefusal } from "./errorMessage.ts"
-import { LINK_HEADER } from "./externalKeys.ts"
+import { AUTHORIZATION_HEADER, LINK_HEADER, PRIVATE_TOKEN_HEADER } from "./externalKeys.ts"
+import { boundedTtlCache } from "./hostRegistry.ts"
 import { type AttemptFailure, attemptOnce, namedRequest, requestLabel } from "./httpAttempt.ts"
 import { HttpRequestError } from "./httpRequestError.ts"
 import { abortableDelay } from "./pluginLifetime.ts"
 import { REPEAT, repeatSequentially } from "./sequential.ts"
 import { urlInsecurity } from "./serviceUrl.ts"
+import { sha256Hex } from "./sha256.ts"
 
 type HttpMethod = "GET" | "POST" | "PATCH" | "PUT" | "DELETE"
 
@@ -71,6 +73,26 @@ const DEFAULT_HTTP_LIMITS: HttpLimits = {
 /** Cap on a wait the service asks for; a longer one fails the request at once. */
 const MAX_SERVICE_WAIT_MS = 60_000
 
+/** A service can refuse the next poll as well as a retry. Share only the deadline and
+ * status across callers at one origin using the same credential, never a response or token. */
+const MAX_SERVICE_COOLDOWNS = 256
+const COOLDOWNS = boundedTtlCache<{ retryAt: number; status: number }>(
+  "serviceCooldowns",
+  MAX_SERVICE_COOLDOWNS,
+  0,
+)
+
+function rememberWait(key: string, error: HttpRequestError): void {
+  const { retryAt, status } = error
+  if (
+    retryAt !== undefined &&
+    status !== undefined &&
+    retryAt > Math.max(Date.now(), COOLDOWNS.get(key)?.retryAt ?? 0)
+  ) {
+    COOLDOWNS.set(key, { retryAt, status })
+  }
+}
+
 /** Cap on the pages one listing reads. */
 const MAX_SERVICE_PAGES = 10
 
@@ -98,14 +120,25 @@ function serviceRequest(
     )
     return Promise.reject(new HttpRequestError(request.service, "insecure", message))
   }
-  const label = requestLabel(request, new URL(request.url))
+  const url = new URL(request.url)
+  const label = requestLabel(request, url)
+  const credentials = Object.entries(request.headers)
+    .filter(([name]) => [AUTHORIZATION_HEADER, PRIVATE_TOKEN_HEADER].includes(name.toLowerCase()))
+    .map(([, value]) => value)
+  const key = sha256Hex(JSON.stringify([url.origin, ...credentials]))
   const waitSignal = request.signal ?? new AbortController().signal
   return repeatSequentially(async (attempt): Promise<ServiceReply | typeof REPEAT> => {
     waitSignal.throwIfAborted()
+    const held = COOLDOWNS.get(key)
+    if (held && held.retryAt > Date.now()) {
+      const message = `${label.service} request ${namedRequest(label)} was not sent; ${label.service} allows the next request at ${new Date(held.retryAt).toISOString()}`
+      throw new HttpRequestError(label.service, "status", message, held)
+    }
     const outcome = await attemptOnce(request, label, limits)
     if (!("error" in outcome)) {
       return outcome
     }
+    rememberWait(key, outcome.error)
     await abortableDelay(retryWaitMs(outcome, attempt + 1, limits), waitSignal)
     waitSignal.throwIfAborted()
     return REPEAT

@@ -24,6 +24,7 @@ import { stoppedReport } from "./factoryReport.ts"
 import type { FactoryDeps } from "./factoryTypes.ts"
 import { restReview } from "./feedbackRoundState.ts"
 import type { ChangeRequest } from "./forge.ts"
+import { HttpRequestError } from "./httpRequestError.ts"
 import { noop } from "./noop.ts"
 import { type DeliveryService, deliveryService } from "./services.ts"
 
@@ -31,6 +32,7 @@ import { type DeliveryService, deliveryService } from "./services.ts"
 interface DeliveryReport {
   readonly report: string
   readonly lookFailed?: string
+  readonly retryAt?: number
 }
 
 /** What following a request in review came to: a report, or changes a feedback round answers. */
@@ -191,7 +193,11 @@ async function withRequestOperation<T, Result>(
     }
     deps.log(`${deps.plan.slug}: following ${requestName(delivery)} failed: ${cause}`)
     const report = lookFailure(checkpoint, cause)
-    return { report, lookFailed: report }
+    return {
+      report,
+      lookFailed: report,
+      retryAt: HttpRequestError.retryTime(error),
+    }
   }
 }
 

@@ -5,9 +5,11 @@
 import { afterEach, expect, setDefaultTimeout, test } from "bun:test"
 import { mkdir, writeFile } from "node:fs/promises"
 import { dirname } from "node:path"
+import { HttpRequestError } from "@makina/core/httpRequestError.ts"
 import { watchRecordPath, writeWatchRecord } from "@makina/core/modeControl.ts"
 import { loadNowView } from "@makina/core/nowViewLoad.ts"
 import { repositoryIdentity } from "@makina/core/stateHome.ts"
+import { TOO_MANY_REQUESTS } from "@makina/core/test/httpServer.ts"
 import { plantUnverifiableWatch } from "@makina/core/test/modeControlFixtures.ts"
 import { labelsOf, plan, section } from "@makina/core/test/nowViewFixture.ts"
 import { pollUntil } from "@makina/core/test/timing.ts"
@@ -28,6 +30,7 @@ import {
   ITEM,
   REQUEST_URL,
   refusedStart,
+  SHORT_POLL_MS,
   STARTED_AT,
   said,
   startWatch,
@@ -76,15 +79,43 @@ test("a watch that waits is seen on, with its start, what it does, what it last 
   await stopWatch(probe)
 })
 
+test("a rate-limited tracker shows its retry deadline and skips intake on intervening polls", async () => {
+  await repository()
+  const retryAt = Date.now() + LONG_POLL_MS
+  const probe = await startWatch({
+    source: () => Promise.resolve(fakeSource()),
+    pollMs: () => SHORT_POLL_MS,
+    intake: () =>
+      Promise.reject(
+        new HttpRequestError("GitHub", "status", "slow down", {
+          status: TOO_MANY_REQUESTS,
+          retryAt,
+        }),
+      ),
+  })
+  try {
+    const polls = 4
+    expect(await pollUntil(() => Promise.resolve(probe.waits >= polls), WATCH_POLLS)).toBe(true)
+    expect(probe.intakes).toHaveLength(1)
+    expect(await onView("could not take work from GitHub: slow down")).toMatchObject({
+      nextLookAt: retryAt,
+    })
+    expect(probe.notices.filter((text) => text.includes("slow down"))).toHaveLength(1)
+  } finally {
+    await stopWatch(probe)
+  }
+})
+
 test("a failed request lookup shows its cause and retry time in the view and person status", async () => {
   await repository(DELIVERY_SETTINGS)
   await deliveredRun("review")
-  const cause = "the forge credentials were rejected"
+  const cause = "the forge asked us to wait"
   const reason = `could not look at pull request ${REQUEST_URL}: ${cause}; plan ${RESULT_SLUG} stays in review`
-  const before = Date.now()
+  const retryAt = Date.now() + LONG_POLL_MS * 2
   const probe = await startWatch({
     start: () =>
       Promise.resolve({
+        retryAt,
         lookFailed: `refused: ${reason}`,
         result: { content: "the framed refusal" },
         settled: Promise.resolve("unfinished"),
@@ -96,7 +127,7 @@ test("a failed request lookup shows its cause and retry time in the view and per
     throw new Error("the watch turned off")
   }
   expect(view.last).toBe(reason)
-  expect(view.nextLookAt).toBeGreaterThanOrEqual(before + LONG_POLL_MS)
+  expect(view.nextLookAt).toBe(retryAt)
   const status = await watchStatusText(root, WATCH_SESSION)
   expect(status).toContain(`Now: ${reason}.`)
   expect(status).toContain(`Next look: ${new Date(view.nextLookAt ?? Number.NaN).toISOString()}.`)

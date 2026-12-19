@@ -15,17 +15,36 @@ export type HttpFailureKind =
  * own error carries the full URL.
  */
 export class HttpRequestError extends Error {
+  static retryTime(error: unknown): number | undefined {
+    if (error instanceof HttpRequestError) {
+      return error.retryAt
+    }
+  }
+
   /** The service's name as a person reads it: "GitHub", "GitLab", "Azure DevOps" or "Jira". */
   readonly service: string
   readonly kind: HttpFailureKind
   /** The HTTP status, for a "status" or "redirect" failure. */
   readonly status: number | undefined
 
-  constructor(service: string, kind: HttpFailureKind, message: string, status?: number) {
+  /** Earliest retry permitted by the service, in epoch milliseconds. */
+  readonly retryAt: number | undefined
+
+  constructor(
+    service: string,
+    kind: HttpFailureKind,
+    message: string,
+    response?: number | { status: number; retryAt?: number },
+  ) {
     super(message)
     this.name = "HttpRequestError"
     this.service = service
     this.kind = kind
-    this.status = status
+    if (typeof response === "number") {
+      this.status = response
+    } else {
+      this.status = response?.status
+      this.retryAt = response?.retryAt
+    }
   }
 }

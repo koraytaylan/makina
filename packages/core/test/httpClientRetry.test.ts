@@ -1,10 +1,5 @@
-import { expect, test } from "bun:test"
-import {
-  type HttpMethod,
-  MAX_SERVICE_WAIT_MS,
-  type ServiceRequest,
-  serviceRequest,
-} from "../src/httpClient.ts"
+import { expect, setSystemTime, test } from "bun:test"
+import { type HttpMethod, type ServiceRequest, serviceRequest } from "../src/httpClient.ts"
 import { MS_PER_SECOND } from "../src/httpReply.ts"
 import { HttpRequestError } from "../src/httpRequestError.ts"
 import { withJournal } from "../src/journal.ts"
@@ -111,8 +106,8 @@ test("a Retry-After in seconds replaces the backoff", async () => {
   )
 })
 
-test("a Retry-After past the cap fails at once and says when the service allows the next request", async () => {
-  const seconds = MAX_SERVICE_WAIT_MS / MS_PER_SECOND + 1
+test("a Retry-After past the cap holds the same credential across paths until the stated deadline", async () => {
+  const seconds = 600
   await withService(
     failingThenOk(TOO_MANY_REQUESTS, 1, { "retry-after": `${seconds}` }),
     async (service) => {
@@ -123,9 +118,31 @@ test("a Retry-After past the cap fails at once and says when the service allows 
         PROMPT_MS,
       )
       const allowed = ALLOWED_AT.exec((error as Error).message)?.groups?.at
-      expect(error).toMatchObject({ kind: "status", status: TOO_MANY_REQUESTS })
-      expect(Date.parse(allowed ?? "") - before).toBeGreaterThanOrEqual(MAX_SERVICE_WAIT_MS)
+      const retryAt = Date.parse(allowed ?? "")
+      expect(error).toMatchObject({ kind: "status", status: TOO_MANY_REQUESTS, retryAt })
+      const held = await rejectionOf(
+        serviceRequest(request(service.url("/another")), FAST_LIMITS),
+        "held",
+      )
+      expect(held).toMatchObject({ status: TOO_MANY_REQUESTS, retryAt })
+      expect((held as Error).message).toContain("GET /another")
+      expect(retryAt - before).toBeGreaterThanOrEqual(seconds * MS_PER_SECOND)
       expect(service.requests).toHaveLength(1)
+      const other = await serviceRequest(
+        { ...request(service.url("/x")), headers: { authorization: "Bearer other" } },
+        FAST_LIMITS,
+      )
+      expect(other.body).toEqual({ ok: true })
+      try {
+        setSystemTime(retryAt - 1)
+        await rejectionOf(serviceRequest(request(service.url("/x")), FAST_LIMITS), "still held")
+        expect(service.requests).toHaveLength(2)
+        setSystemTime(retryAt)
+        const resumed = await serviceRequest(request(service.url("/x")), FAST_LIMITS)
+        expect(resumed.body).toEqual({ ok: true })
+      } finally {
+        setSystemTime()
+      }
     },
   )
 })

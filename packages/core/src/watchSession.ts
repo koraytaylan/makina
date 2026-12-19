@@ -6,6 +6,7 @@
 import type { DashboardPlanPoll } from "./dashboard.ts"
 import { errorMessage } from "./errorMessage.ts"
 import { reloadSafeRegistry } from "./hostRegistry.ts"
+import { HttpRequestError } from "./httpRequestError.ts"
 import type { IntakeInputs, IntakeStep } from "./intakeTypes.ts"
 import type { ModeControl } from "./modeAttempts.ts"
 import type { WatchScope } from "./modeControl.ts"
@@ -18,6 +19,41 @@ import { SessionInterruptedError } from "./sessionInterruptedError.ts"
 import type { FactoryConfig } from "./types.ts"
 import { saveWatchActivity } from "./watchActivityRecord.ts"
 import type { WorkSource } from "./workSource.ts"
+
+/**
+ * What one pass came to: the next pass at once, a wait first, the end of a run scoped to one item
+ * with the notice it ends on, or a provider that halted a run. A wait that names a tracker item by
+ * its title carries `keyed`, the same reason with the item named by key alone.
+ */
+type PassStep =
+  | { readonly kind: "next" }
+  | { readonly kind: "ended"; readonly notice: string }
+  | {
+      readonly kind: "wait"
+      readonly reason: string
+      readonly keyed?: string
+      readonly intakeAt?: number
+    }
+  | { readonly kind: "scan"; readonly reason: string }
+  | { readonly kind: "halted"; readonly slug: string }
+
+/** The next pass starts at once. */
+const NEXT_PASS: PassStep = { kind: "next" }
+
+/** The wait of a step that names `reason`. */
+function waitFor(reason: string): Extract<PassStep, { kind: "wait" }> {
+  return { kind: "wait", reason }
+}
+
+function intakeFailure(watch: WatchSession, what: string, error: unknown): PassStep {
+  const reason = `${what}: ${errorMessage(error)}`
+  const at = HttpRequestError.retryTime(error)
+  if (at !== undefined && at > Date.now() + watch.ports.pollMs(watch.config)) {
+    watch.intakeRetry = { config: watch.config, reason, at }
+    return { kind: "wait", reason, intakeAt: at }
+  }
+  return waitFor(reason)
+}
 
 /** The watch's name at the start of its notices. */
 const WATCH_NAME = "Makina watch"
@@ -133,6 +169,8 @@ type WatchSession = WatchHost &
     readonly rounds: Map<string, string>
     /** Checkpoint the attempts and their feedback digests under the live watch's lock. */
     readonly saveHistory: () => Promise<void>
+    /** A rate-limited intake leaves the rest of each watch pass free to run. */
+    intakeRetry?: { config: FactoryConfig; reason: string; at: number }
     /** A failed look delays only that delivery, while its record and phase stay the same. */
     readonly requestRetries: Map<
       string,
@@ -232,18 +270,21 @@ function didSomething(watch: WatchSession, what: string, keyed = what): void {
   didLast(watch, what, keyed)
 }
 
-export type { KeyedStep, WatchActivity, WatchHost, WatchPorts, WatchSession }
+export type { KeyedStep, PassStep, WatchActivity, WatchHost, WatchPorts, WatchSession }
 export {
   didLast,
   didSomething,
   doingNow,
+  intakeFailure,
   itemRunName,
   keyedStep,
+  NEXT_PASS,
   noteActivity,
   runName,
   say,
   sayOnce,
   WAIT_SUBJECT,
   WATCH_NAME,
+  waitFor,
   watchActivities,
 }
