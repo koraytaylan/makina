@@ -6,18 +6,15 @@ import { buildDirectory, executionVariables } from "./execution.ts"
 import { gateExecutionIdentity } from "./gateFingerprint.ts"
 import { withoutGitOverrides } from "./gitProcess.ts"
 import { type HostEnvironment, hostEnvironment } from "./hostEnvironment.ts"
-import { hashedInputs } from "./proofInputs.ts"
+import { hashedInputs, type InputInventory, MAX_OBSERVED_INPUTS } from "./proofInputs.ts"
 import { executionPathVariables } from "./runShell.ts"
 import { withoutServiceSecrets } from "./serviceSecrets.ts"
-import { SNAPSHOT_HASH_CONCURRENCY } from "./snapshotEntries.ts"
+import { SNAPSHOT_FRAME_WINDOW, SNAPSHOT_HASH_CONCURRENCY } from "./snapshotEntries.ts"
 import type { FileObserver, RegularFileHash } from "./snapshotMeasurements.ts"
 import type { Gate } from "./types.ts"
 
 /** Previous digests could omit directory aliases and paths beneath a symlink. */
 const DECLARED_INPUT_VERSION = 1
-
-/** Bound extra retained descriptor measurements. The rest use normal declared reads. */
-const MAX_OBSERVED_INPUTS = 100_000
 
 /**
  * The proof key's input digest: the declared input closure when the gate names
@@ -114,7 +111,8 @@ function sortedProcessEnvironment(
  * path, mode and bytes; the checking mode is applied separately by the proof key.
  */
 async function inputDigest(gate: Gate, directory: string, signal?: AbortSignal): Promise<string> {
-  return digestEntries(gate, directory, await hashedInputs(gate.inputs ?? [], directory, signal))
+  const entries = await hashedInputs(gate.inputs ?? [], directory, signal)
+  return digestEntries(gate, directory, encodedInputs(entries).chunks)
 }
 
 /** Share expansions of identical patterns and hashes of overlapping paths until a possible write. */
@@ -125,31 +123,37 @@ function sweepInputReader(directory: string, signal?: AbortSignal) {
       observed.set(path, measured)
     }
   }
-  const closures = new Map<string, Awaited<ReturnType<typeof hashedInputs>>>()
+  const inventory: InputInventory = { globs: new Map(), paths: 0, validated: new Map() }
+  const closures = new Map<string, ReturnType<typeof encodedInputs>>()
   const read = async (gate: Gate): Promise<string> => {
     signal?.throwIfAborted()
     const patterns = gate.inputs ?? []
     const key = JSON.stringify(patterns)
     let hashed = closures.get(key)
     if (!hashed) {
-      hashed = await hashedInputs(patterns, directory, signal, { observed, onFile })
+      hashed = encodedInputs(
+        await hashedInputs(patterns, directory, signal, { observed, onFile, inventory }),
+      )
       closures.set(key, hashed)
     }
-    return digestEntries(gate, directory, hashed)
+    return digestEntries(gate, directory, hashed.chunks)
   }
   function clear(): void {
     closures.clear()
     observed.clear()
+    inventory.globs.clear()
+    inventory.paths = 0
+    inventory.validated.clear()
   }
   // Retain only path names through the command. Its guard can supply new
   // measurements of those paths, never an earlier digest or a glob expansion.
   function afterCommand(gate: Gate): AfterCommandInputs | undefined {
     const previous = closures.get(JSON.stringify(gate.inputs))
     clear()
-    if (!previous || previous.length < SNAPSHOT_HASH_CONCURRENCY) {
+    if (!previous || previous.paths.length < SNAPSHOT_HASH_CONCURRENCY) {
       return
     }
-    const paths = new Set(previous.slice(0, MAX_OBSERVED_INPUTS).map(({ path }) => path))
+    const paths = new Set(previous.paths)
     return {
       onFile(path, measured) {
         if (paths.has(path)) {
@@ -162,11 +166,27 @@ function sweepInputReader(directory: string, signal?: AbortSignal) {
   return { read, clear, afterCommand, observed, onFile }
 }
 
-async function digestEntries(
-  gate: Gate,
-  directory: string,
-  hashed: Awaited<ReturnType<typeof hashedInputs>>,
-): Promise<string> {
+/** Serialize a closure once, preserving the exact bytes of previously saved proof keys. */
+function encodedInputs(entries: Awaited<ReturnType<typeof hashedInputs>>) {
+  const chunks: Uint8Array[] = []
+  const paths: string[] = []
+  for (let start = 0; start < entries.length; start += SNAPSHOT_FRAME_WINDOW) {
+    const sink = new Bun.ArrayBufferSink()
+    for (const entry of entries.slice(start, start + SNAPSHOT_FRAME_WINDOW)) {
+      if (paths.length < MAX_OBSERVED_INPUTS) {
+        paths.push(entry.path)
+      }
+      sink.write(JSON.stringify([entry.path, entry.mode]))
+      if (entry.digest !== undefined) {
+        sink.write(entry.digest)
+      }
+    }
+    chunks.push(new Uint8Array(sink.end()))
+  }
+  return { paths, chunks }
+}
+
+async function digestEntries(gate: Gate, directory: string, chunks: Uint8Array[]): Promise<string> {
   const hash = createHash("sha256").update(
     JSON.stringify({
       directory,
@@ -175,11 +195,8 @@ async function digestEntries(
       declaredInputVersion: DECLARED_INPUT_VERSION,
     }),
   )
-  for (const entry of hashed) {
-    hash.update(JSON.stringify([entry.path, entry.mode]))
-    if (entry.digest !== undefined) {
-      hash.update(entry.digest)
-    }
+  for (const chunk of chunks) {
+    hash.update(chunk)
   }
   return hash.digest("hex")
 }

@@ -15,6 +15,7 @@ import { InvalidCheckpointError } from "./invalidCheckpointError.ts"
 import { journalCheckpoint } from "./journal.ts"
 import { parseJsonTextOrError } from "./jsonSpans.ts"
 import { INTEGRATION_CHECKOUT_NAME } from "./planFrontmatter.ts"
+import { runVerificationTotals } from "./runTiming.ts"
 import { createKeyedSerializer } from "./sequential.ts"
 
 /** The checkpoint file name inside each plan's factory state directory. */
@@ -160,6 +161,10 @@ const checkpointWrites = createKeyedSerializer()
 function saveCheckpoint(root: string, checkpoint: Checkpoint): Promise<void> {
   const dir = slugDir(root, checkpoint.slug)
   checkpoint.updatedAt = Date.now()
+  const verification = runVerificationTotals(checkpoint.slug)
+  if (verification !== undefined) {
+    checkpoint.verification = verification
+  }
   const text = `${JSON.stringify(checkpoint, null, 2)}\n`
   journalCheckpoint(checkpoint)
   return checkpointWrites.run(dir, () => writeCheckpoint(dir, text))

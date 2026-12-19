@@ -12,6 +12,7 @@ import {
   isOptionalString,
   isPlainRecord,
 } from "./record.ts"
+import { validVerificationTotals } from "./runTiming.ts"
 import { validTokenStages, validTokenTotals } from "./tokenUsage.ts"
 import { isImplementationRole, SEVERITIES } from "./types.ts"
 
@@ -130,6 +131,7 @@ function validCheckpoint(value: unknown, slug: string): value is Checkpoint {
     optionalCount(record.planGateCorrections) &&
     optionalPlanCorrection(record.planCorrection) &&
     optionalCount(record.planTierMs) &&
+    (record.verification === undefined || validVerificationTotals(record.verification)) &&
     optionalSessionId(record.invokingSessionID) &&
     checkpointDeliveryIssue(record) === undefined &&
     Object.values(record.tasks).every(validTaskCheckpoint)

@@ -1,10 +1,12 @@
 /** What the blocks of a plan's run share: the step it is at, its stop button, its left-out rows and its draft. */
-import { canRequestStop } from "./dashboardRun.ts"
+import { ACTIVE_RUN_PHASES } from "./checkpointTypes.ts"
+import { canRequestStop, executionRunsTasks } from "./dashboardRun.ts"
 import type { DashboardPlan } from "./dashboardTypes.ts"
 import type { NowContext, NowDraft, NowGroup } from "./nowViewContext.ts"
 import type { NowIntake } from "./nowViewInputs.ts"
 import { leftEntries, leftRows, rowsSection } from "./nowViewSections.ts"
 import type { NowAction, NowBlock, NowSection, NowStep } from "./nowViewTypes.ts"
+import { formatDuration } from "./progress.ts"
 
 /** The step a run is at: the final gates once its tasks are landed, else the tasks. */
 function runStep(plan: DashboardPlan): NowStep {
@@ -39,6 +41,36 @@ function leftSections(ctx: NowContext, owner: NowIntake | undefined): NowSection
   )
 }
 
+/** The most recent completed verification work recorded by the live invocation. */
+function verificationSection(plan: DashboardPlan): NowSection[] {
+  const { checkpoint } = plan
+  const totals = checkpoint?.verification
+  if (
+    !executionRunsTasks(plan.execution) ||
+    checkpoint === undefined ||
+    !ACTIVE_RUN_PHASES.has(checkpoint.phase) ||
+    totals === undefined ||
+    Object.values(totals).every((value) => value === 0)
+  ) {
+    return []
+  }
+  return rowsSection("verification", [
+    {
+      id: "verification:scans",
+      mark: "done",
+      label: `Checkout scans ${totals.scans} · ${formatDuration(totals.scanMs)}`,
+      actions: [],
+    },
+    {
+      id: "verification:commands",
+      mark: "done",
+      label: `Gate commands ${totals.commands} · ${formatDuration(totals.commandMs)}`,
+      detail: `Reused ${totals.reused} · slot wait ${formatDuration(totals.waitMs)}`,
+      actions: [],
+    },
+  ])
+}
+
 /** A block's draft with the plan's slug it shows. */
 function draftOf(
   plan: DashboardPlan,
@@ -49,4 +81,4 @@ function draftOf(
   return { block: { id: plan.slug, ...block }, group, at, slugs: [plan.slug] }
 }
 
-export { draftOf, hasRequest, leftSections, runStep, stopActions }
+export { draftOf, hasRequest, leftSections, runStep, stopActions, verificationSection }

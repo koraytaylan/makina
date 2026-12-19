@@ -100,8 +100,9 @@ async function sweep(root: string, gates: Gate[], signal: AbortSignal) {
 
 async function measure(roots: string[], gates: Gate[], scope: string, tracked: number) {
   const reads = spyOn(await import("../src/checkoutSnapshot.ts"), "checkoutSnapshot")
+  const samples = roots.map((): number[] => [])
   try {
-    return await mapSequentially(
+    const results = await mapSequentially(
       Array.from({ length: WARM_RUNS + 1 }, (_, i) => i),
       async (iteration) => {
         reads.mockClear()
@@ -117,10 +118,19 @@ async function measure(roots: string[], gates: Gate[], scope: string, tracked: n
             .map((call) => call[2])
           const row = { tracked, scope, checkouts, index, iteration, scans, batchMs, ...timing }
           process.stdout.write(`${JSON.stringify(row)}\n`)
+          if (iteration > 0) {
+            samples[index]?.push(timing.wallMs)
+          }
           return { hits: timing.hits, passed: timing.passed, scans }
         })
       },
     )
+    for (const [index, times] of samples.entries()) {
+      const warmMedianMs = times.sort((left, right) => left - right)[Math.floor(WARM_RUNS / 2)]
+      const summary = { tracked, scope, checkouts: roots.length, index, warmMedianMs }
+      process.stdout.write(`${JSON.stringify(summary)}\n`)
+    }
+    return results
   } finally {
     reads.mockRestore()
   }
@@ -181,6 +191,12 @@ test.each([SMALL_CHECKOUT, LARGE_CHECKOUT, VERY_LARGE_CHECKOUT])(
         "broad",
         tracked,
       )
+      const overlapping = await measure(
+        [root],
+        GATES.map((gate, i) => ({ ...gate, inputs: ["src/**", `new/${i}`] })),
+        "overlapping",
+        tracked,
+      )
       const prepared = await measure(
         [root],
         GATES.map((gate) => ({
@@ -195,6 +211,7 @@ test.each([SMALL_CHECKOUT, LARGE_CHECKOUT, VERY_LARGE_CHECKOUT])(
       )
       expect(declared).toEqual(expectedSweeps(1, ["task baseline", ...PROOF_SCANS, "acceptance"]))
       expect(broad).toEqual(declared)
+      expect(overlapping).toEqual(declared)
       expect(checkout).toEqual(expectedSweeps(1, ["task baseline", ...PROOF_SCANS]))
       expect(prepared).toEqual(
         expectedSweeps(1, ["task baseline", "setup", "setup", ...PROOF_SCANS]),

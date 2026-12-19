@@ -6,7 +6,8 @@ import { runGatesApplyingFixes } from "../src/gateFix.ts"
 import { runGates } from "../src/gates.ts"
 import { commitAll } from "../src/gitTree.ts"
 import { noop } from "../src/noop.ts"
-import { mapBounded } from "../src/sequential.ts"
+import { proofDigest, sweepInputReader } from "../src/proofDigest.ts"
+import { mapBounded, mapSequentially } from "../src/sequential.ts"
 import { SNAPSHOT_HASH_CONCURRENCY } from "../src/snapshotEntries.ts"
 import { scratchDirectories } from "./execution.ts"
 import { checkoutFixture, fixture, unkeyable, unkeyableSweep } from "./verificationFixtures.ts"
@@ -94,6 +95,34 @@ test("recursive inputs share fresh file reads with each command guard and the ac
     expect(paths.filter((path) => path === join(root, "src/.dep"))).toHaveLength(2 + gates.length)
   } finally {
     hashes.mockRestore()
+  }
+})
+
+test("overlapping declarations enumerate each glob and validate each file once per fresh read", async () => {
+  const root = await sourceCheckout()
+  const reader = sweepInputReader(root)
+  const gates = [
+    { name: "source", command: "cat src/0", inputs: ["src/**"] },
+    { name: "both", command: "cat src/0 input", inputs: ["input", "./src/**"] },
+    { name: "subset", command: "cat src/0", inputs: ["src/0*"] },
+  ]
+  const expected = await mapSequentially(gates, (gate) => proofDigest(gate, root))
+  const scans = spyOn(Bun.Glob.prototype, "scan")
+  const stats = spyOn(await import("node:fs/promises"), "lstat")
+  try {
+    const read = async () => {
+      expect(await mapSequentially(gates, (gate) => reader.read(gate))).toEqual(expected)
+      expect(scans).toHaveBeenCalledTimes(2)
+      expect(stats.mock.calls.filter(([path]) => path === join(root, "src/0"))).toHaveLength(1)
+    }
+    await read()
+    reader.clear()
+    scans.mockClear()
+    stats.mockClear()
+    await read()
+  } finally {
+    scans.mockRestore()
+    stats.mockRestore()
   }
 })
 

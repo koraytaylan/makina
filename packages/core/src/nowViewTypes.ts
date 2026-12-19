@@ -159,6 +159,7 @@ interface NowRow {
 type NowSectionId =
   | "needs-you"
   | "working"
+  | "verification"
   | "plan"
   | "up-next"
   | "after-repair"

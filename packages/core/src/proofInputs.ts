@@ -1,6 +1,6 @@
 import type { Stats } from "node:fs"
 import { lstat, readdir, realpath } from "node:fs/promises"
-import { basename, dirname, join, normalize, resolve, sep } from "node:path"
+import { dirname, join, normalize, resolve, sep } from "node:path"
 import { compareCodeUnits } from "./compare.ts"
 import { canonicalPathFromBase } from "./fsCanonicalPath.ts"
 import { lstatIfPresent } from "./fsPath.ts"
@@ -20,41 +20,67 @@ import {
 
 /** Concurrent path validations while expanding declared gate inputs. */
 const INPUT_PATH_CONCURRENCY = 16
+const MAX_OBSERVED_INPUTS = 100_000
 const GLOB_METACHARACTER = /[?*[\]{}]/u
 const TRAILING_SEPARATOR = /\/$/u
 const TRAILING_DOT_SEGMENT = /\/\.\/*$/u
+
+/** Validated inputs belong to one read-only interval, never to a previous checkout scan. */
+interface InputInventory {
+  globs: Map<string, string[]>
+  paths: number
+  validated: Map<string, Stats>
+}
+
+interface InputEntry {
+  path: string
+  mode: number
+  digest?: Buffer
+}
 
 /** Read the paths, modes and file hashes of a gate's declared input closure in digest order. */
 async function hashedInputs(
   patterns: string[],
   directory: string,
   signal?: AbortSignal,
-  { observed, onFile }: FileMeasurements = {},
+  { observed, onFile, inventory }: FileMeasurements & { inventory?: InputInventory } = {},
 ) {
   const started = performance.now()
-  const matches = await inputPaths(patterns, directory, signal)
-  const closure = await inputClosure(matches, directory, signal)
-  const ordered = [...closure].sort(([left], [right]) => compareCodeUnits(left, right))
-  const hashed = await mapBounded(
-    ordered,
-    SNAPSHOT_HASH_CONCURRENCY,
-    async ([path, info], _, childSignal) => {
-      let digest: Buffer | undefined
-      if (info.isFile()) {
-        const measured =
-          matchingFile(observed?.get(path), info) ??
-          (await fileHash(resolve(directory, path), path, info, childSignal))
-        onFile?.(path, measured)
-        ;({ digest } = measured)
+  const matches = await inputPaths(patterns, directory, signal, inventory)
+  const closure = await inputClosure(matches, directory, signal, inventory?.validated)
+  const pending: { entry: InputEntry; info: Stats }[] = []
+  const entries: InputEntry[] = []
+  for (const [path, info] of closure) {
+    const entry: InputEntry = { path, mode: info.mode }
+    entries.push(entry)
+    if (info.isFile()) {
+      if (inventory && inventory.validated.size < MAX_OBSERVED_INPUTS) {
+        inventory.validated.set(path, info)
       }
-      return { path, mode: info.mode, digest }
+      const measured = matchingFile(observed?.get(path), info)
+      if (measured) {
+        entry.digest = measured.digest
+      } else {
+        pending.push({ entry, info })
+      }
+    }
+  }
+  await mapBounded(
+    pending,
+    SNAPSHOT_HASH_CONCURRENCY,
+    async ({ entry, info }, _, childSignal) => {
+      const { path } = entry
+      const measured = await fileHash(resolve(directory, path), path, info, childSignal)
+      onFile?.(path, measured)
+      entry.digest = measured.digest
     },
     { parent: signal },
   )
   signal?.throwIfAborted()
+  entries.sort((a, b) => compareCodeUnits(a.path, b.path))
   recordRunWork({ inputMs: performance.now() - started })
-  journalTiming("proof.inputs", directory, started, { entries: hashed.length })
-  return hashed
+  journalTiming("proof.inputs", directory, started, { entries: entries.length })
+  return entries
 }
 
 /**
@@ -67,12 +93,13 @@ async function inputClosure(
   matches: ReadonlyMap<string, "glob" | "literal">,
   directory: string,
   signal?: AbortSignal,
+  validated?: ReadonlyMap<string, Stats>,
 ): Promise<Map<string, Stats>> {
   const root = resolve(directory)
   const checkout = {
     root,
     canonical: await realpath(directory),
-    parents: new Map<string, Promise<string>>(),
+    parents: new Map<string, Promise<boolean>>(),
   }
   const closure = new Map<string, Stats>()
   const expandDirectory = async (dirPath: string): Promise<void> => {
@@ -82,7 +109,7 @@ async function inputClosure(
     const checked = await mapBounded(unseen, INPUT_PATH_CONCURRENCY, async (entry) => {
       signal?.throwIfAborted()
       const childPath = join(dirPath, entry)
-      const info = await checkedDirectChild(childPath, root)
+      const info = validated?.get(childPath) ?? (await checkedDirectChild(childPath, root))
       return { childPath, info }
     })
     const subdirs: string[] = []
@@ -95,13 +122,18 @@ async function inputClosure(
     await forEachSequentially(subdirs, expandDirectory)
   }
   // A matched directory already covers its descendants, independent of glob order.
-  const roots = [...matches].filter(([path]) => {
+  const roots = [...matches].filter(([path, kind]) => {
     let parent = dirname(path)
     while (parent !== "." && parent !== sep) {
       if (matches.has(parent)) {
         return false
       }
       parent = dirname(parent)
+    }
+    const known = validated?.get(path)
+    if (kind === "glob" && known) {
+      closure.set(path, known)
+      return false
     }
     return true
   })
@@ -114,15 +146,16 @@ async function inputClosure(
     }),
     { parent: signal },
   )
-  await forEachSequentially(entries, async ({ path, info }) => {
-    if (!info) {
-      return
+  const directories: string[] = []
+  for (const { path, info } of entries) {
+    if (info) {
+      closure.set(path, info)
+      if (info.isDirectory()) {
+        directories.push(path)
+      }
     }
-    closure.set(path, info)
-    if (info.isDirectory()) {
-      await expandDirectory(path)
-    }
-  })
+  }
+  await forEachSequentially(directories, expandDirectory)
   return closure
 }
 
@@ -151,7 +184,7 @@ async function checkedDirectChild(path: string, root: string): Promise<Stats> {
 /** Validate an input inside the checkout, checking symlink ancestors even if a literal is absent. */
 async function checkedInput(
   path: string,
-  checkout: { root: string; canonical: string; parents: Map<string, Promise<string>> },
+  checkout: { root: string; canonical: string; parents: Map<string, Promise<boolean>> },
   allowAbsent: boolean,
 ): Promise<Stats | undefined> {
   const absolute = resolve(checkout.root, path)
@@ -164,26 +197,29 @@ async function checkedInput(
   } else {
     info = await lstat(absolute)
   }
-  let resolved: string
+  let canonical: boolean
   if (info) {
     assertValidInputStat(path, info)
     if (allowAbsent) {
-      resolved = await realpath(absolute)
+      canonical = (await realpath(absolute)) === join(checkout.canonical, path)
     } else {
       // Globs enumerate the entry itself. As with readdir, lstat rejects a
       // final link and siblings share the check of their parent directory.
-      const parent = dirname(absolute)
+      const parent = dirname(path)
       let actual = checkout.parents.get(parent)
       if (!actual) {
-        actual = realpath(parent)
+        actual = realpath(dirname(absolute)).then(
+          (resolved) => resolved === join(checkout.canonical, parent),
+        )
         checkout.parents.set(parent, actual)
       }
-      resolved = join(await actual, basename(absolute))
+      canonical = await actual
     }
   } else {
-    resolved = await canonicalPathFromBase(checkout.canonical, path)
+    canonical =
+      (await canonicalPathFromBase(checkout.canonical, path)) === join(checkout.canonical, path)
   }
-  if (resolved !== join(checkout.canonical, path)) {
+  if (!canonical) {
     throw new Error(
       `verification input '${path}' traverses a symlink; declare regular-file inputs instead`,
     )
@@ -195,6 +231,7 @@ async function inputPaths(
   patterns: string[],
   directory: string,
   signal?: AbortSignal,
+  inventory?: InputInventory,
 ): Promise<Map<string, "glob" | "literal">> {
   const paths = new Map<string, "glob" | "literal">()
   await forEachSequentially(patterns, async (pattern) => {
@@ -208,13 +245,25 @@ async function inputPaths(
       }
       return
     }
-    for await (const path of new Bun.Glob(normalizedGlob(pattern, normalized)).scan({
-      cwd: directory,
-      dot: true,
-      onlyFiles: false,
-    })) {
+    const glob = normalizedGlob(pattern, normalized)
+    const cached = inventory?.globs.get(glob)
+    if (cached) {
+      for (const path of cached) {
+        paths.set(path, "glob")
+      }
+      return
+    }
+    const matches: string[] = []
+    const options = { cwd: directory, dot: true, onlyFiles: false }
+    for await (const path of new Bun.Glob(glob).scan(options)) {
       signal?.throwIfAborted()
-      paths.set(normalize(path), "glob")
+      const match = normalize(path)
+      paths.set(match, "glob")
+      matches.push(match)
+    }
+    if (inventory && inventory.paths + matches.length <= MAX_OBSERVED_INPUTS) {
+      inventory.globs.set(glob, matches)
+      inventory.paths += matches.length
     }
   })
   return paths
@@ -259,4 +308,5 @@ async function fileHash(
   }
 }
 
-export { GLOB_METACHARACTER, hashedInputs }
+export type { InputInventory }
+export { GLOB_METACHARACTER, hashedInputs, MAX_OBSERVED_INPUTS }

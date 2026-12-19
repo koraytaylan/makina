@@ -10,6 +10,7 @@ import type { StoredWorkCard } from "./workCards.ts"
 const SECTION_TITLES: Readonly<Record<NowSectionId, string>> = {
   "needs-you": "NEEDS YOU",
   working: "WORKING",
+  verification: "VERIFICATION AT LAST SAVE",
   plan: "THE PLAN",
   "up-next": "UP NEXT",
   "after-repair": "AFTER THE REPAIR",

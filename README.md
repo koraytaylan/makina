@@ -2447,6 +2447,11 @@ not add up to elapsed time. The local journal records `run.timing` even on
 failure, including regular-file bytes in top-level checkout scans. A resume
 starts fresh totals.
 
+During task execution, the Now view shows completed checkout scans, gate
+commands, slot wait and reused checks as of the last checkpoint save. These
+totals can overlap and exclude work still in progress. They refresh on
+existing saves without adding writes.
+
 Whole-checkout proofs still read every relevant file, even on cache hits.
 A scan hashes up to 32 files at a time. Whole-checkout scans process sorted
 paths in groups of 2,048 so completed file digests can be released as the
@@ -2457,17 +2462,22 @@ checkout scan and the first lookup, and between each command’s checkout
 scan and the next input read. Acceptance expands the inputs afresh and
 shares those new hashes with its checkout scan. Each reuse checks file
 identity, mode, size and timestamps. Ignored inputs are read separately.
-Broad globs still require a directory walk and can cost more than a
-whole-checkout lookup.
+Checks with overlapping inputs share matching glob expansions and regular
+file validation until a command can write. Acceptance starts fresh. Broad
+globs still require a directory walk and can cost more than a whole-checkout
+lookup. If the checkout covers all dependencies, omitting `inputs` avoids
+that extra walk. Include ignored dependencies explicitly when needed.
 Makina collects untracked paths in the same Git status call, so an existing
 proof for a checkout with untracked directories may need one fresh run.
 Declare `inputs` only when they cover every input that can affect the check.
 To measure the difference, run
 `bun test ./packages/core/test/verification.bench.ts` at the repository root.
 It runs five checks on 2,000, 20,000 and 100,000 tracked files plus 100
-untracked files. It compares individual file inputs, `src/**`, whole-checkout
-inputs and shared setup. It reports scan stages, cache hits and elapsed time
-for each sweep and its commands. It also runs two independent 20,000-file
+untracked files. It compares individual file inputs, `src/**`, overlapping
+inputs (the same glob plus a different file per check), whole-checkout inputs
+and shared setup. It reports scan stages, cache hits and elapsed time for
+each sweep and its commands. Compare `warmMedianMs` for the same scope and
+checkout size on the same machine. It also runs two independent 20,000-file
 checkouts concurrently and reports each checkout's time and the elapsed time
 for the pair.
 The benchmark checks scan stages and cache hits on every sweep. It also

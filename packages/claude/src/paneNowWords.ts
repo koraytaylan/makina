@@ -79,6 +79,7 @@ const MARKS: Readonly<Record<NowMark, true>> = {
 const SECTION_IDS: Readonly<Record<NowSectionId, true>> = {
   "needs-you": true,
   working: true,
+  verification: true,
   plan: true,
   "up-next": true,
   "after-repair": true,

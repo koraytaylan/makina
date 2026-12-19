@@ -1,10 +1,12 @@
 /** A card on the pane's wire: the role agent its press opens, its newest log lines, and the bound of a page of cards. */
 import { expect, test } from "bun:test"
 import { MAX_NOW_LOG_LINES } from "@makina/core/nowViewBounds.ts"
+import { task as nowTask, plan, saved } from "@makina/core/test/nowViewFixture.ts"
 import { MAX_COMMAND_TEXT_CHARS } from "../src/bridgeProtocol.ts"
 import { paneNowParts } from "../src/paneNow.ts"
 import { assemblePaneNow } from "../src/paneNowAssemble.ts"
 import { parsePaneNowPage } from "../src/paneNowModel.ts"
+import { paneLines, widest } from "./claudePaneNowLayout.ts"
 import { implementingView } from "./claudePaneNowScenes.ts"
 
 const NO_QUEUE = { head: { title: "", more: 0 }, items: [] }
@@ -42,6 +44,39 @@ test("a card's role agent reaches its card, only its task's, and survives the wi
   const page = parsePaneNowPage(pageOf(parts, parts.fragments))
   expect(page?.fragments).toEqual(parts.fragments)
   expect(assemblePaneNow(parts.head, parts.fragments)).toBeDefined()
+})
+
+test("verification totals survive the Claude pane wire and fit its narrow drawing", () => {
+  const columns = 33
+  const view = implementingView({
+    plans: [
+      plan("0001-a", {
+        execution: "running",
+        checkpoint: saved("0001-a", {
+          phase: "running",
+          verification: {
+            scans: 8,
+            scanMs: 9000,
+            commands: 3,
+            commandMs: 120_000,
+            reused: 5,
+            waitMs: 4000,
+          },
+        }),
+        tasks: [nowTask("t1")],
+      }),
+    ],
+  })
+  const parts = paneNowParts(view, NO_QUEUE, () => undefined)
+  const page = parsePaneNowPage(pageOf(parts, parts.fragments))
+  expect(page?.fragments).toEqual(parts.fragments)
+  const lines = paneLines(view, columns)
+  const rendered = lines.join("\n")
+  expect(rendered).toContain("VERIFICATION AT LAST SAVE")
+  expect(rendered).toContain("Checkout scans 8 · 9s")
+  expect(rendered).toContain("Gate commands 3 · 2m 0s")
+  expect(rendered).toContain("Reused 5 · slot wait 4s")
+  expect(widest(lines)).toBeLessThanOrEqual(columns)
 })
 
 test("a malformed agent id refuses the page, and a card with no agent carries none", () => {

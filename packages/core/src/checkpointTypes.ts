@@ -6,6 +6,7 @@ import type {
   ORCHESTRATOR_SESSION_ID_KEY,
   REVIEWER_SESSION_ID_KEY,
 } from "./externalKeys.ts"
+import type { VerificationTotals } from "./runTiming.ts"
 import type { TokenStages, TokenTotals } from "./tokenUsage.ts"
 import type { Finding, ImplementationRole, Verdict } from "./types.ts"
 
@@ -274,6 +275,8 @@ export interface Checkpoint {
   planCorrection?: PlanCorrectionRecord
   /** Elapsed milliseconds of the last whole landing sweep, used to decide whether to sweep again. */
   planTierMs?: number
+  /** Verification work of the most recent invocation, as of its latest checkpoint save. */
+  verification?: VerificationTotals
   /** Tokens spent by integration review, fix and amendment sessions, cumulative across resumes. */
   integrationTokens?: TokenTotals
   /** {@link Checkpoint.integrationTokens} split by the stage that spent them. */

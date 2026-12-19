@@ -8,7 +8,7 @@ import { afterEach, expect, mock, setSystemTime, spyOn, test } from "bun:test"
 import { displayWidth } from "@makina/core/displayWidth.ts"
 import { SESSION_ID_FIELD } from "@makina/core/externalKeys.ts"
 import type { NowViewInputs } from "@makina/core/nowViewInputs.ts"
-import { NOW } from "@makina/core/test/nowViewFixture.ts"
+import { NOW, inputs as nowInputs, plan, saved, task } from "@makina/core/test/nowViewFixture.ts"
 import type { TestRendererSetup } from "@opentui/core/testing"
 import { testRender } from "@opentui/solid"
 import {
@@ -126,6 +126,35 @@ test("a block's stop is drawn under its head", async () => {
     "▸ stop  /makina-stop-plan 0001-a",
   ])
   expect(widest(frame)).toBeLessThanOrEqual(WIDE)
+})
+
+test.each(WIDTHS)("verification totals fit the run panel at %i columns", async (width) => {
+  const data = nowInputs({
+    plans: [
+      plan("0001-a", {
+        execution: "running",
+        checkpoint: saved("0001-a", {
+          phase: "running",
+          verification: {
+            scans: 8,
+            scanMs: 9000,
+            commands: 3,
+            commandMs: 120_000,
+            reused: 5,
+            waitMs: 4000,
+          },
+        }),
+        tasks: [task("t1")],
+      }),
+    ],
+  })
+  const frame = await waitForFrame(await renderPanel(width, data), [
+    "VERIFICATION AT LAST SAVE",
+    "Checkout scans 8 · 9s",
+    "Gate commands 3 · 2m 0s",
+    "Reused 5 · slot wait 4s",
+  ])
+  expect(widest(frame)).toBeLessThanOrEqual(width)
 })
 
 test("a row's url is drawn under it", async () => {

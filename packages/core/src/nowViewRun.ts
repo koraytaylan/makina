@@ -13,7 +13,14 @@ import type { NowContext, NowDraft } from "./nowViewContext.ts"
 import type { NowIntake } from "./nowViewInputs.ts"
 import { planSubject, progressOf, railKindOf, railOf } from "./nowViewRail.ts"
 import { needsDraft, reviewDraft } from "./nowViewRunEnd.ts"
-import { draftOf, hasRequest, leftSections, runStep, stopActions } from "./nowViewRunParts.ts"
+import {
+  draftOf,
+  hasRequest,
+  leftSections,
+  runStep,
+  stopActions,
+  verificationSection,
+} from "./nowViewRunParts.ts"
 import { cardsSection, rowsSection } from "./nowViewSections.ts"
 import {
   causeSentence,
@@ -130,6 +137,7 @@ function workingDraft(
     progress: progressOf(scope),
     sections: [
       ...cardsSection("working", cards),
+      ...verificationSection(plan),
       ...rowsSection("failed", failedRows(scope, undefined)),
       ...rowsSection("up-next", waiting),
       ...rowsSection("done", doneRows(scope, { past: step === "gates", gatesPassed: false })),
