@@ -1,5 +1,5 @@
 import { failureFingerprint, type GateExecution } from "./gateFingerprint.ts"
-import { byteBounded, headAndTailLines } from "./gateResult.ts"
+import { byteBounded, type GateWaitDeadline, headAndTailLines } from "./gateResult.ts"
 import { gateSlot } from "./gateSlots.ts"
 import { journalEvent } from "./journal.ts"
 import { runShellWith } from "./runShell.ts"
@@ -12,7 +12,7 @@ interface GateCommandOptions {
   /** Each decoded chunk of the command's output as it arrives; display only. */
   readonly onOutput?: (text: string) => void
   /** Called when the command joins the queue for a gate slot. */
-  readonly onWait?: () => Promise<void> | void
+  readonly onWait?: (until: GateWaitDeadline) => Promise<void> | void
   /** Called once the command holds its slot, before it runs; display only. */
   readonly onRun?: () => void
 }
@@ -31,7 +31,7 @@ async function runGate(
   { signal, onOutput, onWait, onRun }: GateCommandOptions = {},
 ): Promise<GateExecution> {
   const queued = performance.now()
-  const release = await gateSlot(signal, onWait)
+  const release = await gateSlot(signal, onWait, gate.timeoutMs)
   const waitMs = Math.round(performance.now() - queued)
   try {
     onRun?.()

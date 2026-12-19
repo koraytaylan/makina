@@ -1,9 +1,9 @@
 /** Process-wide bound role catalogs, proof caches and in-flight verification. */
 import { gateExecutionIdentity } from "./gateFingerprint.ts"
-import type { GateProgress, GateResult } from "./gateResult.ts"
+import { commandTimeout, waitDeadline } from "./gateProgress.ts"
+import type { GateProgress, GateResult, GateWaitDeadline } from "./gateResult.ts"
 import { reportGateWait } from "./gateSlots.ts"
 import { reloadSafeRegistry } from "./hostRegistry.ts"
-import { DEFAULT_GATE_TIMEOUT_MS } from "./runShell.ts"
 import { REPEAT, repeatSequentially } from "./sequential.ts"
 import type { Gate } from "./types.ts"
 
@@ -22,6 +22,7 @@ interface VerificationCall {
   signal: AbortSignal
   phase: "checking" | "queued" | "running"
   until: number
+  waitUntil?: GateWaitDeadline
 }
 
 function observeVerification({ activity }: VerificationPolicy, signal: AbortSignal) {
@@ -30,13 +31,15 @@ function observeVerification({ activity }: VerificationPolicy, signal: AbortSign
   const mark = (phase: VerificationCall["phase"], duration = 0) => {
     call.phase = phase
     call.until = Date.now() + duration
+    call.waitUntil = undefined
     activity.revision += 1
   }
   return {
-    onProgress({ kind, gate }: GateProgress) {
+    onProgress(progress: GateProgress) {
+      const { kind } = progress
       if (kind === "wait") {
-        // A short command can queue behind a long one. Never spend its execution budget in line.
-        mark("queued", Math.max(DEFAULT_GATE_TIMEOUT_MS, gate.timeoutMs ?? 0))
+        mark("queued")
+        call.waitUntil = waitDeadline(progress)
       } else if (kind === "start") {
         mark("checking")
       } else if (call.until > Date.now()) {
@@ -44,12 +47,8 @@ function observeVerification({ activity }: VerificationPolicy, signal: AbortSign
         activity.revision += 1
       }
     },
-    onRunning({ phase, gate, step }: GateProgress) {
-      let timeout = gate.timeoutMs
-      if (phase === "setup") {
-        timeout = gate.setup?.find((setup) => setup.name === step)?.timeoutMs
-      }
-      mark("running", timeout ?? DEFAULT_GATE_TIMEOUT_MS)
+    onRunning(progress: GateProgress) {
+      mark("running", commandTimeout(progress))
     },
     onResult: () => mark("checking"),
     [Symbol.dispose]() {
@@ -64,7 +63,7 @@ function verificationActivity(sessionId: string) {
   const activity = verificationRegistry().sessions.get(sessionId)?.activity
   if (activity) {
     for (const call of activity.calls) {
-      if (!call.signal.aborted && call.until > Date.now()) {
+      if (!call.signal.aborted && (call.waitUntil?.() ?? call.until) > Date.now()) {
         return { revision: activity.revision, phase: call.phase }
       }
     }
@@ -86,6 +85,11 @@ function verificationRegistry(): VerificationRegistry {
   }))
 }
 
+/** Pending promises retain their shape across plugin reloads; the deadline belongs to the owner. */
+function proofDeadlines(): WeakMap<Promise<unknown>, GateWaitDeadline> {
+  return reloadSafeRegistry("verificationProofDeadlines", () => new WeakMap())
+}
+
 interface PreparedProof {
   result: GateResult
   digest?: string
@@ -101,18 +105,25 @@ interface PreparationOutcome {
  * can consume the same setup without running it again. A waiter must read its inputs
  * afresh and can adopt only an equivalent command failure with a matching digest.
  */
-function coordinatedPreparation(directory: string, signal?: AbortSignal) {
+function coordinatedPreparation(
+  directory: string,
+  signal?: AbortSignal,
+  deadline?: GateWaitDeadline,
+) {
   const pending = reloadSafeRegistry(
     "verificationPreparations",
     () => new Map<string, Promise<PreparationOutcome>>(),
   )
   const finished = Promise.withResolvers<PreparationOutcome>()
+  if (deadline) {
+    proofDeadlines().set(finished.promise, deadline)
+  }
   const outcome: PreparationOutcome = { failures: new Map() }
 
   async function run(
     gate: Gate,
     execute: (waited?: { proof?: PreparedProof }) => Promise<PreparedProof>,
-    onWait: () => void | Promise<void>,
+    onWait: (until: GateWaitDeadline) => void | Promise<void>,
   ): Promise<GateResult> {
     let previous: PreparationOutcome | undefined
     const violation = await repeatSequentially<GateResult | undefined>(async () => {
@@ -125,7 +136,7 @@ function coordinatedPreparation(directory: string, signal?: AbortSignal) {
       if (running === finished.promise) {
         return
       }
-      reportGateWait(onWait)
+      reportGateWait(onWait, proofDeadlines().get(running))
       previous = await waitForProof(running, signal)
       signal?.throwIfAborted()
       return previous.violation ?? REPEAT
@@ -190,6 +201,7 @@ export type { PreparedProof, VerificationPolicy }
 export {
   coordinatedPreparation,
   observeVerification,
+  proofDeadlines,
   settledProof,
   verificationActivity,
   verificationRegistry,

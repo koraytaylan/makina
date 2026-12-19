@@ -186,7 +186,7 @@ function runGatesApplyingFixes(
     await beforeFixes?.()
     const refused = await findSequentially(fixable, async ({ gate, index }) => {
       attempted.add(gate.name)
-      const reporter = sweepReporter(sweep.onProgress, gates, index, sweep.onRunning)
+      const reporter = sweepReporter(gates, index, sweep)
       const refusal = await checkedFix(gate, worktree, log, {
         signal: sweep.signal,
         reporter,

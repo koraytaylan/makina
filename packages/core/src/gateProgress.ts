@@ -1,5 +1,6 @@
 import { excerptEnd } from "./excerpt.ts"
-import type { GateProgress, GateRunOptions } from "./gateResult.ts"
+import type { GateProgress, GateRunOptions, GateWaitDeadline } from "./gateResult.ts"
+import { DEFAULT_GATE_TIMEOUT_MS } from "./runShell.ts"
 import type { Gate } from "./types.ts"
 
 /** The shortest interval between two live output events of one command. */
@@ -8,6 +9,40 @@ const LIVE_OUTPUT_INTERVAL_MS = 1000
 const LINE_BREAK = /[\r\n]/u
 /** The longest live output line a progress event carries. */
 const LIVE_OUTPUT_LINE_CHARACTERS = 160
+
+function commandTimeout({ phase, gate, step }: GateProgress): number {
+  let timeout = gate.timeoutMs
+  if (phase === "setup") {
+    timeout = gate.setup?.find((setup) => setup.name === step)?.timeoutMs
+  }
+  return timeout ?? DEFAULT_GATE_TIMEOUT_MS
+}
+
+/** The finite initial grace for a queued call, plus the actual deadline of its dependency. */
+function waitDeadline(progress: GateProgress): GateWaitDeadline {
+  const until = Date.now() + Math.max(DEFAULT_GATE_TIMEOUT_MS, commandTimeout(progress))
+  return () => Math.max(until, progress.waitUntil?.() ?? 0)
+}
+
+/** A proof owner publishes deadlines of its current step even when it has no role observer. */
+function sweepDeadline(signal?: AbortSignal) {
+  let deadline: GateWaitDeadline = () => 0
+  return {
+    read: () => {
+      if (signal?.aborted) {
+        return 0
+      }
+      return deadline()
+    },
+    announce(progress: GateProgress) {
+      deadline = waitDeadline(progress)
+    },
+    running(progress: GateProgress) {
+      const until = Date.now() + commandTimeout(progress)
+      deadline = () => until
+    },
+  }
+}
 
 /**
  * An observer of one running command's output: it keeps the latest non-empty line and emits it
@@ -40,10 +75,10 @@ function liveOutputObserver(emit: (line: string) => void): (text: string) => voi
  * `observe` returns the output observer of a command, both tagged with the gate's position.
  */
 function sweepReporter(
-  onProgress: GateRunOptions["onProgress"],
   gates: readonly Gate[],
   offset: number,
-  onRunning?: GateRunOptions["onRunning"],
+  { onProgress, onRunning }: Pick<GateRunOptions, "onProgress" | "onRunning">,
+  activity?: ReturnType<typeof sweepDeadline>,
 ) {
   const index = offset + 1
   const gate = gates[offset] as Gate
@@ -59,19 +94,39 @@ function sweepReporter(
     phase: GateProgress["phase"],
     step: string,
     command: string,
-    output = "waiting for a free gate slot",
-  ) => onProgress?.({ ...event(phase, step, command), kind: "wait", output })
+    {
+      output = "waiting for a free gate slot",
+      waitUntil,
+    }: { output?: string; waitUntil?: GateWaitDeadline } = {},
+  ) => {
+    const progress = { ...event(phase, step, command), kind: "wait" as const, output, waitUntil }
+    activity?.announce(progress)
+    return onProgress?.(progress)
+  }
   return {
-    announce: (phase: GateProgress["phase"], step: string, command: string) =>
-      onProgress?.({ ...event(phase, step, command), kind: "start" }),
+    announce: (phase: GateProgress["phase"], step: string, command: string) => {
+      const progress = { ...event(phase, step, command), kind: "start" as const }
+      activity?.announce(progress)
+      return onProgress?.(progress)
+    },
     waiting,
-    waitingForPreparation: () =>
-      waiting("gate", gate.name, gate.command, "waiting for verification in this checkout"),
-    waitingForProof: () =>
-      waiting("gate", gate.name, gate.command, "waiting for verification of this gate"),
+    waitingForPreparation: (until: GateWaitDeadline) =>
+      waiting("gate", gate.name, gate.command, {
+        output: "waiting for verification in this checkout",
+        waitUntil: until,
+      }),
+    waitingForProof: (until: GateWaitDeadline) =>
+      waiting("gate", gate.name, gate.command, {
+        output: "waiting for verification of this gate",
+        waitUntil: until,
+      }),
+    deadline: activity?.read,
     // A command that holds its slot reports it runs, as a start event, without awaiting its observer.
-    running: (phase: GateProgress["phase"], step: string, command: string) =>
-      onRunning?.({ ...event(phase, step, command), kind: "start" }),
+    running: (phase: GateProgress["phase"], step: string, command: string) => {
+      const progress = { ...event(phase, step, command), kind: "start" as const }
+      activity?.running(progress)
+      onRunning?.(progress)
+    },
     // An output event is sent synchronously from the command's stream; its observer never awaits.
     observe: (phase: GateProgress["phase"], step: string, command: string) => {
       if (onProgress === undefined) {
@@ -96,7 +151,8 @@ function commandOptions(
 ) {
   return {
     onOutput: reporter.observe(phase, step, command),
-    onWait: () => reporter.waiting(phase, step, command),
+    onWait: (until: GateWaitDeadline) =>
+      reporter.waiting(phase, step, command, { waitUntil: until }),
     onRun: () => reporter.running(phase, step, command),
   }
 }
@@ -104,8 +160,11 @@ function commandOptions(
 export type { SweepReporter }
 export {
   commandOptions,
+  commandTimeout,
   LIVE_OUTPUT_INTERVAL_MS,
   LIVE_OUTPUT_LINE_CHARACTERS,
   liveOutputObserver,
+  sweepDeadline,
   sweepReporter,
+  waitDeadline,
 }

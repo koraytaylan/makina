@@ -8,9 +8,11 @@
  * The pool is process-wide, so a plugin reload keeps it and every run in the
  * process shares it. The smallest limit held by active work wins.
  */
+import type { GateWaitDeadline } from "./gateResult.ts"
 import { reloadSafeRegistry } from "./hostRegistry.ts"
 import { journalFailure } from "./journal.ts"
 import { PlanningPool } from "./planningPool.ts"
+import { DEFAULT_GATE_TIMEOUT_MS } from "./runShell.ts"
 
 /** The number of gate executions allowed at once when no settings say otherwise. */
 const DEFAULT_GATE_SLOTS = 2
@@ -55,20 +57,36 @@ function holdGateSlotLimit(limit: number): Disposable {
  * failed notice cannot change the order or hold a slot. Release is idempotent.
  * @throws The abort reason when `signal` aborts while the caller waits.
  */
-function gateSlot(signal?: AbortSignal, onWait?: () => Promise<void> | void): Promise<() => void> {
+async function gateSlot(
+  signal?: AbortSignal,
+  onWait?: (until: GateWaitDeadline) => Promise<void> | void,
+  timeoutMs = DEFAULT_GATE_TIMEOUT_MS,
+): Promise<() => void> {
   const pool = gateSlots()
+  const active = reloadSafeRegistry("factoryGateDeadlines", () => new Map<symbol, number>())
   const waiting = pool.saturated()
   const slot = pool.acquire(signal ?? new AbortController().signal)
   if (waiting && !signal?.aborted) {
-    reportGateWait(onWait)
+    // Each handoff makes the next active command's actual deadline visible to
+    // every queued caller. Later arrivals cannot overtake the FIFO queue.
+    reportGateWait(onWait, () => Math.max(0, ...active.values()))
   }
-  return slot
+  const release = await slot
+  const owner = Symbol("gate slot owner")
+  active.set(owner, Date.now() + timeoutMs)
+  return () => {
+    active.delete(owner)
+    release()
+  }
 }
 
 /** A queue notice must never delay or reject the wait for a slot or a shared proof. */
-function reportGateWait(onWait?: () => Promise<void> | void): void {
+function reportGateWait(
+  onWait?: (until: GateWaitDeadline) => Promise<void> | void,
+  until: GateWaitDeadline = () => 0,
+): void {
   if (onWait) {
-    Promise.try(onWait).catch((error: unknown) => journalFailure("gate queue notice", error))
+    Promise.try(onWait, until).catch((error: unknown) => journalFailure("gate queue notice", error))
   }
 }
 

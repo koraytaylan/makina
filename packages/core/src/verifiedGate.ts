@@ -1,7 +1,7 @@
 /** Proof reuse for gate runs: cache lookups, pending-proof coordination and post-execution input checks. */
 import { errorMessage } from "./errorMessage.ts"
 import { failedExecution, failureFingerprint, type GateExecution } from "./gateFingerprint.ts"
-import type { GateResult } from "./gateResult.ts"
+import type { GateResult, GateWaitDeadline } from "./gateResult.ts"
 import { reportGateWait } from "./gateSlots.ts"
 import {
   acceptableKeys,
@@ -21,7 +21,12 @@ import {
 } from "./proofDigest.ts"
 import type { FileObserver } from "./snapshotMeasurements.ts"
 import type { Gate } from "./types.ts"
-import { settledProof, verificationRegistry, waitForProof } from "./verificationRegistry.ts"
+import {
+  proofDeadlines,
+  settledProof,
+  verificationRegistry,
+  waitForProof,
+} from "./verificationRegistry.ts"
 
 /**
  * Proof cache options. `checked` marks a proof sweep that rejects any change to
@@ -45,7 +50,8 @@ interface VerifiedGateOptions extends ProofOptions {
   /** Execute independently of cached and pending proofs, keeping all input checks. */
   bypassCache?: boolean
   onDigest?: (digest: string) => void
-  onProofWait?: () => Promise<void> | void
+  onProofWait?: (until: GateWaitDeadline) => Promise<void> | void
+  deadline?: GateWaitDeadline
   precomputedDigest?: string
   afterInputs?: AfterCommandInputs
   onAfterSnapshot?: (snapshot: string) => void
@@ -188,12 +194,13 @@ async function verifiedGate(
   // its success is reused, through the cache, when the mode is acceptable.
   const otherMode = state.pending.get(proofKey(digest, !checked, prefix))
   if (otherMode) {
-    reportGateWait(proof.onProofWait)
+    reportGateWait(proof.onProofWait, proofDeadlines().get(otherMode))
     await settledProof(otherMode, signal)
     return verifiedGate(gate, directory, execute, proof)
   }
   // Nothing waited since the digest's read, so execution may take its snapshot as the checkout before it.
   const running = run(key)
+  proofDeadlines().set(running, proof.deadline ?? (() => 0))
   state.pending.set(key, running)
   try {
     return await running
@@ -310,7 +317,7 @@ async function adoptedFailure(
   pending: Promise<GateResult>,
   { signal, onProofWait }: VerifiedGateOptions,
 ): Promise<GateResult | undefined> {
-  reportGateWait(onProofWait)
+  reportGateWait(onProofWait, proofDeadlines().get(pending))
   const state = verificationRegistry()
   let result: GateResult
   try {

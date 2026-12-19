@@ -54,7 +54,11 @@ interface GateProgress {
   command: string
   kind: "start" | "output" | "wait"
   output?: string
+  /** A queued call's dependency, read without renewing its deadline. */
+  waitUntil?: GateWaitDeadline
 }
+
+type GateWaitDeadline = () => number
 
 /** Optional cancellation and observation for one ordered gate sweep. */
 interface GateRunOptions {
@@ -180,5 +184,5 @@ function gateBlocker(results: GateResult[], previous?: string): string | undefin
   return undefined
 }
 
-export type { GateProgress, GateResult, GateRunOptions }
+export type { GateProgress, GateResult, GateRunOptions, GateWaitDeadline }
 export { byteBounded, gateBlocker, gateCommandFailed, headAndTailLines }

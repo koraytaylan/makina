@@ -6,7 +6,7 @@ import {
   type SweepProof,
   sweepGuard,
 } from "./gateGuard.ts"
-import { commandOptions, type SweepReporter, sweepReporter } from "./gateProgress.ts"
+import { commandOptions, type SweepReporter, sweepDeadline, sweepReporter } from "./gateProgress.ts"
 import { type GateResult, type GateRunOptions, gateCommandFailed } from "./gateResult.ts"
 import { type GateCommandOptions, runGate } from "./gateRun.ts"
 import { journalTiming } from "./journal.ts"
@@ -60,12 +60,13 @@ async function runGates(
     initialSnapshot = pass
   }
   const started = performance.now()
-  using preparation = coordinatedPreparation(worktree, signal)
+  const activity = sweepDeadline(signal)
+  using preparation = coordinatedPreparation(worktree, signal, activity.read)
   const guard = sweepGuard(worktree, { ...options, initialSnapshot }, readOnly)
   // Gate commands can depend on earlier gate effects, so they run in order.
   await findSequentially(gates, async (gate, offset) => {
     signal?.throwIfAborted()
-    const reporter = sweepReporter(onProgress, gates, offset, onRunning)
+    const reporter = sweepReporter(gates, offset, { onProgress, onRunning }, activity)
     await reporter.announce("gate", gate.name, gate.command)
     const result = await coordinatedGate(gate, worktree, log, {
       preparation,
@@ -248,6 +249,7 @@ async function preparedGate(
     afterInputs,
     onDigest: options.onDigest,
     onProofWait: reporter.waitingForProof,
+    deadline: reporter.deadline,
   }
   if (setup.evidence.length > 0) {
     // Setup can change ignored inputs. Only its checked checkout snapshot survives.
