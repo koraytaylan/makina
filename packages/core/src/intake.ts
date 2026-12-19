@@ -7,7 +7,7 @@ import { trackerBackoffMs } from "./backoff.ts"
 import { asRefusal } from "./errorMessage.ts"
 import { printableExcerpt } from "./excerpt.ts"
 import { reloadSafeRegistry } from "./hostRegistry.ts"
-import { approvalBackoffScan, continueReady } from "./intakeApprove.ts"
+import { approvalWaitScan, continueReady } from "./intakeApprove.ts"
 import { closeItem } from "./intakeClose.ts"
 import { type IntakeContext, nameOf, recordItem, tell } from "./intakeContext.ts"
 import { type PreparedItem, prepareCandidate } from "./intakeDependencies.ts"
@@ -161,13 +161,13 @@ async function continueOrTake(
   queue: IntakeQueue,
   waiting: IntakeRecord | undefined,
 ): Promise<IntakeStep | undefined> {
-  const approvalInBackoff = approvalBackoffScan(context)
-  let refused: IntakeStep | undefined
+  const approvalWait = approvalWaitScan(context)
+  let pending: IntakeStep | undefined
   const continued = await findSequentially(queue.pending, async (record) => {
     const result = await tryItem(context, recordItem(record), record, async () => {
-      const backoff = await approvalInBackoff(record)
-      if (backoff !== undefined) {
-        return backoff
+      const wait = await approvalWait(record)
+      if (wait !== undefined) {
+        return wait
       }
       if (record.state === "planning") {
         return await retakeInterrupted(context, record)
@@ -177,15 +177,16 @@ async function continueOrTake(
     if (
       context.skipInProgress &&
       result?.kind === "awaiting-approval" &&
-      result.cause !== undefined
+      (result.cause !== undefined || (record.state === "ready" && record.read === true))
     ) {
-      refused ??= result
+      pending ??= result
       return
     }
     return result
   })
-  if (continued !== undefined) {
-    return continued
+  // A manual wait yields to work already taken, but only a refused approval yields to new work.
+  if (continued !== undefined || (!context.automatic && pending !== undefined)) {
+    return continued ?? pending
   }
   if (waiting !== undefined && !context.skipInProgress) {
     return undefined
@@ -206,7 +207,7 @@ async function continueOrTake(
   if (cursor?.scan.nextPage !== undefined) {
     return { kind: "scanning", page: cursor.scan.nextPage }
   }
-  return refused
+  return pending
 }
 
 /** A refused close never takes another item's turn. Only an explicit retry skips the delay. */

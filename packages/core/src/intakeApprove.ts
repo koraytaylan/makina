@@ -135,13 +135,25 @@ function approvalBackoff(context: IntakeContext, record: IntakeRecord): IntakeRe
   }
 }
 
-/** Reuse a planning scan only to defer backed-off items. A caller must continue every other item with fresh records. */
-function approvalBackoffScan(context: IntakeContext) {
+async function awaitPerson(
+  context: IntakeContext,
+  record: IntakeRecord,
+  branch: string,
+): Promise<Extract<IntakeStep, { kind: "awaiting-approval" }>> {
+  const item = recordItem(record)
+  const { approvalRetry: _retry, ...manual } = record
+  await noticeOnce(context, manual, awaitingNotice(nameOf(context, item), branch))
+  return { kind: "awaiting-approval", item, branch }
+}
+
+/** Share one scan across waiting items. Continue actionable items with fresh planning records. */
+function approvalWaitScan(context: IntakeContext) {
   let byBranch: Map<string, PlanningRecord> | undefined
   return async (record: IntakeRecord) => {
     const { branch } = record
     const retry = approvalBackoff(context, record)
-    if (retry !== undefined && branch !== undefined) {
+    const manual = !context.automatic && context.skipInProgress && record.read === true
+    if (branch !== undefined && (retry !== undefined || manual)) {
       // Preserve the fresh lookup's first match when a legacy directory names the same branch.
       byBranch ??= new Map(
         (await listPlanningRecords(context.root))
@@ -149,7 +161,14 @@ function approvalBackoffScan(context: IntakeContext) {
           .map((batch) => [batch.branch, batch]),
       )
       const observed = byBranch.get(branch)
-      if (observed !== undefined && observed.approvedOid === undefined && retry.at > Date.now()) {
+      if (
+        observed !== undefined &&
+        observed.approvedOid === undefined &&
+        (retry === undefined || retry.at > Date.now())
+      ) {
+        if (retry === undefined) {
+          return await awaitPerson(context, record, branch)
+        }
         return awaitingRetry(record, branch, retry.cause)
       }
     }
@@ -186,10 +205,7 @@ async function continueReady(context: IntakeContext, record: IntakeRecord): Prom
     }
     return await approveInCode(context, record, branch)
   }
-  const item = recordItem(record)
-  const { approvalRetry: _retry, ...manual } = record
-  await noticeOnce(context, manual, awaitingNotice(nameOf(context, item), branch))
-  return { kind: "awaiting-approval", item, branch }
+  return await awaitPerson(context, record, branch)
 }
 
-export { approvalBackoffScan, branchApproved, continueReady }
+export { approvalWaitScan, branchApproved, continueReady }

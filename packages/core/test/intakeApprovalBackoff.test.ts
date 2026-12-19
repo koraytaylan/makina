@@ -1,4 +1,4 @@
-/** A watch poll defers backed-off pending approvals from one scan and observes planning changes. */
+/** A watch poll defers manual and backed-off approvals from one scan and observes planning changes. */
 import { expect, setSystemTime, spyOn, test } from "bun:test"
 import { mkdir } from "node:fs/promises"
 import { join } from "node:path"
@@ -121,6 +121,57 @@ test(
       } finally {
         setSystemTime()
       }
+    })
+  },
+  TEST_TIMEOUT_MS,
+)
+
+test(
+  "a manual wait lets the watch record a later approval and resume a reading, but take nothing new",
+  async () => {
+    await withFakeGithub(GITHUB, async (github) => {
+      const first = admittedIssue(github, "First")
+      const second = admittedIssue(github, "Second")
+      const interrupted = admittedIssue(github, "Interrupted")
+      const fresh = admittedIssue(github, "Fresh")
+      const { inputs, root, record, notices } = await intakeHarness(github, {
+        approve: "manual",
+        script: [
+          { kind: "ready", slug: "first-math" },
+          { kind: "ready", slug: "second-math" },
+          { kind: "refused" },
+          { kind: "ready", slug: "third-math" },
+        ],
+      })
+      const take = (issue: number) => intakeStep({ ...inputs, only: String(issue) })
+      const waiting = await take(first)
+      expect(waiting.kind).toBe("awaiting-approval")
+      expect((await take(second)).kind).toBe("awaiting-approval")
+      await expect(take(interrupted)).rejects.toThrow("a reading is already active")
+      await approvePlanningBranch(root, "plans/second-math")
+      const watch = { ...inputs, skipInProgress: true }
+      expect(await intakeStep(watch)).toMatchObject({
+        kind: "planned",
+        item: { key: String(second) },
+        plans: ["0002-second-math"],
+      })
+      expect((await record(second))?.state).toBe("approved")
+      expect((await record(interrupted))?.state).toBe("planning")
+      expect(await intakeStep(watch)).toMatchObject({
+        kind: "awaiting-approval",
+        item: { key: String(interrupted) },
+      })
+      const listings = spyOn(planningRecords, "listPlanningRecords")
+      const before = notices.length
+      try {
+        expect(await intakeStep(watch)).toEqual(waiting)
+        expect(listings).toHaveBeenCalledTimes(1)
+        expect(notices).toHaveLength(before)
+      } finally {
+        listings.mockRestore()
+      }
+      expect((await record(first))?.state).toBe("ready")
+      expect(await record(fresh)).toBeUndefined()
     })
   },
   TEST_TIMEOUT_MS,

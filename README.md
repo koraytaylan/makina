@@ -3528,7 +3528,9 @@ asked of anyone.
    not be started. No comment names makina, a command or a file of it.
 7. **Approval.** With `source.approve = "automatic"` the item's branch is
    approved in code and work starts with no approval. With `"manual"` it waits
-   for `/makina-approve plans/item-<key>`. If automatic approval fails, watch
+   for `/makina-approve plans/item-<key>`. While you decide, the watch still
+   notices approvals and resumes interrupted readings for items it already
+   took. It waits before taking a new item. If automatic approval fails, watch
    keeps the item ready, continues with other work and retries after one minute,
    doubling the delay up to ten minutes. Status and the dashboard show the
    cause and retry time. Naming the item explicitly skips the delay.
