@@ -39,22 +39,18 @@ interface ProgressMemo {
 }
 
 interface ProgressRun {
-  readonly checkpoint: Checkpoint
+  readonly slug: string
+  readonly checkpoint: Checkpoint | undefined
   readonly observed: ObservedRunState
   readonly live: boolean
   readonly own: boolean
 }
 
 const ABSENT_IDENTITY = "absent"
-/** Joins the fields of a file identity; a path or slug never contains it. */
 const IDENTITY_SEPARATOR = ":"
-/** Joins one slug's identity to the rest of the checkpoint state identity. */
 const STATE_ENTRY_SEPARATOR = "\n"
-/** Joins a checkout root and a session id into one memo key; NUL cannot appear in a path. */
 const MEMO_KEY_SEPARATOR = "\0"
-/** Most sessions' memos one process keeps; the oldest is forgotten first. */
 const MAX_PROGRESS_MEMOS = 32
-/** Registry name of the per-session memos, so a reloaded module keeps its memos. */
 const PROGRESS_MEMO_REGISTRY_NAME = "factoryProgressMemos"
 
 /**
@@ -74,7 +70,6 @@ async function fileIdentity(path: string): Promise<string | undefined> {
   }
 }
 
-/** One identity joined from named files, in the order given, or undefined when any file's identity is unknown. */
 async function joinedIdentities(
   files: readonly { readonly name: string; readonly path: string }[],
 ): Promise<string | undefined> {
@@ -117,9 +112,9 @@ function preferred(left: ProgressRun, right: ProgressRun): boolean {
   return (
     (Number(left.live) - Number(right.live) ||
       Number(left.own) - Number(right.own) ||
-      left.checkpoint.startedAt - right.checkpoint.startedAt ||
-      left.checkpoint.updatedAt - right.checkpoint.updatedAt ||
-      compareCodeUnits(left.checkpoint.slug, right.checkpoint.slug)) > 0
+      (left.checkpoint?.startedAt ?? 0) - (right.checkpoint?.startedAt ?? 0) ||
+      (left.checkpoint?.updatedAt ?? 0) - (right.checkpoint?.updatedAt ?? 0) ||
+      compareCodeUnits(left.slug, right.slug)) > 0
   )
 }
 
@@ -137,15 +132,13 @@ async function selectRun(
     } catch (error) {
       return { failure: { slug, error } }
     }
-    if (!checkpoint) {
+    const observed = await observeRunState(root, slug, checkpoint)
+    const own = checkpoint?.invokingSessionID === sessionId
+    const live = executionMayBeLive(RUN_STATE_LABELS[observed.state])
+    if (!(live || own)) {
       return
     }
-    const observed = await observeRunState(root, slug, checkpoint)
-    const own = checkpoint.invokingSessionID === sessionId
-    const live = executionMayBeLive(RUN_STATE_LABELS[observed.state])
-    if (live || own) {
-      return { run: { checkpoint, observed, live, own } }
-    }
+    return { run: { slug, checkpoint, observed, live, own } }
   })
   CHECKPOINTS_BY_ROOT.set(root, poll.current)
   const runs = results.map((result) => result?.run)
@@ -219,8 +212,7 @@ async function memoizedActivity(
   return value
 }
 
-/** The run the footer shows: the checkout's live run, else this session's latest run, in any state. */
-export interface FactoryProgressSnapshot extends TaskCompletionCounts {
+interface ProgressDetails {
   slug: string
   phase: RunState
   /** Last stop or failure cause, the request a run in review awaits, or why the run lock could not be verified. */
@@ -240,6 +232,10 @@ export interface FactoryProgressSnapshot extends TaskCompletionCounts {
   tokens?: TokenTotals
 }
 
+/** The footer's selected run, with counts available once it has a checkpoint. */
+export type FactoryProgressSnapshot = ProgressDetails &
+  (TaskCompletionCounts | { completed?: never; total?: never })
+
 /**
  * Prefer live runs (this session's own first), then this session's newest settled run. A checkpoint
  * error is reported alongside confirmed live progress, or thrown when liveness cannot be confirmed.
@@ -253,6 +249,21 @@ export async function loadFactoryProgress(
   const selected = await selectRun(root, sessionId)
   if (!selected) {
     return undefined
+  }
+  const {
+    run: { slug, checkpoint, observed },
+    checkpointErrors,
+  } = selected
+  const phase = observed.state
+  const reason = runReason(observed.lockError, checkpoint)
+  const details = {
+    slug,
+    phase,
+    ...(reason !== undefined && { reason }),
+    ...(checkpointErrors !== undefined && { checkpointErrors }),
+  }
+  if (!checkpoint) {
+    return details
   }
   const memos = reloadSafeRegistry(
     PROGRESS_MEMO_REGISTRY_NAME,
@@ -268,14 +279,9 @@ export async function loadFactoryProgress(
       memos.delete(oldest)
     }
   }
-  const {
-    run: { checkpoint, observed },
-    checkpointErrors,
-  } = selected
   const tasksRead = await memoizedTasks(memo, join(root, checkpoint.planDir))
   const { tasks } = tasksRead
   let { readError } = tasksRead
-  const phase = observed.state
   let liveEndedAt = checkpoint.updatedAt
   let activity: FactoryActivity | undefined
   if (LIVE_RUN_STATES.has(phase)) {
@@ -286,17 +292,11 @@ export async function loadFactoryProgress(
       readError = [readError, errorMessage(error)].filter((cause) => cause !== undefined).join("; ")
     }
   }
-  // An unreadable packet is never silent, but it is reported on its own rather than
-  // folded into the run cause, so a live run never resurfaces a stale stop reason.
-  const reason = runReason(observed.lockError, checkpoint)
   const tokens = runTokens(checkpoint)
   return {
     ...taskCompletionCounts(tasks, checkpoint.tasks),
-    slug: checkpoint.slug,
-    phase,
-    ...(reason !== undefined && { reason }),
+    ...details,
     ...(readError !== undefined && { readError }),
-    ...(checkpointErrors !== undefined && { checkpointErrors }),
     ...(activity && { activity }),
     elapsedMs: runElapsedMs(checkpoint, liveEndedAt),
     ...(tokens && { tokens }),

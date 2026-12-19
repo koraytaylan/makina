@@ -45,6 +45,31 @@ test("renders the active task count as a progress bar", async () => {
 })
 
 test.each([
+  ["starting", "starting", ACCENT],
+  ["running", "running", ACCENT],
+  ["stopping", "stop requested", PALETTE.warning],
+  ["unverified", "lock unverified", PALETTE.warning],
+] as const)(
+  "renders checkpointless %s by plan and state without fictitious counts",
+  async (phase, label, color) => {
+    const slug = "0002-starting"
+    setup = await testRender(
+      () => <TaskProgressBar progress={{ slug, phase }} accent={ACCENT} palette={PALETTE} />,
+      { width: 80, height: 3 },
+    )
+    await setup.renderOnce()
+    const frame = setup.captureCharFrame()
+    expect(frame).toContain(`${slug} · ${label}`)
+    expect(frame).not.toContain("/")
+    expect(frame).not.toContain("░")
+    const spans = setup.captureSpans().lines.flatMap((line) => line.spans)
+    expect(spans.find((span) => span.text.includes(slug))?.fg.toInts()).toEqual(
+      RGBA.fromHex(color).toInts(),
+    )
+  },
+)
+
+test.each([
   ["running", ""],
   ["integrating", ""],
   ["stopping", " · stop requested"],

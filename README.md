@@ -661,8 +661,10 @@ conversation shows real work even while no review subagent exists yet.
 Gate commands proceed while progress messages are in transit. Each sweep
 keeps the latest waiting update, cancels outstanding progress on exit and
 reports its outcome separately. The live view still shows each gate.
-The TUI
-footer reads a lightweight per-run activity snapshot and uses one progress bar:
+As soon as admission starts, the OpenCode footer replaces an earlier completed
+run with the new plan and state, for example `0002-add-widget · starting`.
+It names the cause if the lock cannot be verified. Once the run saves its
+first checkpoint, the footer reads a lightweight activity snapshot and shows
 task completion until every task lands, then the final plan gates, with a live estimate of the remaining wall-clock time. Stage and
 scope names stay out of the footer; it shows `∞` instead of inventing a bound
 when the total is unknown, the stage has stalled, or the estimate would exceed

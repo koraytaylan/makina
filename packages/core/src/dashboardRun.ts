@@ -148,6 +148,9 @@ async function observeRunState(
       if (checkpoint?.phase === "stopping" || (await stopRequested(root, slug))) {
         return { state: "stopping" }
       }
+      if (!checkpoint && (await admissionIsLive(root, slug))) {
+        return { state: "starting" }
+      }
       if (checkpoint?.phase === "integrating") {
         return { state: "integrating" }
       }

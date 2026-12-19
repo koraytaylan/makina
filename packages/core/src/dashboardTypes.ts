@@ -31,7 +31,7 @@ interface DashboardFile {
  * means a run lock exists whose owner cannot be determined; like the host's
  * lock acquisition, displays treat it as possibly live (fail closed).
  * `repairing` is a run whose automatic repair holds its self-repair lock, and `starting` a start
- * being admitted under its admission lock before its run lock exists. `review` is a delivered plan whose
+ * being admitted under its admission lock before its first checkpoint or run lock exists. `review` is a delivered plan whose
  * request awaits its merge: no process holds it, nothing repairs it, and it is not complete.
  */
 type RunState =

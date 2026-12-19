@@ -15,6 +15,7 @@ import {
 import { runHostCommand } from "@makina/claude/commands.ts"
 import { bindDirectWorkflows } from "@makina/claude/directBinding.ts"
 import { queueOf } from "@makina/claude/paneNow.ts"
+import { nowBandEnvelope } from "@makina/claude/progressBand.ts"
 import { BASH_TIMEOUT, ROLE_BASH_TIMEOUT_MS, RUN_IN_BACKGROUND } from "@makina/claude/roleHook.ts"
 import { RETIRED_ROLE_MESSAGE } from "@makina/claude/settingsCommands.ts"
 import { SETTINGS_ROLES } from "@makina/claude/settingsPane.ts"
@@ -47,7 +48,7 @@ import {
 } from "@makina/claude/test/parityFixtures.ts"
 import { startPlanAuthor } from "@makina/core/author.ts"
 import { taskWorktreePath } from "@makina/core/checkpoint.ts"
-import { acquireLock } from "@makina/core/checkpointLock.ts"
+import { acquireAdmissionLock, acquireLock } from "@makina/core/checkpointLock.ts"
 import { stopRequestReason } from "@makina/core/checkpointStop.ts"
 import {
   IMPLEMENT_COMMAND_NAME,
@@ -59,6 +60,7 @@ import { readFactoryConfigText } from "@makina/core/config.ts"
 import { MODEL_ROLES, RETIRED_MODEL_ROLE } from "@makina/core/configModels.ts"
 import { BASH_PROGRAM } from "@makina/core/execution.ts"
 import { SESSION_ID_FIELD } from "@makina/core/externalKeys.ts"
+import { loadFactoryProgress } from "@makina/core/factoryProgress.ts"
 import { implementingArchitectRules } from "@makina/core/factoryRoles.ts"
 import { pathPresent } from "@makina/core/fsPath.ts"
 import { gitOk } from "@makina/core/git.ts"
@@ -76,6 +78,7 @@ import {
   removeFixtures,
   scratchDirectories,
 } from "@makina/core/test/execution.ts"
+import { writeCheckpoint, writeProgressFixture } from "@makina/core/test/factoryProgressFixtures.ts"
 import { inputs, NOW } from "@makina/core/test/nowViewFixture.ts"
 import { mathRepository } from "@makina/core/test/planFixture.ts"
 import { bySandbox } from "@makina/core/test/sandboxMechanism.ts"
@@ -543,6 +546,31 @@ test("OpenCode's work page and Claude's Queue tab and text summary show a refuse
   expect(queueOf(inputs({ work })).items[0]?.cause).toBe(cause)
   expect(workRows(work).join("\n")).toContain(cause)
 })
+
+test("both prompt progress surfaces show a first admission while it holds both locks", () =>
+  withStateHome("parity-first-admission-", async () => {
+    const root = await planningRoot()
+    await initTestRepository(root)
+    const slug = "0002-starting"
+    await writeProgressFixture(root, "0001-landed")
+    await writeCheckpoint(root, "0001-landed", { phase: "landed" })
+    await writeProgressFixture(root, slug)
+    const releaseAdmission = await acquireAdmissionLock(root, slug)
+    try {
+      const releaseRun = await acquireLock(root, slug)
+      try {
+        expect(await loadFactoryProgress(root, "session-1")).toEqual({ slug, phase: "starting" })
+        const claude = await nowBandEnvelope(root)
+        expect(claude.band?.subject).toContain(slug)
+        expect(claude.band?.text).toContain("proving readiness")
+        expect(claude.opens).toContain(`${slug}|work`)
+      } finally {
+        await releaseRun()
+      }
+    } finally {
+      await releaseAdmission()
+    }
+  }))
 
 test(
   "OpenCode panel stops directly during a turn, Claude Code records its named stop command",

@@ -8,6 +8,8 @@ import {
   runLockPath,
   selfRepairLockPath,
 } from "../src/checkpoint.ts"
+import { acquireAdmissionLock, acquireLock } from "../src/checkpointLock.ts"
+import { requestStop } from "../src/checkpointStop.ts"
 import { UNEXPECTED_FAILURE_CAUSE } from "../src/errorMessage.ts"
 import { INVOKING_SESSION_ID_KEY } from "../src/externalKeys.ts"
 import { loadFactoryProgress } from "../src/factoryProgress.ts"
@@ -38,6 +40,102 @@ describe("factory task progress", () => {
   registerActivityProgressTest()
   registerLiveRunSelectionTests()
   registerNewestCheckpointTest()
+})
+
+test("a first admission takes precedence over earlier landed progress before saving a checkpoint", async () => {
+  const root = await scratch()
+  const landed = "0001-landed"
+  await writeProgressFixture(root, landed)
+  await writeCheckpoint(root, landed, { phase: "landed" })
+  const slug = "0002-starting"
+  await writeProgressFixture(root, slug)
+  expect(await loadFactoryProgress(root, "session-1")).toMatchObject({
+    slug: landed,
+    phase: "landed",
+  })
+  const releaseAdmission = await acquireAdmissionLock(root, slug)
+  try {
+    expect(await loadFactoryProgress(root, "session-1")).toEqual({ slug, phase: "starting" })
+    const releaseRun = await acquireLock(root, slug)
+    try {
+      expect(await loadFactoryProgress(root, "session-1")).toEqual({ slug, phase: "starting" })
+      await writeCheckpoint(root, slug)
+      expect(await loadFactoryProgress(root, "session-1")).toMatchObject({
+        slug,
+        phase: "running",
+        total: 2,
+        completed: 0,
+      })
+    } finally {
+      await releaseRun()
+    }
+  } finally {
+    await releaseAdmission()
+  }
+})
+
+test("a checkpointless admission reports its stop and leaves earlier progress available once released", async () => {
+  const root = await scratch()
+  const landed = "0001-landed"
+  await writeProgressFixture(root, landed)
+  await writeCheckpoint(root, landed, { phase: "landed" })
+  const slug = "0002-starting"
+  await writeProgressFixture(root, slug)
+  const release = await acquireAdmissionLock(root, slug)
+  try {
+    await requestStop(root, slug, "dashboard")
+    expect(await loadFactoryProgress(root, "session-1")).toEqual({ slug, phase: "stopping" })
+  } finally {
+    await release()
+  }
+  expect(await loadFactoryProgress(root, "session-1")).toMatchObject({
+    slug: landed,
+    phase: "landed",
+  })
+})
+
+test("a checkpointless unverified lock is visible and cannot vouch for an unreadable checkpoint", async () => {
+  const root = await scratch()
+  const landed = "0001-landed"
+  await writeProgressFixture(root, landed)
+  await writeCheckpoint(root, landed, { phase: "landed" })
+  const slug = "0002-starting"
+  await writeProgressFixture(root, slug)
+  const lock = admissionLockPath(root, slug)
+  await plantStaleOwnerlessLock(lock)
+  expect(await loadFactoryProgress(root, "session-1")).toEqual({
+    slug,
+    phase: "unverified",
+    reason: UNEXPECTED_FAILURE_CAUSE,
+  })
+  const damaged = "0003-damaged"
+  const dir = await writeProgressFixture(root, damaged)
+  const checkpoint = join(dir, CHECKPOINT_FILE)
+  await writeFile(checkpoint, "{truncated")
+  await expect(loadFactoryProgress(root, "session-1")).rejects.toThrow("invalid factory checkpoint")
+  expect(await readFile(lock, "utf8")).toBe(OWNERLESS_LOCK)
+  expect(await readFile(checkpoint, "utf8")).toBe("{truncated")
+})
+
+test("a confirmed first admission names unreadable checkpoints without hiding its live progress", async () => {
+  const root = await scratch()
+  const damaged = "0001-damaged"
+  const dir = await writeProgressFixture(root, damaged)
+  const checkpoint = join(dir, CHECKPOINT_FILE)
+  await writeFile(checkpoint, "{truncated")
+  const slug = "0002-starting"
+  await writeProgressFixture(root, slug)
+  const release = await acquireAdmissionLock(root, slug)
+  try {
+    expect(await loadFactoryProgress(root, "session-1")).toEqual({
+      slug,
+      phase: "starting",
+      checkpointErrors: [`${damaged}: the checkpoint is invalid`],
+    })
+    expect(await readFile(checkpoint, "utf8")).toBe("{truncated")
+  } finally {
+    await release()
+  }
 })
 
 test("the dashboard and other sessions reuse a stable lock-free listing until a new lock appears", async () => {

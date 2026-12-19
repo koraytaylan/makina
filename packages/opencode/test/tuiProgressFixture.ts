@@ -82,12 +82,12 @@ function panelHost() {
 /** The session the footer harness shows until a test navigates elsewhere. */
 export const FOOTER_SESSION = "first"
 
-export const INITIAL_PROGRESS: FactoryProgressSnapshot = {
+export const INITIAL_PROGRESS = {
   slug: "0001-progress",
   phase: "running",
   completed: 3,
   total: 8,
-}
+} satisfies FactoryProgressSnapshot
 
 export function deferredProgress() {
   let resolve: (value: FactoryProgressSnapshot | undefined) => void = () => undefined

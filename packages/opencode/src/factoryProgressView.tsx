@@ -198,48 +198,34 @@ function TaskProgressBar(props: {
 
 function progressLabel(progress: FactoryProgressSnapshot): string {
   // Once every task is accepted, the same bar tracks the integration work that remains.
-  let choice2: NonNullable<FactoryProgressSnapshot["activity"]> | undefined
-  if (progress.activity && progress.completed >= progress.total) {
-    choice2 = progress.activity
-  } else {
-    choice2 = undefined
+  let activity: FactoryProgressSnapshot["activity"]
+  let counts = progress.slug
+  if (progress.completed !== undefined) {
+    if (progress.completed >= progress.total) {
+      ;({ activity } = progress)
+    }
+    counts = renderProgress(activity ?? progress)
   }
-  const activity = choice2
-  const counts = renderProgress(activity ?? progress)
-  let remaining: string
-  if (activity) {
-    remaining = ` · ${formatRemaining(activity)}`
-  } else {
-    remaining = ""
-  }
-  // Live phases carry no suffix; the bar itself shows the work in progress.
-  let stage: string
-  if (LIVE_RUN_STATES.has(progress.phase)) {
-    stage = ""
-  } else {
-    stage = ` · ${RUN_STATE_LABELS[progress.phase]}`
-  }
-  let reason: string
-  if (progress.reason && REASON_RUN_STATES.has(progress.phase)) {
-    reason = ` · ${truncateReason(progress.reason)}`
-  } else {
-    reason = ""
-  }
-  // Counts from an unreadable plan record are qualified in every phase.
-  let unreadable: string
-  if (progress.readError === undefined) {
-    unreadable = ""
-  } else {
-    unreadable = ` · unreadable: ${truncateReason(progress.readError)}`
-  }
+  const parts = [counts]
   const metrics = metricsLabel(progress)
-  let choice3: string
-  if (metrics === "") {
-    choice3 = ""
-  } else {
-    choice3 = ` · ${metrics}`
+  if (metrics) {
+    parts.push(metrics)
   }
-  return `${counts}${choice3}${stage}${remaining}${reason}${checkpointWarning(progress.checkpointErrors)}${unreadable}`
+  // Once counts are available, live phases can let the bar show the work in progress.
+  if (progress.completed === undefined || !LIVE_RUN_STATES.has(progress.phase)) {
+    parts.push(RUN_STATE_LABELS[progress.phase])
+  }
+  if (activity) {
+    parts.push(formatRemaining(activity))
+  }
+  if (progress.reason && REASON_RUN_STATES.has(progress.phase)) {
+    parts.push(truncateReason(progress.reason))
+  }
+  let label = parts.join(" · ") + checkpointWarning(progress.checkpointErrors)
+  if (progress.readError !== undefined) {
+    label += ` · unreadable: ${truncateReason(progress.readError)}`
+  }
+  return label
 }
 
 function checkpointWarning(errors: FactoryProgressSnapshot["checkpointErrors"]): string {
