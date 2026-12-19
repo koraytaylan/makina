@@ -76,13 +76,16 @@ async function stopSpentBudget(deps: FactoryDeps, checkpoint: ReviewCheckpoint):
   const budget = deps.config.reviewRounds
   const count = { round: budget, budget }
   let cause = `the ${requestName(checkpoint.delivery)} has spent its ${countOf(budget, "feedback round")} (review_rounds under [caps] in factory.toml); answer the feedback by hand, or raise review_rounds and resume the plan`
-  try {
-    await postComment(
-      { deps, checkpoint, count, notes: [], report: "" },
-      budgetSpentComment(deps.plan.slug, budget),
-    )
-  } catch (error) {
-    cause += `; the comment saying so was not posted: ${errorMessage(error)}`
+  if (checkpoint.delivery.notifiedReviewLimit !== budget) {
+    try {
+      await postComment(
+        { deps, checkpoint, count, notes: [], report: "" },
+        budgetSpentComment(deps.plan.slug, budget),
+        { spentLimit: budget },
+      )
+    } catch (error) {
+      cause += `; the comment saying so was not posted: ${errorMessage(error)}`
+    }
   }
   checkpoint.delivery.feedbackStopped = true
   checkpoint.phase = "stopped"

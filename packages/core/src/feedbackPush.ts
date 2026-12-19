@@ -153,14 +153,17 @@ async function gateAndDeliver(answer: RoundAnswer, head: string): Promise<string
 async function postComment(
   answer: RoundAnswer,
   text: string,
-  existingService?: DeliveryService,
+  options: { service?: DeliveryService; spentLimit?: number } = {},
 ): Promise<void> {
   const { deps, checkpoint } = answer
-  const { service, known } = await roundService(answer, checkpoint.delivery.head, existingService)
+  const { service, known } = await roundService(answer, checkpoint.delivery.head, options.service)
   const posted = await deliveryStep("comment", known, () =>
     service.forge.comment(checkpoint.delivery.number, text, deps.signal),
   )
   rememberPosted(checkpoint.delivery, posted)
+  if (options.spentLimit !== undefined) {
+    checkpoint.delivery.notifiedReviewLimit = options.spentLimit
+  }
   await saveCheckpoint(deps.root, checkpoint)
 }
 
@@ -226,7 +229,7 @@ async function commentFault(
     report: answer.report,
   })
   try {
-    await postComment(answer, text, service)
+    await postComment(answer, text, { service })
     return undefined
   } catch (error) {
     if (error instanceof DeliveryFaultError) {

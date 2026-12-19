@@ -3070,8 +3070,9 @@ never ends as a failure, so no automatic repair starts for it:
   answer is discarded and the request stays as it was. Merge the request
   yourself if you want the change, after which resuming the plan lands it, or
   close it.
-- **The rounds are spent:** the run stops with one comment on the request,
-  and you continue by hand.
+- **The rounds are spent:** the run stops and posts one comment on the request.
+  A named resume retries a refused comment and skips one already recorded for
+  that limit. Answer by hand or raise `caps.review_rounds` and resume.
 - **You stop it** (`/makina-stop-plan`, `/makina-stop`) before the gates
   passed: the round is discarded, uncounted, and the plan rests in review
   with the same feedback waiting and no checkout. A stop after the gates

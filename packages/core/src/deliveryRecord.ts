@@ -26,6 +26,8 @@ interface DeliveryRecord {
   boundary?: readonly string[] | undefined
   /** Feedback rounds this request has spent. */
   rounds: number
+  /** Last exhausted review limit the forge confirmed it received a notice for. */
+  notifiedReviewLimit?: number
   /**
    * The ids of the notes makina posted on the request, as its forge answered them, oldest first.
    * A feedback read leaves them out: a posted text carries nothing that tells it from a person's.
@@ -113,6 +115,7 @@ const OPTIONAL_KEYS: readonly (keyof DeliveryRecord)[] = [
   "posted",
   "closed",
   "feedbackStopped",
+  "notifiedReviewLimit",
 ]
 
 /** The keys a {@link FeedbackRoundRecord} may hold. */
@@ -278,6 +281,12 @@ function deliveryRecordIssue(value: unknown): string | undefined {
   }
   if (value.feedbackStopped !== undefined && value.feedbackStopped !== true) {
     return `${DELIVERY_FIELD}.feedbackStopped is not true`
+  }
+  if (
+    value.notifiedReviewLimit !== undefined &&
+    !isPositiveSafeInteger(value.notifiedReviewLimit)
+  ) {
+    return `${DELIVERY_FIELD}.notifiedReviewLimit is not a whole number of at least 1`
   }
   return (
     feedbackIdsIssue(value.answered, `${DELIVERY_FIELD}.answered`) ??

@@ -71,6 +71,7 @@ test.each([
   ],
   ["a GitLab request", { forge: "gitlab", url: "https://gitlab.com/g/p/-/merge_requests/3" }],
   ["the notes posted on its request", { posted: POSTED }],
+  ["a reported review limit", { rounds: 2, notifiedReviewLimit: 2 }],
   ["plain http to a loopback host", { url: "http://127.0.0.1:8080/owner/name/pull/7" }],
   ["a request a look found closed", { closed: true }],
   ["a request that was not closed when it was delivered", { closed: false }],
@@ -94,6 +95,11 @@ test.each([
   ["a record that is not an object", "https://example.test/pull/7", "delivery is not an object"],
   ["an unknown key", { ...DELIVERY, merged: true }, 'delivery has the unknown key "merged"'],
   ["a missing number", { ...DELIVERY, number: undefined }, "delivery.number is missing"],
+  [
+    "an invalid reported review limit",
+    { ...DELIVERY, notifiedReviewLimit: 0 },
+    "delivery.notifiedReviewLimit is not a whole number of at least 1",
+  ],
   [
     "an invalid destination",
     { ...DELIVERY, destination: "host" },

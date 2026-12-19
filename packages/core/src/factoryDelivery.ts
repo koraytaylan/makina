@@ -180,6 +180,7 @@ function deliveryRecordOf(
     record.posted = previous.posted
   }
   record.rounds = previous.rounds
+  record.notifiedReviewLimit = previous.notifiedReviewLimit
   return record
 }
 

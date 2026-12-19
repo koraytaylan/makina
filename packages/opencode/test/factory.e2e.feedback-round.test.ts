@@ -1,10 +1,13 @@
 import { expect, test } from "bun:test"
 import { readFile } from "node:fs/promises"
 import { join } from "node:path"
+import { saveCheckpoint } from "@makina/core/checkpoint.ts"
 import { shortOid } from "@makina/core/git.ts"
 import { branchHead } from "@makina/core/gitRepository.ts"
 import { SessionTransportError } from "@makina/core/sessionTransportError.ts"
 import { mergeOnForge } from "@makina/core/test/deliveryFixtures.ts"
+import { UNAUTHORIZED } from "@makina/core/test/httpServer.ts"
+import { required } from "@makina/core/test/required.ts"
 import { DELIVERY_TOKEN } from "./factoryDeliveryE2e.ts"
 import { FACTORY_TEST_TIMEOUT_MS, registerFactoryE2eHooks } from "./factoryE2eFixtures.ts"
 import { verdictReply } from "./factoryE2eScripts.ts"
@@ -95,7 +98,7 @@ test(
 )
 
 test(
-  "a request whose rounds are spent stops the run with one comment and changes nothing else",
+  "a spent review budget posts once across resumes and a higher budget lets the next round run",
   async () => {
     const h = await feedbackHarness("feedback-budget")
     try {
@@ -119,7 +122,49 @@ test(
       expect(h.postedComments()[1]).toStartWith(
         "This request has spent its 1 feedback round, so this feedback is not answered. A person continues: answer it by hand, or raise the cap on feedback rounds and resume the plan ",
       )
+      expect(await h.runWithToken()).toContain("has spent its 1 feedback round")
+      expect(h.postedComments()).toHaveLength(2)
+      expect((await h.saved())?.delivery).toEqual(saved?.delivery)
+      h.config.reviewRounds = 2
+      expect(await h.runWithToken()).toContain("updated by feedback round 2 of 2")
+      h.github.submitReview(1, { author: REVIEWER, state: "CHANGES_REQUESTED", body: "Again" })
+      expect(await h.runWithToken()).toContain("has spent its 2 feedback rounds")
+      expect(h.postedComments().at(-1)).toStartWith("This request has spent its 2 feedback rounds")
     } finally {
+      await h.github.stop()
+    }
+  },
+  FACTORY_TEST_TIMEOUT_MS,
+)
+
+test(
+  "a refused budget notice leaves the limit unreported until the forge accepts a retry",
+  async () => {
+    const h = await gitlabFeedbackHarness("feedback-budget-retry")
+    try {
+      await h.runWithToken()
+      h.gitlab.setHead(1, await remoteHead(h))
+      h.gitlab.addDiscussion(1, { author: GITLAB_REVIEWER, body: "More" }, { resolvable: true })
+      const saved = required(await h.saved(), "delivered checkpoint")
+      const delivery = required(saved.delivery, "delivery")
+      delivery.rounds = h.config.reviewRounds
+      await saveCheckpoint(h.root, saved)
+      h.gitlab.intercept((request) => {
+        if (request.method === "POST" && request.path.endsWith("/notes")) {
+          return Response.json({ message: "Cannot post" }, { status: UNAUTHORIZED })
+        }
+      })
+      expect(await h.runWithToken()).toContain("the comment saying so was not posted")
+      expect((await h.saved())?.delivery).toEqual({ ...delivery, feedbackStopped: true })
+      h.gitlab.intercept(undefined)
+      expect(await h.runWithToken()).toContain("has spent its")
+      const retried = (await h.saved())?.delivery
+      expect(retried?.notifiedReviewLimit).toBe(h.config.reviewRounds)
+      expect(retried?.posted).toHaveLength(1)
+      expect(h.roles.architects).toHaveLength(0)
+      expect(await remoteHead(h)).toBe(delivery.head)
+    } finally {
+      await h.gitlab.stop()
       await h.github.stop()
     }
   },

@@ -50,7 +50,7 @@ test("a push destination changed during a feedback round gets no answer or comme
     const asked = github.requests.length
     await withEnv({ [TOKEN_VARIABLE]: TOKEN }, async () => {
       const cached = await deliveryService(deps)
-      await expect(postComment(answer, "update", cached)).rejects.toThrow(
+      await expect(postComment(answer, "update", { service: cached })).rejects.toThrow(
         "delivery destination changed",
       )
       await expect(postComment(answer, "update")).rejects.toThrow("delivery destination changed")

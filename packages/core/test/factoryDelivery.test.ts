@@ -127,6 +127,7 @@ test(
     fixture.checkpoint.delivery = {
       ...recorded,
       rounds: 2,
+      notifiedReviewLimit: 2,
       answered: ["review:1"],
       feedbackCursor: "2026-01-01T00:00:00Z",
     }
@@ -138,6 +139,7 @@ test(
       delivery: {
         number: 1,
         rounds: 2,
+        notifiedReviewLimit: 2,
         answered: ["review:1"],
         feedbackCursor: "2026-01-01T00:00:00Z",
       },
@@ -156,6 +158,7 @@ test(
     fixture.checkpoint.delivery = {
       ...recorded,
       rounds: 3,
+      notifiedReviewLimit: 3,
       feedbackCursor: "2026-01-01T00:00:00Z",
       closed: true,
     }
@@ -167,6 +170,7 @@ test(
       delivery: { number: 2, rounds: 0, closed: false },
     })
     expect(saved?.delivery).not.toHaveProperty("feedbackCursor")
+    expect(saved?.delivery).not.toHaveProperty("notifiedReviewLimit")
   }),
 )
 
