@@ -59,7 +59,7 @@ import {
 import { readFactoryConfigText } from "@makina/core/config.ts"
 import { MODEL_ROLES, RETIRED_MODEL_ROLE } from "@makina/core/configModels.ts"
 import { BASH_PROGRAM } from "@makina/core/execution.ts"
-import { SESSION_ID_FIELD } from "@makina/core/externalKeys.ts"
+import { PARENT_ID_KEY, SESSION_ID_FIELD } from "@makina/core/externalKeys.ts"
 import { loadFactoryProgress } from "@makina/core/factoryProgress.ts"
 import { implementingArchitectRules } from "@makina/core/factoryRoles.ts"
 import { pathPresent } from "@makina/core/fsPath.ts"
@@ -82,7 +82,9 @@ import { writeCheckpoint, writeProgressFixture } from "@makina/core/test/factory
 import { inputs, NOW } from "@makina/core/test/nowViewFixture.ts"
 import { mathRepository } from "@makina/core/test/planFixture.ts"
 import { bySandbox } from "@makina/core/test/sandboxMechanism.ts"
+import { within } from "@makina/core/test/timing.ts"
 import type { ToolCalling } from "@makina/core/types.ts"
+import { startRunStatus } from "@makina/opencode/runStatus.ts"
 import { neutralView } from "@makina/opencode/test/neutralSession.ts"
 import { PlanningApi } from "@makina/opencode/test/planningApi.ts"
 import { signal } from "@makina/opencode/test/planningApiState.ts"
@@ -91,6 +93,7 @@ import {
   holdingAdapter,
   pluginSessionsFixture,
 } from "@makina/opencode/test/pluginSessionsFixture.ts"
+import { statusHost } from "@makina/opencode/test/runStatusFixture.ts"
 import { actionHost } from "@makina/opencode/test/tuiSidebarFixture.ts"
 import { createCachedRootResolver } from "@makina/opencode/tuiCommand.ts"
 import { workHeaderNote, workMarkdown } from "@makina/opencode/tuiDashboardWork.ts"
@@ -547,7 +550,7 @@ test("OpenCode's work page and Claude's Queue tab and text summary show a refuse
   expect(workRows(work).join("\n")).toContain(cause)
 })
 
-test("both prompt progress surfaces show a first admission while it holds both locks", () =>
+test("a first admission shows in both prompt surfaces even while the OpenCode title stalls", () =>
   withStateHome("parity-first-admission-", async () => {
     const root = await planningRoot()
     await initTestRepository(root)
@@ -558,13 +561,29 @@ test("both prompt progress surfaces show a first admission while it holds both l
     const releaseAdmission = await acquireAdmissionLock(root, slug)
     try {
       const releaseRun = await acquireLock(root, slug)
+      const stalled = Promise.withResolvers<void>()
+      const host = statusHost(stalled.promise)
+      const held = Promise.withResolvers<void>()
+      const stop = startRunStatus(host.api, {
+        root,
+        slug,
+        [PARENT_ID_KEY]: MAIN_CHAT,
+        onHeld: () => held.resolve(),
+        onLost: noop,
+        onFailure: held.reject,
+        report: noop,
+      })
       try {
+        await within(held.promise, "OpenCode run session")
         expect(await loadFactoryProgress(root, "session-1")).toEqual({ slug, phase: "starting" })
         const claude = await nowBandEnvelope(root)
         expect(claude.band?.subject).toContain(slug)
         expect(claude.band?.text).toContain("proving readiness")
         expect(claude.opens).toContain(`${slug}|work`)
+        expect(host.updates).toEqual([expect.stringContaining(slug)])
       } finally {
+        stalled.resolve()
+        await within(stop(), "OpenCode run closes")
         await releaseRun()
       }
     } finally {

@@ -1,5 +1,5 @@
-import { expect, test } from "bun:test"
-import { PARENT_ID_KEY, PROVIDER_ID_KEY, SESSION_ID_FIELD } from "@makina/core/externalKeys.ts"
+import { expect, setSystemTime, test } from "bun:test"
+import { PARENT_ID_KEY, SESSION_ID_FIELD } from "@makina/core/externalKeys.ts"
 import {
   clearRunActivity,
   factoryActivity,
@@ -7,6 +7,7 @@ import {
   writeRunActivity,
 } from "@makina/core/factoryActivity.ts"
 import { sweepLog } from "@makina/core/progress.ts"
+import { forEachSequentially } from "@makina/core/sequential.ts"
 import { scratchDirectories } from "@makina/core/test/execution.ts"
 import { pollUntil, within } from "@makina/core/test/timing.ts"
 import type { Plan } from "@makina/core/types.ts"
@@ -18,6 +19,8 @@ import {
 } from "../src/locationAnchor.ts"
 import { startRunStatus } from "../src/runStatus.ts"
 
+import { statusHost } from "./runStatusFixture.ts"
+
 const POLLS = 400
 const POLL_MS = 10
 const SLUG = "0001-status"
@@ -28,65 +31,9 @@ const SESSIONS_WITH_REVIEW_SWEEP = 3
 const FAST_STEP_END_MS = 62_000
 const scratch = scratchDirectories("makina-run-status-")
 
-/** A host whose held turns reach the hold once admitted and keep executing until interrupted. */
-function statusHost() {
-  const calls: string[] = []
-  const created: Record<string, unknown>[] = []
-  const titles = new Map<string, string>()
-  const notes: { [SESSION_ID_FIELD]: string; text: string }[] = []
-  const engagements = new Map<string, () => void>()
-  const endings = new Map<string, () => void>()
-  const api = {
-    get: () =>
-      Promise.resolve({
-        directory: "/repo/invoking",
-        model: { [PROVIDER_ID_KEY]: "test", id: "chosen" },
-      }),
-    create: (input: Record<string, unknown>) => {
-      created.push(input)
-      const id = `held-${created.length}`
-      titles.set(id, String(input.title))
-      return Promise.resolve({ id })
-    },
-    prompt: (input: { [SESSION_ID_FIELD]: string; text: string }) => {
-      calls.push(`prompt ${input.sessionID} ${input.text.split("\n")[0]}`)
-      queueMicrotask(() => engagements.get(input.sessionID)?.())
-      return Promise.resolve({})
-    },
-    wait: (input: { [SESSION_ID_FIELD]: string }, options?: { signal?: AbortSignal }) =>
-      new Promise<void>((resolve) => {
-        endings.set(input.sessionID, resolve)
-        options?.signal?.addEventListener("abort", () => resolve(), { once: true })
-      }),
-    update: (input: { [SESSION_ID_FIELD]: string; title: string }) => {
-      titles.set(input.sessionID, input.title)
-      return Promise.resolve({})
-    },
-    synthetic: (input: { [SESSION_ID_FIELD]: string; text: string }) => {
-      notes.push({ [SESSION_ID_FIELD]: input.sessionID, text: input.text })
-      return Promise.resolve({})
-    },
-    interrupt: (input: { [SESSION_ID_FIELD]: string }) => {
-      calls.push(`interrupt ${input.sessionID}`)
-      endings.get(input.sessionID)?.()
-      return Promise.resolve()
-    },
-    remove: (input: { [SESSION_ID_FIELD]: string }) => {
-      calls.push(`remove ${input.sessionID}`)
-      return Promise.resolve()
-    },
-    holdExecution: (input: { [SESSION_ID_FIELD]: string }) => {
-      const engaged = Promise.withResolvers<void>()
-      engagements.set(input.sessionID, engaged.resolve)
-      return { engaged: engaged.promise, release: () => calls.push(`release ${input.sessionID}`) }
-    },
-  } as unknown as OpenCodeSessionApi
-  return { api, calls, created, titles, notes }
-}
-
-async function runStatusFixture() {
+async function runStatusFixture(stalled?: Promise<void>) {
   const root = await scratch()
-  const host = statusHost()
+  const host = statusHost(stalled)
   const reports: string[] = []
   const stop = startRunStatus(host.api, {
     [PARENT_ID_KEY]: "invoking",
@@ -112,6 +59,42 @@ const until = (condition: () => boolean, what: string) =>
       throw new Error(`timed out waiting for ${what}`)
     }
   })
+
+test("slow title writes skip superseded steps on both sessions and keep the complete sweep log", async () => {
+  const stalled = Promise.withResolvers<void>()
+  const h = await runStatusFixture(stalled.promise)
+  try {
+    await until(() => h.host.updates.length > 0, "first title")
+    const started = Date.now()
+    const steps = ["first", "middle", "last"]
+    await forEachSequentially(steps, async (label, index) => {
+      setSystemTime(started + (index + 1) * SLOW_STEP_END_MS)
+      await h.gate(label, index, started)
+      if (index === 0) {
+        await until(
+          () => h.host.updates.some((title) => title.includes("first")),
+          "first sweep title",
+        )
+      }
+    })
+    stalled.resolve()
+    await until(
+      () => ["held-1", "held-2"].every((id) => h.host.titles.get(id)?.includes("last")),
+      "both current titles",
+    )
+    expect(h.host.updates.filter((title) => title.includes("middle"))).toEqual([])
+    expect(h.host.updates.filter((title) => title.includes("last"))).toHaveLength(2)
+    await clearRunActivity(h.owner)
+    await until(() => h.host.notes.length > 0, "step log")
+    for (const label of steps) {
+      expect(h.host.notes[0]?.text).toContain(label)
+    }
+  } finally {
+    stalled.resolve()
+    setSystemTime()
+    await within(h.stop(), "status shutdown")
+  }
+})
 
 test("the run anchor is the live status session and each host sweep gets an executing child under it", async () => {
   const h = await runStatusFixture()

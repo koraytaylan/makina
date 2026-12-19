@@ -765,7 +765,9 @@ spinner:
   and its title follows the run: `working` during task development, or the
   current host stage with its position, step, elapsed time and ETA, for example
   `Makina run 0011-… · gates 13/21 · flight-tests-proof · 18m 3s · ~5m
-  remaining`, refreshed at least every 30 seconds.
+  remaining`. Makina requests a refresh every 30 seconds and when work changes.
+  If OpenCode is slow to respond, each session skips intermediate title
+  updates and shows the latest step on its next refresh.
 - **One session per sweep.** Each gate sweep, review round, fix pass and
   landing gets its own executing child of the run session (so its end wakes no
   conversation's model), titled the same way while it runs. When the sweep ends, the session stops executing but is kept,

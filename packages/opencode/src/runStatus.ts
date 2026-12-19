@@ -36,12 +36,46 @@ const TITLE_REFRESH_MS = 30_000
 /** Minimum spacing of title updates, so a burst of fast steps does not flood the host. */
 const TITLE_MIN_INTERVAL_MS = 2000
 
+/** Keep just one refresh behind a slow write. Read the current activity when the refresh starts. */
+function titleQueue(write: () => Promise<void>) {
+  const serialize = createSerializer()
+  let pending = false
+  return {
+    refresh() {
+      if (!pending) {
+        pending = true
+        ignoreRejection(
+          serialize(() => {
+            pending = false
+            return write()
+          }),
+        )
+      }
+    },
+    drain: () => serialize(() => Promise.resolve()),
+  }
+}
+
 /**
  * The live status of one background run: its anchor, retitled with the run's
  * current activity, and one executing child session per host sweep.
  */
 class RunStatus {
-  private readonly queue = createSerializer()
+  private readonly anchorTitles = titleQueue(async () => {
+    if (this.anchorId) {
+      await this.retitle(
+        this.anchorId,
+        runStatusTitle(this.options.slug, this.activity, Date.now()),
+      )
+    }
+  })
+  private readonly sweepTitles = titleQueue(async () => {
+    const { sweep } = this
+    const session = await sweep?.session
+    if (session && this.sweep === sweep && this.activity) {
+      await this.retitle(session.id, sweepTitle(this.options.slug, this.activity, Date.now()))
+    }
+  })
   private anchorReady = Promise.withResolvers<string | undefined>()
   private readonly closing = new AbortController()
   private readonly closingSweeps = new Set<Promise<void>>()
@@ -106,24 +140,15 @@ class RunStatus {
   }
 
   /** Refresh both titles with the current elapsed time and ETA. */
-  async refreshTitles(): Promise<void> {
+  refreshTitles(): void {
     if (this.closing.signal.aborted) {
       return
     }
+    clearTimeout(this.pending)
+    this.pending = undefined
     this.lastTitled = Date.now()
-    const now = this.lastTitled
-    const { slug } = this.options
-    const { sweep, activity } = this
-    if (this.anchorId) {
-      await this.retitle(this.anchorId, runStatusTitle(slug, activity, now))
-    }
-    const session = await sweep?.session
-    if (this.closing.signal.aborted || this.sweep !== sweep || !activity) {
-      return
-    }
-    if (session) {
-      await this.retitle(session.id, sweepTitle(slug, activity, now))
-    }
+    this.anchorTitles.refresh()
+    this.sweepTitles.refresh()
   }
 
   /** End the current sweep and wait for every queued title update. */
@@ -138,7 +163,7 @@ class RunStatus {
     this.sweep = undefined
     this.trackCloseSweep(ended)
     await Promise.allSettled([...this.closingSweeps])
-    await this.queue(() => Promise.resolve())
+    await Promise.all([this.anchorTitles.drain(), this.sweepTitles.drain()])
   }
 
   /** Refresh at once unless titles changed very recently; then once that interval has passed. */
@@ -148,38 +173,34 @@ class RunStatus {
     }
     const wait = this.lastTitled + TITLE_MIN_INTERVAL_MS - Date.now()
     if (wait <= 0) {
-      ignoreRejection(this.refreshTitles())
+      this.refreshTitles()
       return
     }
     this.pending ??= setTimeout(() => {
       this.pending = undefined
-      ignoreRejection(this.refreshTitles())
+      this.refreshTitles()
     }, wait)
   }
 
-  private retitle(sessionId: string, title: string): Promise<void> {
-    if (this.closing.signal.aborted) {
-      return Promise.resolve()
+  private async retitle(sessionId: string, title: string): Promise<void> {
+    const update = this.api.update?.bind(this.api)
+    if (!update || this.closing.signal.aborted) {
+      return
     }
-    return this.queue(async () => {
-      if (this.closing.signal.aborted) {
-        return
-      }
-      const update = this.api.update?.bind(this.api)
-      if (!update) {
-        return
-      }
-      try {
-        await boundedHostRequest(
-          (signal) => update({ [SESSION_ID_FIELD]: sessionId, title }, { signal }),
-          HOST_REQUEST_TIMEOUT_MS,
-        )
-      } catch (error) {
+    try {
+      await boundedHostRequest(
+        (signal) => update({ [SESSION_ID_FIELD]: sessionId, title }, { signal }),
+        HOST_REQUEST_TIMEOUT_MS,
+        undefined,
+        this.closing.signal,
+      )
+    } catch (error) {
+      if (!this.closing.signal.aborted) {
         this.options.report(
           `status title of ${sessionId} could not be updated: ${errorMessage(error)}`,
         )
       }
-    })
+    }
   }
 
   private async startChildSweep(next: FactoryActivity): Promise<HeldStatusSession | undefined> {
@@ -258,7 +279,7 @@ export function startRunStatus(
   const stopObserving = observeRunActivity(options.root, options.slug, (next) =>
     status.observe(next),
   )
-  const ticker = setInterval(() => ignoreRejection(status.refreshTitles()), TITLE_REFRESH_MS)
+  const ticker = setInterval(() => status.refreshTitles(), TITLE_REFRESH_MS)
   ticker.unref?.()
   return async () => {
     clearInterval(ticker)
