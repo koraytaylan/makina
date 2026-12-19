@@ -13,7 +13,7 @@ import { requestStop, stopRequested } from "./checkpointStop.ts"
 import type { Checkpoint } from "./checkpointTypes.ts"
 import { taskCompletionCounts } from "./dashboardRun.ts"
 import { readPlanTasks } from "./dashboardTasks.ts"
-import { errorMessage } from "./errorMessage.ts"
+import { errorMessage, shownCause } from "./errorMessage.ts"
 import { INVOKING_SESSION_ID_KEY } from "./externalKeys.ts"
 import { failureBlocker } from "./factoryStop.ts"
 import { journalFailure } from "./journal.ts"
@@ -229,8 +229,15 @@ async function repairFailedRun(
     }
     return { kind: "stopped", reason: errorMessage(error) }
   }
-  supervision.onRepairLockAcquired?.()
   try {
+    try {
+      supervision.onRepairLockAcquired?.()
+    } catch (error) {
+      return {
+        kind: "stopped",
+        reason: `could not clear the resume marker for ${slug} (${shownCause(error)})`,
+      }
+    }
     const hold = await repairHold(deps, slug)
     if (hold?.kind === "live-run") {
       log(`makina leaves the repair of ${slug} to the run that holds it: ${hold.cause}`)

@@ -858,7 +858,9 @@ invoking conversation's location continues the repair rather than rerunning the
 failed run. Reloading during repair or during the run it resumed preserves
 the number of repairs spent, the fewest unfinished tasks seen, the history of
 blockers and the reload count. An unreadable repair budget stops automatic
-resumption and the error names the file to inspect.
+resumption and the error names the file to inspect. If makina cannot clear the
+resume marker, it reports the cause and releases the lock without starting a
+repair. Once you resolve the cause, reload the plugin to retry.
 A failed run that no makina instance is repairing — one that failed
 while its host was closed, or before automatic repair existed — is adopted the
 same way when makina next loads for that conversation's location, unless a stop

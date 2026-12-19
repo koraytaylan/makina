@@ -42,6 +42,35 @@ function cancelled(signal: AbortSignal): Promise<never> {
   })
 }
 
+test("a failed resume marker removal reports the cause and releases the lock before any repair", async () => {
+  const root = await scratch()
+  let ran = false
+  const supervision = supervisionOf(new PluginLifetime(), () => {
+    ran = true
+    return Promise.reject(new Error("unexpected repair"))
+  })
+  const end = await repairFailedRun(
+    dependencies(root),
+    BLOCKER,
+    {
+      ...supervision,
+      onRepairLockAcquired: () => {
+        throw Object.assign(new Error("cannot unlink marker"), { code: "EACCES" })
+      },
+    },
+    { prior: 1, budget: lastRepairBudget() },
+  )
+  expect(end).toEqual({
+    kind: "stopped",
+    reason: expect.stringContaining(`could not clear the resume marker for ${SLUG}`),
+  })
+  expect(end).toMatchObject({ reason: expect.stringContaining("permission was denied") })
+  expect(ran).toBe(false)
+  expect(await stopRequested(root, SLUG)).toBe(false)
+  const release = await acquireSelfRepairLock(root, SLUG)
+  await release()
+})
+
 test("a person's stop during the repair that would spend the budget ends it as that stop, their marker kept", async () => {
   const root = await scratch()
   const stopping = supervisionOf(new PluginLifetime(), async (signal) => {
