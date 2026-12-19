@@ -1,4 +1,4 @@
-import { afterEach, expect, test } from "bun:test"
+import { afterEach, expect, setSystemTime, spyOn, test } from "bun:test"
 import { mkdir, rename, writeFile } from "node:fs/promises"
 import { join } from "node:path"
 import { draftsDir } from "@makina/core/drafts.ts"
@@ -15,10 +15,43 @@ import {
   startWatch,
   stopWatch,
   trackerSettings,
+  unloadWatch,
   WATCH_POLLS,
 } from "./watchHarness.ts"
 
 afterEach(cleanUpCommandFixtures)
+
+const INTERVAL_MS = 60_000
+const HALF_INTERVAL_MS = INTERVAL_MS / 2
+
+test.each([
+  [HALF_INTERVAL_MS, HALF_INTERVAL_MS],
+  [INTERVAL_MS + 1, 0],
+  [-HALF_INTERVAL_MS, INTERVAL_MS],
+])(
+  "after a %i ms clock change during a watch notice the remaining wait is %i ms",
+  async (elapsed, remaining) => {
+    await repository()
+    const lifetime = await import("@makina/core/pluginLifetime.ts")
+    const delay = spyOn(lifetime, "abortableDelay")
+    const start = Date.now()
+    setSystemTime(start)
+    const probe = await startWatch({ pollMs: () => INTERVAL_MS }, {}, (text) => {
+      if (text.includes("it looks again every")) {
+        setSystemTime(start + elapsed)
+      }
+      return Promise.resolve()
+    })
+    try {
+      expect(await pollUntil(() => delay.mock.calls.length > 0, WATCH_POLLS)).toBe(true)
+      expect(delay.mock.calls[0]?.[0]).toBe(remaining)
+    } finally {
+      setSystemTime()
+      delay.mockRestore()
+      await unloadWatch(probe)
+    }
+  },
+)
 
 test("an undelivered wait notice is retried on the next pass and deduplicated after delivery", async () => {
   await repository()

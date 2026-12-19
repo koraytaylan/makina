@@ -175,21 +175,23 @@ function endNow(watch: WatchSession): WatchEnd | undefined {
 }
 
 /**
- * Say why the watch waits, once while the reason does not change, then wait the poll interval or
- * until it ends. `keyed` is the reason with its tracker item named by key alone, where it names one.
+ * Notice delivery counts toward the displayed wait. A clock rollback can cost at most one
+ * poll interval. `keyed` names the tracker item by key alone.
  */
 async function waitPoll(watch: WatchSession, reason: string, keyed = reason): Promise<void> {
   if (watch.control.signal.aborted) {
     return
   }
   const seconds = watch.config.watchPollSeconds
+  // Keep the wait reason in the final report even if the clock fails.
   watch.activity.now = reason
   watch.activity.nextLookAt = undefined
   watch.activity.keyedNow = { said: reason, keyed }
   const delay = watch.ports.pollMs(watch.config)
-  doingNow(watch, reason, { keyed, lookAt: Date.now() + delay })
+  const lookAt = Date.now() + delay
+  doingNow(watch, reason, { keyed, lookAt })
   await sayOnce(watch, WAIT_SUBJECT, `${watch.name}: ${reason}; it looks again every ${seconds} s.`)
-  await abortableDelay(delay, watch.control.signal)
+  await abortableDelay(Math.min(delay, Math.max(0, lookAt - Date.now())), watch.control.signal)
 }
 
 /** One pass: its step, then the wait a step that found nothing to do or failed asks for. */

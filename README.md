@@ -3231,7 +3231,9 @@ tracker or forge that cannot be reached, settings that do not parse and plans
 that cannot be read are such waits: they never end the watch, and nothing is
 retried without the wait between. If delivery of a wait notice fails, the
 watch tries it again on the next pass with the same reason. Once delivered,
-the notice is shown once for that wait.
+the notice is shown once for that wait. Delivery time counts toward the
+displayed next look. If the notice arrives after that time, the watch checks
+again as soon as delivery finishes.
 
 When a request lookup fails, the watch waits one poll interval before trying
 that request again, even if other work keeps it busy. Each further failure
