@@ -747,7 +747,8 @@ read errors for the documents it uses. Open the full plan to see its remaining
 documents and any errors reading them.
 The OpenCode footer and Claude Code progress band can reuse completed plan
 summaries for up to 30 seconds. They still check for new plans and run state
-on each look. Opening the dashboard reads current records.
+on each look. If a task packet cannot be read, the next poll retries it even
+when the file appears unchanged. Opening the dashboard reads current records.
 Claude Code’s plan index uses the progress line in `STATUS.md` for completed
 plans and omits progress when that line is absent.
 

@@ -45,7 +45,6 @@ interface ProgressRun {
   readonly own: boolean
 }
 
-/** Identity of a file that does not exist; a missing checkpoint or activity file is a stable state too. */
 const ABSENT_IDENTITY = "absent"
 /** Joins the fields of a file identity; a path or slug never contains it. */
 const IDENTITY_SEPARATOR = ":"
@@ -179,20 +178,21 @@ function bestRun(runs: readonly (ProgressRun | undefined)[]): ProgressRun | unde
 }
 
 /**
- * The plan's tasks, read again only when its packet identity changed. The identity is taken before
- * the read, so a write that lands during it is picked up by the next poll.
+ * The plan's tasks, read again when its packet identity changed or the previous read failed.
+ * The identity is taken before the read, so a write during it is picked up by the next poll.
  */
 async function memoizedTasks(memo: ProgressMemo, planDir: string): Promise<PlanTasksRead> {
   const identity = await tasksIdentity(planDir)
   if (
     identity !== undefined &&
     memo.tasks?.planDir === planDir &&
-    memo.tasks.identity === identity
+    memo.tasks.identity === identity &&
+    memo.tasks.read.readError === undefined
   ) {
     return memo.tasks.read
   }
   const read = await readPlanTasks(planDir)
-  if (identity !== undefined) {
+  if (identity !== undefined && read.readError === undefined) {
     memo.tasks = { planDir, identity, read }
   }
   return read
