@@ -266,8 +266,9 @@ async function lookAtRequest(
       `${watch.name}: the run it started for the request of ${slug} ended without answering it, so the watch starts no other for it and only follows the request; /${IMPLEMENT_COMMAND_NAME} ${slug} runs the feedback round.`,
     )
   }
-  if ((await settingsChanged(watch)) || watch.control.signal.aborted) {
-    return NEXT_PASS
+  const recheck = await recheckSettings(watch)
+  if (recheck !== undefined) {
+    return recheck
   }
   const lookOnly =
     plan.feedbackStopped === true ||
@@ -332,9 +333,16 @@ async function followRequests(
   if (reviews.length === 0) {
     return { held: followed.filter((plan) => !plan.feedbackStopped), plans: initialPlans }
   }
-  const halt = await findSequentially(reviews, (plan) => lookAtRequest(watch, plan, own))
-  if (halt) {
-    return halt
+  const looked = new Set<string>()
+  const step = await findSequentially(reviews, async (plan) => {
+    const outcome = await lookAtRequest(watch, plan, own)
+    if (outcome === undefined) {
+      looked.add(plan.slug)
+    }
+    return outcome
+  })
+  if (step?.kind === "halted" || (step !== undefined && looked.size === 0)) {
+    return step
   }
   if (watch.control.signal.aborted) {
     return { held: [], plans: initialPlans }
@@ -342,7 +350,13 @@ async function followRequests(
   // Only a wait may reuse the initial list. Refresh the blocker and its locks before
   // waiting, and always scan again before admitting work after a request lookup.
   const [only] = followed
-  if (watch.config.delivery && followed.length === 1 && only && !only.feedbackStopped) {
+  if (
+    step === undefined &&
+    watch.config.delivery &&
+    followed.length === 1 &&
+    only &&
+    !only.feedbackStopped
+  ) {
     const { checkpoint } = await readPlanCheckpoint(watch.root, only.slug, false)
     if (
       checkpoint?.phase === "review" &&
@@ -353,12 +367,14 @@ async function followRequests(
     }
   }
   const plans = await readPlans(watch)
-  const looked = new Set(reviews.map((plan) => plan.slug))
   await forEachSequentially(plans, async (plan) => {
     if (looked.has(plan.slug) && plan.execution === RUN_STATE_LABELS.stopped) {
       await recordAttempt(watch, plan.slug)
     }
   })
+  if (step !== undefined) {
+    return step
+  }
   const reason = underwayReason(plans)
   if (reason !== undefined) {
     return { kind: "wait", reason }
@@ -409,11 +425,17 @@ async function readSettings(watch: WatchSession): Promise<PassStep | undefined> 
   }
 }
 
-/** Restart the pass if settings changed: the plan selection and scoped tracker belong together. */
-async function settingsChanged(watch: WatchSession): Promise<boolean> {
+/** A failed settings read waits; changed settings restart the pass with a fresh plan selection and tracker. */
+async function recheckSettings(watch: WatchSession): Promise<PassStep | undefined> {
   const previous = watch.config
-  watch.config = await loadFactoryConfig(watch.root)
-  return !isDeepStrictEqual(previous, watch.config)
+  const unreadable = await readSettings(watch)
+  if (unreadable !== undefined) {
+    return unreadable
+  }
+  if (!isDeepStrictEqual(previous, watch.config) || watch.control.signal.aborted) {
+    return NEXT_PASS
+  }
+  return undefined
 }
 
 /** Check a scoped watch against the pass's settings and keep one resolution for both plans and intake. */
@@ -508,8 +530,9 @@ async function runNextPlan(
   if (!watch.said.has(deferredSubject(target.slug))) {
     await say(watch, targetNotice(watch.name, target))
   }
-  if ((await settingsChanged(watch)) || watch.control.signal.aborted) {
-    return NEXT_PASS
+  const recheck = await recheckSettings(watch)
+  if (recheck !== undefined) {
+    return recheck
   }
   const { ending, waitReason, unstarted, deferredReason } = await runModeTarget(
     watch.mode,

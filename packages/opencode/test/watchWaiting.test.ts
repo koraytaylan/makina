@@ -1,6 +1,7 @@
 import { afterEach, expect, setSystemTime, spyOn, test } from "bun:test"
 import { mkdir, rename, writeFile } from "node:fs/promises"
 import { join } from "node:path"
+import { factoryConfigPath, writeFactoryConfigText } from "@makina/core/config.ts"
 import { draftsDir } from "@makina/core/drafts.ts"
 import { MAX_SERVICE_PAGES } from "@makina/core/httpClient.ts"
 import { plansDirPath } from "@makina/core/planPaths.ts"
@@ -18,6 +19,7 @@ import {
   trackerSettings,
   unloadWatch,
   WATCH_POLLS,
+  watchRecord,
 } from "./watchHarness.ts"
 
 afterEach(cleanUpCommandFixtures)
@@ -190,3 +192,49 @@ test("a scoped watch waits on a deferred item without exposing its title or star
     await stopWatch(probe)
   }
 })
+
+test.each(["before the pass", "during the start notice"])(
+  "settings that stop parsing %s make the watch wait, and it carries on once they are fixed",
+  async (when) => {
+    await repository()
+    const settings = factoryConfigPath(root)
+    const good = await Bun.file(settings).text()
+    const breakSettings = () => writeFactoryConfigText(root, "base_branch = [\n")
+    let beforeNotice = when === "during the start notice"
+    if (!beforeNotice) {
+      await breakSettings()
+    }
+    const probe = await startWatch({ pollMs: () => SHORT_POLL_MS }, {}, async (text) => {
+      if (beforeNotice && text === `Makina watch: implementing ${RESULT_SLUG}.`) {
+        beforeNotice = false
+        await breakSettings()
+      }
+    })
+    try {
+      expect(
+        await pollUntil(
+          () => probe.notices.some((text) => text.includes("the factory settings cannot be read")),
+          WATCH_POLLS,
+        ),
+      ).toBe(true)
+      const retryPasses = 3
+      expect(await pollUntil(() => probe.waits >= retryPasses, WATCH_POLLS)).toBe(true)
+      expect(probe.starts).toEqual([])
+      expect(probe.sourceReads).toBe(0)
+      expect((await watchRecord())?.history?.[RESULT_SLUG]).toBeUndefined()
+      const waits = probe.notices.filter((text) => text.includes("it looks again every"))
+      expect(waits).toEqual([expect.stringContaining("the factory settings cannot be read")])
+      await writeFactoryConfigText(root, good)
+      expect(await pollUntil(() => probe.starts.includes(RESULT_SLUG), WATCH_POLLS)).toBe(true)
+      expect(
+        await pollUntil(
+          async () => (await watchRecord())?.history?.[RESULT_SLUG] === null,
+          WATCH_POLLS,
+        ),
+      ).toBe(true)
+      expect(probe.starts).toEqual([RESULT_SLUG])
+    } finally {
+      await stopWatch(probe)
+    }
+  },
+)

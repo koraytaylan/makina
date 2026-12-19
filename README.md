@@ -3279,6 +3279,8 @@ The watch also checks for settings edits immediately before admitting a plan
 or following a request. If they changed, it starts a fresh pass with the
 new selection, without counting an attempt. It uses the settings it just
 validated for admission.
+If that read fails, the watch reports the settings problem and waits for its
+poll interval. The plan remains eligible once the settings can be read again.
 
 Auto mode lists unfinished plans that match its filter, including unreadable
 records and their causes. It counts excluded unfinished plans separately.

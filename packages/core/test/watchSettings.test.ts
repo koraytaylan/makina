@@ -3,7 +3,7 @@ import { writeFactoryConfigText } from "../src/config.ts"
 import { watchStep } from "../src/watchPass.ts"
 import { seedPermissionPlan } from "./dashboardFixtures.ts"
 import { initTestRepository, scratchDirectories } from "./execution.ts"
-import { inReview } from "./nowViewFixture.ts"
+import { DELIVERY, inReview, saved } from "./nowViewFixture.ts"
 import { watchSessionFixture } from "./watchSessionFixture.ts"
 
 const scratch = scratchDirectories("makina-watch-settings-")
@@ -76,6 +76,37 @@ test("a settings edit during a request lookup prevents a feedback round of a new
       [second, true],
     ])
     expect(watch.attempted.size).toBe(0)
+  } finally {
+    loads.mockRestore()
+  }
+})
+
+test("the watch records a request closed before a settings edit restarts the pass", async () => {
+  const root = await scratch()
+  await initTestRepository(root)
+  const first = "0001-first"
+  const second = "0002-second"
+  const dashboard = await import("../src/dashboard.ts")
+  const loads = spyOn(dashboard, "loadDashboardPlans").mockResolvedValue([
+    inReview(first),
+    inReview(second),
+  ])
+  const watch = watchSessionFixture(root)
+  const start = spyOn(watch.ports, "start").mockImplementationOnce(async () => {
+    loads.mockResolvedValue([
+      inReview(first, {
+        execution: "stopped",
+        checkpoint: saved(first, { phase: "stopped", delivery: { ...DELIVERY, closed: true } }),
+      }),
+      inReview(second),
+    ])
+    await writeFactoryConfigText(root, planSource("first"))
+    return { result: { content: "closed" }, settled: Promise.resolve("unfinished") }
+  })
+  try {
+    expect(await watchStep(watch)).toEqual({ kind: "next" })
+    expect(start).toHaveBeenCalledTimes(1)
+    expect([...watch.attempted]).toEqual([first])
   } finally {
     loads.mockRestore()
   }

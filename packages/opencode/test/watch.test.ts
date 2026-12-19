@@ -249,27 +249,6 @@ test("a status a model reads names a tracker item by its key, and a person's sta
   await stopWatch(probe)
 })
 
-test("settings that stop parsing make the watch wait, and it carries on once they are fixed", async () => {
-  await repository()
-  const settings = join(root, ".makina/factory.toml")
-  const good = await Bun.file(settings).text()
-  await writeFile(settings, "base_branch = [\n")
-  const probe = await startWatch({ pollMs: () => SHORT_POLL_MS })
-  expect(
-    await pollUntil(
-      () => probe.notices.some((text) => text.includes("the factory settings cannot be read")),
-      WATCH_POLLS,
-    ),
-  ).toBe(true)
-  expect(await pollUntil(() => probe.waits >= RETRY_PASSES, WATCH_POLLS)).toBe(true)
-  expect(probe.starts).toEqual([])
-  expect(probe.sourceReads).toBe(0)
-  expect(probe.notices.filter((text) => text.includes("cannot be read"))).toHaveLength(1)
-  await writeFile(settings, good)
-  expect(await pollUntil(() => probe.starts.includes(RESULT_SLUG), WATCH_POLLS)).toBe(true)
-  await stopWatch(probe)
-})
-
 test("a run the provider halted ends the watch and turns it off", async () => {
   await repository()
   const probe = await startWatch({
