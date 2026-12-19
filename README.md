@@ -1980,8 +1980,10 @@ leaves out. A bare `/makina-implement` whose settings cannot be read is
 refused, since its plan filter cannot be read.
 
 The watch reads up to 10 pages per look on GitHub, GitLab and Jira.
-If those pages contain nothing it can take and more remain, it reports
-the next page and continues there on the next poll, even after a restart.
+If those pages contain nothing it can take and more remain, the Now view
+and `/makina-watch status` show the next page. The watch continues there
+on the next poll, even after a restart. Page changes stay out of the
+conversation so repeated scans of an unchanged queue report idle once.
 It starts over after checking the last page or when you change the filter
 or JQL query. Naming an item directly leaves the watch’s place unchanged.
 Jira uses the query’s ordering or defaults to oldest first. GitLab lists

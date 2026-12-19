@@ -25,6 +25,7 @@ import { REPEAT, repeatSequentially } from "./sequential.ts"
 import { workSourceOf } from "./services.ts"
 import type { FactoryConfig } from "./types.ts"
 import { removeWatchActivity } from "./watchActivityRecord.ts"
+import type { PassStep } from "./watchIntake.ts"
 import { watchStep } from "./watchPass.ts"
 import {
   doingNow,
@@ -174,10 +175,15 @@ function endNow(watch: WatchSession): WatchEnd | undefined {
  * Notice delivery counts toward the displayed wait. A clock rollback can cost at most one
  * poll interval. `keyed` names the tracker item by key alone.
  */
-async function waitPoll(watch: WatchSession, reason: string, keyed = reason): Promise<void> {
+async function waitPoll(
+  watch: WatchSession,
+  step: Extract<PassStep, { kind: "wait" | "scan" }>,
+): Promise<void> {
   if (watch.control.signal.aborted) {
     return
   }
+  const { reason } = step
+  const keyed = ("keyed" in step && step.keyed) || reason
   const seconds = watch.config.watchPollSeconds
   // Keep the wait reason in the final report even if the clock fails.
   watch.activity.now = reason
@@ -186,7 +192,13 @@ async function waitPoll(watch: WatchSession, reason: string, keyed = reason): Pr
   const delay = watch.ports.pollMs(watch.config)
   const lookAt = Date.now() + delay
   doingNow(watch, reason, { keyed, lookAt })
-  await sayOnce(watch, WAIT_SUBJECT, `${watch.name}: ${reason}; it looks again every ${seconds} s.`)
+  if (step.kind === "wait") {
+    await sayOnce(
+      watch,
+      WAIT_SUBJECT,
+      `${watch.name}: ${reason}; it looks again every ${seconds} s.`,
+    )
+  }
   await abortableDelay(Math.min(delay, Math.max(0, lookAt - Date.now())), watch.control.signal)
 }
 
@@ -207,8 +219,8 @@ async function watchPass(watch: WatchSession): Promise<WatchEnd | typeof REPEAT>
     doingNow(watch, step.reason, { keyed: step.keyed, lookAt: step.retryAt })
     await abortableDelay(delay, watch.control.signal)
     watch.deferredStarts.clear()
-  } else if (step.kind === "wait") {
-    await waitPoll(watch, step.reason, step.keyed)
+  } else if (step.kind === "wait" || step.kind === "scan") {
+    await waitPoll(watch, step)
     watch.deferredStarts.clear()
   }
   return REPEAT

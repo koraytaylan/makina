@@ -27,6 +27,7 @@ type PassStep =
   | { readonly kind: "next" }
   | { readonly kind: "ended"; readonly notice: string }
   | { readonly kind: "wait"; readonly reason: string; readonly keyed?: string }
+  | { readonly kind: "scan"; readonly reason: string }
   | { readonly kind: "halted"; readonly slug: string }
 
 /** The next pass starts at once. */
@@ -155,7 +156,8 @@ function intakeOutcome(
     }
   }
   if (step.kind === "scanning") {
-    return waitFor(`more ${source.name} items remain to check from page ${step.page}`)
+    const reason = `more ${source.name} items remain to check from page ${step.page}`
+    return { kind: "scan", reason }
   }
   if (step.kind === "idle") {
     return (

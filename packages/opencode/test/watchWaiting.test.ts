@@ -6,6 +6,7 @@ import { MAX_SERVICE_PAGES } from "@makina/core/httpClient.ts"
 import { plansDirPath } from "@makina/core/planPaths.ts"
 import { pollUntil } from "@makina/core/test/timing.ts"
 import type { WatchPorts } from "@makina/core/watchSession.ts"
+import { watchView } from "@makina/core/watchView.ts"
 import { RESULT_SLUG } from "./commandSessions.ts"
 import { cleanUpCommandFixtures, repository, root } from "./pluginImplementationHarness.ts"
 import {
@@ -78,7 +79,7 @@ test("an undelivered wait notice is retried on the next pass and deduplicated af
   }
 })
 
-test("the watch names the next page of an incomplete GitHub scan and waits for the next poll", async () => {
+test("the watch shows the next page in status and waits without sending scan progress to chat", async () => {
   await repository()
   const page = MAX_SERVICE_PAGES + 1
   const probe = await startWatch({
@@ -87,8 +88,40 @@ test("the watch names the next page of an incomplete GitHub scan and waits for t
   })
   try {
     expect(await pollUntil(() => probe.waits > 0, WATCH_POLLS)).toBe(true)
-    expect(probe.notices.at(-1)).toContain(`more GitHub items remain to check from page ${page}`)
+    const progress = `more GitHub items remain to check from page ${page}`
+    expect(
+      await pollUntil(async () => {
+        const view = await watchView(root)
+        return view.kind === "on" && view.now === progress && view.nextLookAt !== undefined
+      }, WATCH_POLLS),
+    ).toBe(true)
+    expect(probe.notices.join("\n")).not.toContain(progress)
     expect(probe.intakes).toHaveLength(1)
+  } finally {
+    await stopWatch(probe)
+  }
+})
+
+test("an unchanged queue spanning multiple polls reports idle once across scan cycles", async () => {
+  await repository()
+  const cycles = 3
+  let partial = false
+  const probe = await startWatch({
+    source: () => Promise.resolve(fakeSource()),
+    pollMs: () => SHORT_POLL_MS,
+    intake: () => {
+      partial = !partial
+      if (partial) {
+        return Promise.resolve({ kind: "scanning", page: MAX_SERVICE_PAGES + 1 })
+      }
+      return Promise.resolve({ kind: "idle" })
+    },
+  })
+  try {
+    expect(await pollUntil(() => probe.waits >= cycles * 2, WATCH_POLLS)).toBe(true)
+    expect(probe.notices.filter((line) => line.includes("it looks again every"))).toEqual([
+      "Makina watch: nothing to do: no plan is waiting and GitHub has no new item; it looks again every 60 s.",
+    ])
   } finally {
     await stopWatch(probe)
   }
