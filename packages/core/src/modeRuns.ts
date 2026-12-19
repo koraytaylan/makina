@@ -13,9 +13,10 @@ import { INVOKING_SESSION_ID_KEY, SESSION_ID_FIELD } from "./externalKeys.ts"
 import { RunLocks } from "./lockOwner.ts"
 import { leftReason, offeredPlans, scheduledPlans } from "./modePlanQueue.ts"
 import { ignoreRejection } from "./noop.ts"
-import { PlanReadError, runDependencies } from "./pluginAdmission.ts"
+import { PlanReadError, runDependencies, selectionChangeStart } from "./pluginAdmission.ts"
 import type { ImplementDependencies, Log, RunEnding } from "./pluginContract.ts"
 import { type ImplementationStart, startImplementationRun } from "./pluginImplementTool.ts"
+import { findWrappedError } from "./selfRepair.ts"
 import { forEachSequentially } from "./sequential.ts"
 import type { Notifier } from "./sessionActivity.ts"
 import { SessionInterruptedError } from "./sessionInterruptedError.ts"
@@ -112,11 +113,6 @@ async function plansLeftForPerson(
   })
 }
 
-interface TargetSelector {
-  readonly only?: ReadonlySet<string>
-  readonly plans?: readonly DashboardPlan[]
-}
-
 /**
  * Tell, through `tell`, why each plan a mode would run is left for a person
  * ({@link plansLeftForPerson}), once per plan: `told` holds the plans already named.
@@ -146,13 +142,8 @@ async function nextTarget(
   root: string,
   attempted: ReadonlySet<string>,
   filter?: PlanFilter,
-  selector: ReadonlySet<string> | TargetSelector = {},
+  { only, plans }: { only?: ReadonlySet<string>; plans?: readonly DashboardPlan[] } = {},
 ): Promise<AutoTarget | undefined> {
-  let selection = selector
-  if ("has" in selection) {
-    selection = { only: selection }
-  }
-  const { only, plans } = selection
   const [next] = await autoImplementTargets(root, filter, plans, { only, attempted })
   return next
 }
@@ -250,16 +241,23 @@ async function runModeTarget(
   waitReason?: string
   unstarted?: string
   deferredReason?: string
+  selectionChanged?: true
 }> {
   let start: ImplementationStart
   try {
-    start = await mode.start(slug, signal, undefined, options.config)
+    start =
+      (await selectionChangeStart(mode.root, slug, options.config?.planFilter)) ??
+      (await mode.start(slug, signal, undefined, options.config))
   } catch (error) {
     if (signal.aborted) {
       return { ending: "unfinished", waitReason: errorMessage(error) }
     }
-    if (error instanceof Error && error.cause instanceof PlanReadError) {
-      const deferredReason = `${slug} cannot start: ${error.cause.message}`
+    const readFailure = findWrappedError(
+      error,
+      (cause): cause is PlanReadError => cause instanceof PlanReadError,
+    )
+    if (readFailure !== undefined) {
+      const deferredReason = `${slug} cannot start: ${readFailure.message}`
       return { ending: "unfinished", deferredReason }
     }
     start = {
@@ -269,6 +267,9 @@ async function runModeTarget(
   }
   if (start.cancelled !== undefined || start.waitReason !== undefined) {
     return { ending: await start.settled, waitReason: start.waitReason ?? start.result.content }
+  }
+  if (start.selectionChanged) {
+    return { ending: await start.settled, selectionChanged: true }
   }
   // An admission repair may already be running while the chat receives its notice.
   const settlement = settleStopping(mode, slug, start)

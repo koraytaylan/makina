@@ -36,7 +36,7 @@ import { draftsDir } from "./drafts.ts"
 import { DEPENDS_ON_KEY } from "./externalKeys.ts"
 import { type RepositoryRootOptions, tryRepositoryRoot } from "./gitRepository.ts"
 import { checkpointFailureText } from "./invalidCheckpointError.ts"
-import { planTitlePattern, trailingPeriodPattern } from "./patterns.ts"
+import { trailingPeriodPattern } from "./patterns.ts"
 import { parsePlanText } from "./planDocument.ts"
 import {
   PLAN_SCOPE_DOCUMENT,
@@ -45,7 +45,7 @@ import {
   plansDirPath,
 } from "./planPaths.ts"
 import { mapBounded } from "./sequential.ts"
-import { type PlanStatusRecord, planStatusRecordFromText } from "./status.ts"
+import { type PlanStatusRecord, planStatusRecordFromText, planTitleFromStatus } from "./status.ts"
 import { blockersOf, type PlanDependencyState, planDependencyStates } from "./statusDependencies.ts"
 import { type RollupBoard, readRollupBoard } from "./statusRollup.ts"
 
@@ -273,7 +273,6 @@ async function readPlan(
   // Judge the status from the STATUS.md this poll already read, never a second, possibly newer read.
   const statusFile = files.find((file) => file.path === PLAN_STATUS_DOCUMENT)
   const statusText = statusFile?.content ?? ""
-  const heading = statusText.match(planTitlePattern)
   const scope = files.find((file) => file.path === PLAN_SCOPE_DOCUMENT)?.content ?? ""
   const dependencies = await dependencyStatesOf(root, { staged, checkpoint }, scope, options)
   const dependencyBlockers = blockersOf(dependencies)
@@ -285,7 +284,7 @@ async function readPlan(
   }
   return {
     slug,
-    title: heading?.[1]?.trim() || slug,
+    title: planTitleFromStatus(statusText, slug),
     status: (staged && "Draft — staged") || planStatusLabel(planStatusRecordOf(statusFile)),
     progress,
     outcome: statusField(statusText, "Outcome"),

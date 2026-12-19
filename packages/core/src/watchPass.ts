@@ -39,7 +39,7 @@ import { someWrappedError } from "./selfRepair.ts"
 import { findSequentially, forEachSequentially } from "./sequential.ts"
 import { type ResolvedTracker, resolveTracker } from "./services.ts"
 import { sha256Hex } from "./sha256.ts"
-import { planSelected } from "./sourceFilter.ts"
+import { currentPlanSelected } from "./sourceFilter.ts"
 import { MAX_WATCH_STEP_CHARACTERS } from "./watchActivityRecord.ts"
 import { intakePass } from "./watchIntake.ts"
 import {
@@ -55,7 +55,6 @@ import {
 
 /** A plan in review: its request's URL, when its checkpoint names it, and its delivery record's state. */
 interface PlanInReview {
-  readonly title: string
   readonly slug: string
   readonly url?: string
   /** What a run that answers the request changes: the request, its head, its rounds and its cursor. */
@@ -181,7 +180,6 @@ function inReview(plans: readonly DashboardPlan[]): PlanInReview[] {
     .sort((left, right) => compareCodeUnits(left.slug, right.slug))
     .map((plan) => ({
       slug: plan.slug,
-      title: plan.title,
       url: plan.checkpoint?.delivery?.url,
       state: deliveryState(plan.checkpoint?.delivery),
     }))
@@ -202,7 +200,6 @@ function followedRequests(plans: readonly DashboardPlan[]): PlanInReview[] {
       slug: plan.slug,
       url: plan.checkpoint?.delivery?.url,
       state: deliveryState(plan.checkpoint?.delivery),
-      title: plan.title,
       feedbackStopped: true as const,
     }))
   return [...inReview(plans), ...feedbackStopped]
@@ -286,13 +283,13 @@ async function lookAtRequest(
   if (recheck !== undefined) {
     return recheck
   }
-  const lookOnly =
-    plan.feedbackStopped === true ||
-    unanswered ||
-    !planSelected(watch.config.planFilter, plan) ||
-    (own !== undefined && !own.has(slug))
   let start: ImplementationStart
   try {
+    const lookOnly =
+      plan.feedbackStopped === true ||
+      unanswered ||
+      (own !== undefined && !own.has(slug)) ||
+      !(await currentPlanSelected(watch.root, slug, watch.config.planFilter))
     start = await watch.ports.start(slug, watch.control.signal, lookOnly, watch.config)
   } catch (error) {
     return delayRequest(
@@ -304,6 +301,9 @@ async function lookAtRequest(
   }
   if (start.lookFailed !== undefined) {
     return delayRequest(watch, plan, refusalReason(start.lookFailed), start.retryAt)
+  }
+  if (start.selectionChanged) {
+    return NEXT_PASS
   }
   watch.requestRetries.delete(slug)
   const text = start.result.content
@@ -549,12 +549,15 @@ async function runNextPlan(
   if (recheck !== undefined) {
     return recheck
   }
-  const { ending, waitReason, unstarted, deferredReason } = await runModeTarget(
+  const { ending, waitReason, unstarted, deferredReason, selectionChanged } = await runModeTarget(
     watch.mode,
     target,
     watch.control.signal,
     { onAttempt: () => recordAttempt(watch, target.slug), config: watch.config },
   )
+  if (selectionChanged) {
+    return NEXT_PASS
+  }
   if (waitReason !== undefined) {
     return { kind: "wait", reason: waitReason }
   }

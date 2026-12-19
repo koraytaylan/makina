@@ -8,6 +8,7 @@ import {
   completeStatusPattern,
   factoryRunsHeadingPattern,
   planStatusBulletPattern,
+  planTitlePattern,
   sectionHeadingPattern,
   timestampMillisecondsPattern,
   trailingLineBreaksPattern,
@@ -91,6 +92,11 @@ async function readRecordOr<T>(path: string, fallback: T): Promise<string | T> {
     }
     throw new Error(`${path} is unreadable (${errorCode(error)})`, { cause: error })
   }
+}
+
+/** The published plan title displayed by the dashboard, or its slug for an older record. */
+function planTitleFromStatus(text: string, slug: string): string {
+  return text.match(planTitlePattern)?.[1]?.trim() || slug
 }
 
 /**
@@ -281,6 +287,7 @@ export {
   MAX_PLAN_RECORD_BYTES,
   planStatusRecordFromText,
   planStatusRecordProblem,
+  planTitleFromStatus,
   readPlanStatusMarker,
   readPlanStatusRecord,
   readRecordOr,

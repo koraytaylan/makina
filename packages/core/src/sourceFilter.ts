@@ -3,8 +3,10 @@
  * plan records the modes choose on their own. One rule serves both services, so a server that
  * filters less than it was asked never widens what makina takes.
  */
-import { asRefusal } from "./errorMessage.ts"
+import { asRefusal, plainFailureCause } from "./errorMessage.ts"
+import { PLAN_STATUS_DOCUMENT, planDirPath, planStatusPath } from "./planPaths.ts"
 import { sha256Hex } from "./sha256.ts"
+import { planTitleFromStatus, readRecordOr } from "./status.ts"
 import type { IssueFilter, PlanFilter } from "./types.ts"
 
 /** What the filter reads of one issue a service listed. */
@@ -104,5 +106,32 @@ function planSelected(
   )
 }
 
+/** Recheck a mode's title selection after a notice or request lookup without rescanning other plans. */
+async function currentPlanSelected(
+  root: string,
+  slug: string,
+  filter: PlanFilter | undefined,
+): Promise<boolean> {
+  if (planSelected(filter, { slug, title: slug })) {
+    return true
+  }
+  try {
+    const text = await readRecordOr(planStatusPath(planDirPath(root, slug)), "")
+    return planSelected(filter, { slug, title: planTitleFromStatus(text, slug) })
+  } catch (error) {
+    throw new Error(`could not read ${PLAN_STATUS_DOCUMENT} (${plainFailureCause(error)})`, {
+      cause: error,
+    })
+  }
+}
+
 export type { IssueFacts }
-export { issueScanKey, issueSelected, LABEL_SEPARATOR, labelQuery, planSelected, queryableFilter }
+export {
+  currentPlanSelected,
+  issueScanKey,
+  issueSelected,
+  LABEL_SEPARATOR,
+  labelQuery,
+  planSelected,
+  queryableFilter,
+}

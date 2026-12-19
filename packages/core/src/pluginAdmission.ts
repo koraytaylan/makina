@@ -15,11 +15,13 @@ import type { ReadinessModelLookup } from "./feasibilityModels.ts"
 import { journalFailure } from "./journal.ts"
 import { loadPlan } from "./plan.ts"
 import { planRecordRelPath, requirePublishedPlan } from "./planPaths.ts"
-import type { CancelCause, RunDependencies, RunSupervision } from "./pluginContract.ts"
+import type { CancelCause, RunDependencies, RunEnding, RunSupervision } from "./pluginContract.ts"
+import type { ImplementationStart } from "./pluginImplementTool.ts"
 import type { PluginLifetime } from "./pluginLifetime.ts"
 import { resolvePlanDir } from "./resolvePlanDir.ts"
 import { notifier } from "./sessionActivity.ts"
-import type { FactoryConfig, Plan } from "./types.ts"
+import { currentPlanSelected } from "./sourceFilter.ts"
+import type { FactoryConfig, Plan, PlanFilter } from "./types.ts"
 
 /**
  * Bind the validated plan and settings to the invoking repository and
@@ -172,6 +174,29 @@ async function announceSupersededSnapshot(
 /** A filesystem failure before admission leaves a mode's attempt available. */
 class PlanReadError extends Error {}
 
+/** The settlement of a start that never admitted a run: nothing landed. */
+const SETTLED_WITHOUT_RUN: Promise<RunEnding> = Promise.resolve("unfinished")
+
+/** A mode's stale title selection admits nothing and leaves its attempt available. */
+async function selectionChangeStart(
+  root: string,
+  slug: string,
+  filter: PlanFilter | undefined,
+): Promise<ImplementationStart | undefined> {
+  try {
+    if (await currentPlanSelected(root, slug, filter)) {
+      return undefined
+    }
+  } catch (error) {
+    throw new PlanReadError(errorMessage(error), { cause: error })
+  }
+  return {
+    selectionChanged: true,
+    result: { content: `the plan ${slug} is no longer selected` },
+    settled: SETTLED_WITHOUT_RUN,
+  }
+}
+
 /**
  * Load the approved plan and local factory settings for a fresh or resumed run;
  * the `/makina-implement` command runs the same read-only load as its pre-check.
@@ -207,4 +232,11 @@ async function loadRunTarget(
   }
 }
 
-export { admitBackgroundRun, loadRunTarget, PlanReadError, runDependencies }
+export {
+  admitBackgroundRun,
+  loadRunTarget,
+  PlanReadError,
+  runDependencies,
+  SETTLED_WITHOUT_RUN,
+  selectionChangeStart,
+}

@@ -416,16 +416,20 @@ async function runAutoTarget(
     .catch((error: unknown) =>
       log(`${AUTO_MODE_NAME} could not announce ${target.slug}: ${errorMessage(error)}`),
     )
-  // A settings edit during the notices invalidates the choice without spending an attempt.
+  // A settings or title edit during the notices invalidates the choice without spending an attempt.
   const config = await autoSettings(root)
   if (config.planFilter?.title !== mode.planFilter?.title) {
     return REPEAT
   }
-  const { ending, waitReason, deferredReason } = await runModeTarget(
+  const { ending, waitReason, deferredReason, selectionChanged } = await runModeTarget(
     { ...mode, start: mode.startFor(config) },
     target,
     ended,
+    { config },
   )
+  if (selectionChanged) {
+    return REPEAT
+  }
   if (waitReason !== undefined) {
     return autoInterruption(mode, ended) ?? { kind: "busy", slug: target.slug, reason: waitReason }
   }

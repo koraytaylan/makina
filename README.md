@@ -3290,6 +3290,11 @@ that applies:
    the item starts once a person approves it with `/makina-approve`, or with no
    approval when `approve = "automatic"`.
 
+When a plan's eligibility depends on its title, auto mode and the watch
+recheck the title in `STATUS.md` before starting work. A newly excluded
+plan costs no attempt. The watch can still record a merge or closure
+without starting feedback work.
+
 Auto mode reads the plan filter again before choosing each new plan and
 checks it again at admission. Editing `source.title` leaves the current run
 alone. Auto mode announces the new selection and skips newly excluded plans

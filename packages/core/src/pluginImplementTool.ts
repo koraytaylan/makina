@@ -8,7 +8,12 @@ import { INVOKING_SESSION_ID_KEY } from "./externalKeys.ts"
 import { INTERRUPTED_BEFORE_START } from "./factoryAdmission.ts"
 import type { RunLocks } from "./lockOwner.ts"
 import { MAKINA_PERMISSIONS } from "./permissions.ts"
-import { admitBackgroundRun, runDependencies } from "./pluginAdmission.ts"
+import {
+  admitBackgroundRun,
+  runDependencies,
+  SETTLED_WITHOUT_RUN,
+  selectionChangeStart,
+} from "./pluginAdmission.ts"
 import { repairRefusedAdmission } from "./pluginAdmissionRepair.ts"
 import type {
   CancelCause,
@@ -112,6 +117,8 @@ async function implementTool(
  */
 interface ImplementationStart {
   readonly runLocks?: RunLocks
+  /** A title edit removed the chosen plan from the mode's selection before admission. */
+  readonly selectionChanged?: true
   /** A competing owner prevented admission, so neither mode spends its attempt. */
   readonly waitReason?: string
   /** Cancellation before admission leaves the plan eligible for another start. */
@@ -122,9 +129,6 @@ interface ImplementationStart {
   readonly result: MakinaToolResult
   readonly settled: Promise<RunEnding>
 }
-
-/** The settlement of a start that never admitted a run: nothing landed. */
-const SETTLED_WITHOUT_RUN: Promise<RunEnding> = Promise.resolve("unfinished")
 
 /**
  * Start one run for a plan already loaded and checked, and report its settlement. A start
@@ -177,6 +181,12 @@ async function startImplementationRun(
     }
   }
   await execution.progress?.({ status: "running", plan: planPath })
+  if (mode.byMode) {
+    const changed = await selectionChangeStart(deps.root, deps.plan.slug, deps.config.planFilter)
+    if (changed !== undefined) {
+      return changed
+    }
+  }
   const admission = await admitBackgroundRun({
     lifetime,
     modelExists,

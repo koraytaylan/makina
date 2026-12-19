@@ -12,6 +12,7 @@ import { SESSION_ID_FIELD } from "@makina/core/externalKeys.ts"
 import { commitAll } from "@makina/core/gitTree.ts"
 import { watchIsLive } from "@makina/core/modeControl.ts"
 import { autoImplementTargets, plansLeftOut } from "@makina/core/modeRuns.ts"
+import { planDirPath, planStatusPath } from "@makina/core/planPaths.ts"
 import { plan } from "@makina/core/test/nowViewFixture.ts"
 import { pollUntil } from "@makina/core/test/timing.ts"
 import { CommandSessions } from "./commandSessions.ts"
@@ -119,6 +120,36 @@ test("auto mode reselects without an attempt when its announcement races a filte
       ),
     ),
   ).toBe(true)
+  expect(api.reports).toHaveLength(0)
+})
+
+test("auto mode reselects without an attempt when its announcement races a plan rename", async () => {
+  await repository(`${PASSING_PROOF_SETTINGS}${planSource("billing")}`)
+  const path = planStatusPath(planDirPath(root, FIRST_SLUG))
+  const status = (title: string) => `---\nstatus: todo\n---\n# Plan 0001 — ${title}\n`
+  await writeFile(path, status("Billing"))
+  await commitAll(root, "docs: name plan")
+  const api = new CommandSessions(() => root)
+  const announce = api.synthetic.bind(api)
+  spyOn(api, "synthetic").mockImplementation(async (notice) => {
+    if (String(notice.description).includes(`implementing ${FIRST_SLUG}`)) {
+      await writeFile(path, status("Payroll"))
+      await commitAll(root, "docs: rename plan")
+    }
+    return announce(notice)
+  })
+  const { command: implement } = await command(api)
+  await implement.execute({
+    [SESSION_ID_FIELD]: "parent",
+    prompt: { text: `/${IMPLEMENT_COMMAND_NAME}` },
+    delivery: "steer",
+  } as never)
+  const outcome = await api.waitForNoticeContaining("Makina auto mode finished")
+  expect(String(outcome.description)).toContain(
+    'source.title = "billing" leaves out 1 unfinished plan',
+  )
+  expect(String(outcome.description)).toContain("0 plans")
+  expect(api.children).toEqual([])
   expect(api.reports).toHaveLength(0)
 })
 

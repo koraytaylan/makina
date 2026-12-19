@@ -604,4 +604,4 @@ export const MAX_SELF_REPAIR_BACKOFF_MS = 1_800_000
  */
 export const MAX_BLOCKER_CHARACTERS = 12_000
 
-export { fatalRepairEnd, fatalRunError, someWrappedError }
+export { fatalRepairEnd, fatalRunError, findWrappedError, someWrappedError }
