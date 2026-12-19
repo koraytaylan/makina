@@ -1,7 +1,7 @@
 /** Run explicitly with bun test ./packages/core/test/verification.bench.ts. */
 import { heapStats } from "bun:jsc"
 import { expect, spyOn, test } from "bun:test"
-import { mkdir, writeFile } from "node:fs/promises"
+import { mkdir, utimes, writeFile } from "node:fs/promises"
 import { join } from "node:path"
 import process from "node:process"
 import { checkoutSnapshot } from "../src/checkoutSnapshot.ts"
@@ -29,6 +29,7 @@ const CONCURRENT_CHECKOUTS = 2
 const WIDTH = 8
 const TIMEOUT_MS = 240_000
 const RETAINED_PROMISE_LIMIT = 2048
+const SETTLED = new Date("2020-01-01T00:00:00Z")
 
 /** Sample while all lanes are still active, before a recursive worker could unwind. */
 test("checkout workers release completed promises during a large scan", async () => {
@@ -51,21 +52,28 @@ test("checkout workers release completed promises during a large scan", async ()
   expect(retained).toBeLessThan(RETAINED_PROMISE_LIMIT)
 })
 
-async function populate(root: string, folder: string, count: number) {
+async function populate(root: string, folder: string, count: number, settled = false) {
   const dir = join(root, folder)
   await mkdir(dir)
   const bytes = "x".repeat(SIZE)
   await mapBounded(
     Array.from({ length: count }, (_, i) => String(i)),
     WIDTH,
-    (file) => writeFile(join(dir, file), bytes),
+    async (file) => {
+      const path = join(dir, file)
+      await writeFile(path, bytes)
+      if (settled) {
+        // Keep Git from reopening every file with an mtime as recent as the index.
+        await utimes(path, SETTLED, SETTLED)
+      }
+    },
   )
 }
 
-async function seedCheckout(tracked: number) {
+async function seedCheckout(tracked: number, settled = false) {
   const root = await scratch()
   await initTestRepository(root)
-  await populate(root, "src", tracked)
+  await populate(root, "src", tracked, settled)
   await commitAll(root, "test: seed tracked files")
   await populate(root, "new", UNTRACKED)
   return root
@@ -99,7 +107,7 @@ async function sweep(root: string, gates: Gate[], signal: AbortSignal) {
 }
 
 async function measure(roots: string[], gates: Gate[], scope: string, tracked: number) {
-  const reads = spyOn(await import("../src/checkoutSnapshot.ts"), "checkoutSnapshot")
+  const reads = spyOn(await import("../src/journal.ts"), "journalTiming")
   const samples = roots.map((): number[] => [])
   try {
     const results = await mapSequentially(
@@ -113,10 +121,27 @@ async function measure(roots: string[], gates: Gate[], scope: string, tracked: n
         const batchMs = Math.round(performance.now() - started)
         const checkouts = roots.length
         return timings.map((timing, index) => {
-          const scans = reads.mock.calls
-            .filter(([root]) => root === roots[index])
-            .map((call) => call[2])
-          const row = { tracked, scope, checkouts, index, iteration, scans, batchMs, ...timing }
+          const stages = reads.mock.calls
+            .filter(([type, root]) => type === "checkout.snapshot" && root === roots[index])
+            .map((call) => call[3])
+          const scans = stages.map((s) => s.stage)
+          const parts = Object.fromEntries(
+            ["gitMs", "pathsMs", "readMs", "frameMs"].map((key) => [
+              key,
+              Math.round(stages.reduce((sum, s) => sum + Number(s[key]), 0)),
+            ]),
+          )
+          const row = {
+            tracked,
+            scope,
+            checkouts,
+            index,
+            iteration,
+            scans,
+            batchMs,
+            ...timing,
+            ...parts,
+          }
           process.stdout.write(`${JSON.stringify(row)}\n`)
           if (iteration > 0) {
             samples[index]?.push(timing.wallMs)
@@ -225,12 +250,35 @@ test.each([SMALL_CHECKOUT, LARGE_CHECKOUT, VERY_LARGE_CHECKOUT])(
 )
 
 test(
+  `measure settled cold and warm sweeps on ${SMALL_CHECKOUT} tracked files`,
+  async () => {
+    const root = await seedCheckout(SMALL_CHECKOUT, true)
+    expect(await measure([root], GATES, "settled", SMALL_CHECKOUT)).toEqual(
+      expectedSweeps(1, ["task baseline", ...PROOF_SCANS]),
+    )
+    const reads = spyOn(await import("../src/fsBoundedRead.ts"), "readSizedBytes")
+    try {
+      await checkoutSnapshot(root)
+      const files = reads.mock.calls.length
+      const buffers = new Set(reads.mock.calls.map((call) => call[3]))
+      process.stdout.write(`${JSON.stringify({ files, buffers: buffers.size })}\n`)
+      expect(files).toBe(SMALL_CHECKOUT + UNTRACKED)
+      expect(buffers.has(undefined)).toBe(false)
+      expect(buffers.size).toBeLessThanOrEqual(SNAPSHOT_HASH_CONCURRENCY)
+    } finally {
+      reads.mockRestore()
+    }
+  },
+  TIMEOUT_MS,
+)
+
+test(
   "measure concurrent cold and warm sweeps in independent checkouts",
   async () => {
     try {
       const roots = await mapSequentially(
         Array.from({ length: CONCURRENT_CHECKOUTS }, () => LARGE_CHECKOUT),
-        seedCheckout,
+        (tracked) => seedCheckout(tracked),
       )
       const concurrent = await measure(roots, GATES, "concurrent", LARGE_CHECKOUT)
       expect(concurrent).toEqual(

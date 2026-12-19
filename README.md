@@ -2458,7 +2458,8 @@ totals can overlap and exclude work still in progress. They refresh on
 existing saves without adding writes.
 
 Whole-checkout proofs still read every relevant file, even on cache hits.
-A scan hashes up to 32 files at a time. Whole-checkout scans process sorted
+A scan hashes up to 32 files at a time. Each top-level scan reuses its own
+read buffers, up to 64 KiB per active reader. Whole-checkout scans process sorted
 paths in groups of 2,048 so completed file digests can be released as the
 scan advances. If a declared input cannot be read,
 the host cancels the other hashes in that scan. For glob inputs such as `src/**`, task and plan
@@ -2481,7 +2482,13 @@ It runs five checks on 2,000, 20,000 and 100,000 tracked files plus 100
 untracked files. It compares individual file inputs, `src/**`, overlapping
 inputs (the same glob plus a different file per check), whole-checkout inputs
 and shared setup. It reports scan stages, cache hits and elapsed time for
-each sweep and its commands. Compare `warmMedianMs` for the same scope and
+each sweep and its commands. Both the benchmark and the journal’s
+`checkout.snapshot` records separate time spent in Git (`gitMs`), preparing
+and sorting paths (`pathsMs`), reading and hashing files (`readMs`), and
+framing entries including nested repositories (`frameMs`). For 2,000 files,
+the `settled` sweep repeats the whole-checkout test with older file timestamps.
+This isolates the extra work Git can do when file and index timestamps match.
+Compare `warmMedianMs` for the same scope and
 checkout size on the same machine. It also runs two independent 20,000-file
 checkouts concurrently and reports each checkout's time and the elapsed time
 for the pair.

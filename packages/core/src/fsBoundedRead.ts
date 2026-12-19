@@ -69,9 +69,25 @@ function readToLimit(handle: ReadHandle, buffer: Buffer, start = 0): Promise<num
   })
 }
 
-/** Read at most one byte past the bound, even when the reported size is stale. */
-async function readSizedBytes(handle: ReadHandle, size: number, maxBytes: number): Promise<Buffer> {
-  let buffer = Buffer.alloc(Math.min(size, maxBytes) + 1)
+/**
+ * Read at most one byte past the bound, even when the reported size is stale.
+ * When a scratch buffer is supplied, the returned bytes can alias that buffer.
+ */
+async function readSizedBytes(
+  handle: ReadHandle,
+  size: number,
+  maxBytes: number,
+  scratch?: Buffer,
+): Promise<Buffer> {
+  const length = Math.min(size, maxBytes) + 1
+  let buffer: Buffer
+  if (scratch?.length === length) {
+    buffer = scratch
+  } else if (scratch && scratch.length > length) {
+    buffer = scratch.subarray(0, length)
+  } else {
+    buffer = Buffer.alloc(length)
+  }
   // Most files need just their reported size and an EOF probe. Reserve
   // sequential retries for short reads and files that grew after stat.
   let { bytesRead } = await readAt(handle, buffer, 0)

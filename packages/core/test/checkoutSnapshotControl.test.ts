@@ -15,9 +15,9 @@ import {
   frameMeasuredEntries,
   frameRecord,
   hashRegularFile,
-  READ_CHUNK_BYTES,
   snapshotEntry,
 } from "../src/snapshotEntries.ts"
+import { READ_CHUNK_BYTES } from "../src/snapshotMeasurements.ts"
 import { registerCheckoutFixtures } from "./checkoutSnapshotFixtures.ts"
 import { required } from "./required.ts"
 

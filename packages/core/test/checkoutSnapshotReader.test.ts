@@ -11,11 +11,46 @@ import {
   frameEntries,
   frameRecord,
   SNAPSHOT_FRAME_WINDOW,
+  SNAPSHOT_HASH_CONCURRENCY,
   snapshotEntry,
 } from "../src/snapshotEntries.ts"
+import { READ_CHUNK_BYTES } from "../src/snapshotMeasurements.ts"
 import { registerCheckoutFixtures } from "./checkoutSnapshotFixtures.ts"
 
 const { repository } = registerCheckoutFixtures()
+
+test("concurrent scans reuse bounded buffers without leaking bytes between paths or scans", async () => {
+  const root = await repository()
+  const count = SNAPSHOT_HASH_CONCURRENCY * 2
+  const files = Array.from({ length: count }, (_, i) => String(i))
+  const body = (path: string) => Buffer.alloc(READ_CHUNK_BYTES - 1, Number(path))
+  await Promise.all(files.map((path) => writeFile(join(root, path), body(path))))
+  const read = spyOn(await import("../src/fsBoundedRead.ts"), "readSizedBytes")
+  try {
+    const scan = async () => {
+      const seen: string[] = []
+      await frameEntries(createHash("sha256"), root, files, {
+        needsLstat: new Set(),
+        visit(path, entry) {
+          expect(entry.digest).toBe(createHash("sha256").update(body(path)).digest("hex"))
+          seen.push(path)
+        },
+      })
+      expect(seen).toHaveLength(files.length)
+    }
+    await Promise.all([scan(), scan()])
+    expect(read).toHaveBeenCalledTimes(2 * files.length)
+    const buffers = new Set(read.mock.calls.map((call) => call[3]))
+    expect(buffers.has(undefined)).toBe(false)
+    expect(buffers.size).toBeLessThanOrEqual(2 * SNAPSHOT_HASH_CONCURRENCY)
+    const inspect = checkoutEntryReader(root, new Set())
+    const { signal } = new AbortController()
+    await inspect("0", 0, signal)
+    expect(await inspect("input", 1, signal)).toEqual(await snapshotEntry(root, "input"))
+  } finally {
+    read.mockRestore()
+  }
+})
 
 test("checkout scans read regular files from their descriptors and check each parent once per scan", async () => {
   const root = await repository()

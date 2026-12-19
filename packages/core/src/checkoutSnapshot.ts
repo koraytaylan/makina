@@ -1,4 +1,4 @@
-import { createHash, type Hash, randomUUID } from "node:crypto"
+import { createHash, randomUUID } from "node:crypto"
 import { rm } from "node:fs/promises"
 import { join, resolve } from "node:path"
 import { gitOk, gitStatusWithIndex, stageAll } from "./git.ts"
@@ -96,25 +96,6 @@ async function frameRepository(
   await frameSummarized(hash, directory, await summaryRecords(directory, signal, stage))
 }
 
-/**
- * Feed `hash` exactly as {@link frameRepository} does and answer the {@link checkoutSnapshot} of that same read, so
- * a proof key and a gate's checkout guard taken at one moment cost one read of the checkout.
- * @throws As {@link frameRepository}.
- */
-async function frameRepositorySnapshot(hash: Hash, directory: string): Promise<string> {
-  const snapshot = createHash("sha256")
-  await frameRepository(
-    {
-      update: (data: string | NodeJS.ArrayBufferView) => {
-        snapshot.update(data)
-        return hash.update(data)
-      },
-    },
-    directory,
-  )
-  return snapshot.digest("hex")
-}
-
 /** A checkout's status summary and its whole-index entries, read once concurrently. */
 async function summaryRecords(directory: string, signal?: AbortSignal, stage = "state") {
   const started = performance.now()
@@ -122,6 +103,7 @@ async function summaryRecords(directory: string, signal?: AbortSignal, stage = "
     signal,
     requireUtf8: true,
   })
+  const gitMs = performance.now() - started
   if (result.code !== 0) {
     throw exitFailure([...SNAPSHOT_SUMMARY], directory, result)
   }
@@ -136,7 +118,7 @@ async function summaryRecords(directory: string, signal?: AbortSignal, stage = "
           record.startsWith(SUMMARY_HEAD_PREFIX) ||
           record.startsWith(SUMMARY_BRANCH_PREFIX)),
     )
-  return { records, entries, started, signal, stage }
+  return { records, entries, started, gitMs, signal, stage }
 }
 
 /**
@@ -148,7 +130,7 @@ async function summaryRecords(directory: string, signal?: AbortSignal, stage = "
 async function frameSummarized(
   hash: HashSink,
   directory: string,
-  { records, entries, started, signal, stage }: Awaited<ReturnType<typeof summaryRecords>>,
+  { records, entries, started, gitMs, signal, stage }: Awaited<ReturnType<typeof summaryRecords>>,
   measurements?: FileMeasurements,
 ): Promise<void> {
   if (records.includes(UNBORN_SUMMARY)) {
@@ -173,7 +155,7 @@ async function frameSummarized(
     }
   }
   let bytes = 0
-  await frameEntries(hash, directory, paths, {
+  const { readMs, frameMs } = await frameEntries(hash, directory, paths, {
     needsLstat,
     signal,
     ...measurements,
@@ -184,8 +166,17 @@ async function frameSummarized(
       }
     },
   })
-  recordRunWork({ scans: 1, bytes, scanMs: performance.now() - started })
-  journalTiming("checkout.snapshot", directory, started, { files: paths.size, bytes, stage })
+  const scanMs = performance.now() - started
+  recordRunWork({ scans: 1, bytes, scanMs })
+  journalTiming("checkout.snapshot", directory, started, {
+    files: paths.size,
+    bytes,
+    stage,
+    gitMs,
+    pathsMs: scanMs - gitMs - readMs - frameMs,
+    readMs,
+    frameMs,
+  })
 }
 
 /**
@@ -350,7 +341,6 @@ export {
   DIRTY_STREAMS,
   forceRestore,
   frameRepository,
-  frameRepositorySnapshot,
   frameUntrackedEntries,
   restoreCheckout,
   SNAPSHOT_DIFF,

@@ -75,6 +75,10 @@ test("the journal separates checkout and input scans, gate waiting, execution an
   expect((await entries("checkout.snapshot"))[0]).toMatchObject({
     files: 2,
     stage: "proof",
+    gitMs: expect.any(Number),
+    pathsMs: expect.any(Number),
+    readMs: expect.any(Number),
+    frameMs: expect.any(Number),
     ms: expect.any(Number),
   })
   expect((await entries("proof.inputs"))[0]).toMatchObject({ entries: 1, ms: expect.any(Number) })
