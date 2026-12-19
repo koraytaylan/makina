@@ -108,6 +108,7 @@ export {
   GLOB_CHARACTER_PATTERN,
   isExactFileTouch,
   LEADING_CURRENT_DIRECTORY_PATTERN,
+  pathAndAncestors,
   REPOSITORY_ROOT,
   touchCovers,
   touchesOverlap,

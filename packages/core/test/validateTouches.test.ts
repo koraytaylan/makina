@@ -1,22 +1,65 @@
 import { afterEach, describe, expect, test } from "bun:test"
 import { loadPlan, validatePlan } from "../src/plan.ts"
+import { validateTouchClaims } from "../src/planTaskGraph.ts"
 import { removeFixtures } from "./execution.ts"
 import { packetFrontmatter } from "./planFixture.ts"
 import { BODY, planFixture, validateScratchDirectories } from "./validateFixture.ts"
 
 afterEach(() => removeFixtures(validateScratchDirectories.splice(0)))
 
-describe("touch claims are compared canonically at authoring time", () => {
-  const unordered = (left: string, right: string) =>
-    planFixture([
-      { name: "0101-a.md", frontmatter: packetFrontmatter({}, [left]), body: BODY },
-      {
-        name: "0102-b.md",
-        frontmatter: packetFrontmatter({ id: "b" }, [right]),
-        body: BODY.replace("cargo test -p a", "cargo test -p b"),
-      },
-    ])
+const unordered = (left: string, right: string) =>
+  planFixture([
+    { name: "0101-a.md", frontmatter: packetFrontmatter({}, [left]), body: BODY },
+    {
+      name: "0102-b.md",
+      frontmatter: packetFrontmatter({ id: "b" }, [right]),
+      body: BODY.replace("cargo test -p a", "cargo test -p b"),
+    },
+  ])
 
+test("disjoint tasks read claims once and never walk the dependency graph", async () => {
+  const [template] = (await loadPlan(await unordered("src/a.rs", "src/b.rs"))).tasks
+  const count = 100
+  let reads = 0
+  let walks = 0
+  const tasks = Array.from({ length: count }, (_, index) => ({
+    ...template,
+    id: String(index),
+    get touches() {
+      reads += 1
+      return [`src/file${index}.rs`]
+    },
+    get dependsOn() {
+      walks += 1
+      return []
+    },
+  }))
+  for (const authoring of [false, true]) {
+    reads = 0
+    expect(validateTouchClaims(tasks, authoring)).toEqual([])
+    expect(reads).toBe(count)
+    expect(walks).toBe(0)
+  }
+})
+
+test("reports the first conflicting touch in packet order and all pairs in plan order", async () => {
+  const [template] = (await loadPlan(await unordered("src/a.rs", "src/b.rs"))).tasks
+  const tasks = [["lib/a", "src/b"], ["src", "lib"], ["./lib/a"], ["."]].map((touches, index) => ({
+    ...template,
+    id: String(index),
+    touches,
+  }))
+  expect(validateTouchClaims(tasks, true).map((issue) => issue.split(" — ")[0])).toEqual([
+    "tasks '0' and '1' claim overlapping paths 'lib/a' and 'lib'",
+    "tasks '0' and '2' both claim 'lib/a'",
+    "tasks '0' and '3' claim overlapping paths 'lib/a' and '.'",
+    "tasks '1' and '2' claim overlapping paths 'lib' and './lib/a'",
+    "tasks '1' and '3' claim overlapping paths 'src' and '.'",
+    "tasks '2' and '3' claim overlapping paths './lib/a' and '.'",
+  ])
+})
+
+describe("touch claims are compared canonically at authoring time", () => {
   test.each([
     ["src/a.rs", "./src/a.rs", "both claim"],
     ["src/a.rs", "src//a.rs", "both claim"],

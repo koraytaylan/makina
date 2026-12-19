@@ -1,7 +1,13 @@
 import { isLockfile } from "./gitMerge.ts"
 import { gatedTaskMessage } from "./planTask.ts"
 import { dependencyAncestors } from "./taskGraph.ts"
-import { canonicalTouch, REPOSITORY_ROOT, touchesOverlap } from "./touchClaims.ts"
+import {
+  canonicalTouch,
+  GLOB_CHARACTER_PATTERN,
+  pathAndAncestors,
+  REPOSITORY_ROOT,
+  touchesOverlap,
+} from "./touchClaims.ts"
 import type { Task } from "./types.ts"
 
 function validateTaskGraph(tasks: Task[], authoring: boolean): string[] {
@@ -118,18 +124,76 @@ function sharedClaimIssue(task: Task, other: Task, authoring: boolean): string |
   return `tasks '${task.id}' and '${other.id}' ${claim} — two intern tasks may not list the same non-lockfile mutation path; sequence them with depends_on or split`
 }
 
+/**
+ * Index literal claims in both directions so a directory may appear before or
+ * after its children. Patterns and the repository root can reach any task.
+ * The original packet order still decides the diagnostic for each pair.
+ */
+function claimCandidates(tasks: Task[], authoring: boolean) {
+  const exact = new Map<string, number[]>()
+  const descendants = new Map<string, number[]>()
+  const broad = new Set<number>()
+  const claims = tasks.map((task) => {
+    if (task.kind === "chore") {
+      return []
+    }
+    const paths = task.touches.filter((path) => !isLockfile(path))
+    if (authoring) {
+      return paths.map(canonicalTouch)
+    }
+    return paths
+  })
+  for (const [index, paths] of claims.entries()) {
+    for (const path of paths) {
+      exact.getOrInsertComputed(path, () => []).push(index)
+      if (authoring && (path === REPOSITORY_ROOT || GLOB_CHARACTER_PATTERN.test(path))) {
+        broad.add(index)
+      }
+    }
+  }
+  const parents = claims.map((paths, index) => {
+    if (!authoring) {
+      return []
+    }
+    const directories = paths
+      .flatMap((path) => pathAndAncestors(path).slice(0, -1))
+      .filter((path) => exact.has(path))
+    for (const directory of directories) {
+      descendants.getOrInsertComputed(directory, () => []).push(index)
+    }
+    return directories
+  })
+  return (index: number): number[] => {
+    if (claims[index].length === 0) {
+      return []
+    }
+    if (broad.has(index)) {
+      return Array.from(claims.keys()).slice(index + 1)
+    }
+    const owners = [...claims[index], ...parents[index]].flatMap((path) => exact.get(path) ?? [])
+    const children = claims[index].flatMap((path) => descendants.get(path) ?? [])
+    const candidates = new Set([...broad, ...owners, ...children])
+    return [...candidates].filter((owner) => owner > index).sort((a, b) => a - b)
+  }
+}
+
 function validateTouchClaims(tasks: Task[], authoring: boolean): string[] {
   const issues: string[] = []
   const byId = new Map(tasks.map((task) => [task.id, task]))
-  const ancestors = new Map(tasks.map((task) => [task.id, dependencyAncestors(task, byId)]))
+  const ancestors = new Map<string, Set<string>>()
+  const dependencies = (task: Task) =>
+    ancestors.getOrInsertComputed(task.id, () =>
+      dependencyAncestors(byId.get(task.id) ?? task, byId),
+    )
+  const candidates = claimCandidates(tasks, authoring)
   for (const [index, task] of tasks.entries()) {
-    for (const other of tasks.slice(index + 1)) {
+    for (const next of candidates(index)) {
+      const other = tasks[next]
       if (
         !(
-          task.kind === "chore" ||
           other.kind === "chore" ||
-          ancestors.get(task.id)?.has(other.id) ||
-          ancestors.get(other.id)?.has(task.id)
+          dependencies(task).has(other.id) ||
+          dependencies(other).has(task.id)
         )
       ) {
         const issue = sharedClaimIssue(task, other, authoring)
