@@ -83,3 +83,38 @@ test("dashboard timer polls reuse only collapsed completed rows until selection 
     expect(selected[1]?.status).toBe("todo")
     expect(selected[1]?.summaryOnly).toBeUndefined()
   }))
+
+test("scheduling reuses unchanged completed summaries but immediately sees edits, new work and broken checkpoints", () =>
+  withDashboardState(scratch, "schedule", async ({ root }) => {
+    const poll: DashboardPlanPoll = {}
+    const schedule = () => loadDashboardPlans(root, "schedule", poll)
+    await publish(root, SLUG, "completed")
+    const time = new Date(0)
+    await Promise.all(
+      [PLAN_SCOPE_DOCUMENT, PLAN_STATUS_DOCUMENT].map((name) =>
+        utimes(join(planDirPath(root, SLUG), name), time, time),
+      ),
+    )
+    const [first] = await schedule()
+    expect(first?.status).toBe("completed")
+    expect((await schedule())[0]).toBe(first)
+    const scope = join(planDirPath(root, SLUG), PLAN_SCOPE_DOCUMENT)
+    await writeFile(scope, "# Revised")
+    await utimes(scope, time, time)
+    const [revised] = await schedule()
+    expect(revised?.scope).toBe("# Revised")
+    expect((await schedule())[0]).toBe(revised)
+    const status = join(planDirPath(root, SLUG), PLAN_STATUS_DOCUMENT)
+    await writeFile(status, "---\nstatus: todo\n---\n")
+    await utimes(status, time, time)
+    expect((await schedule())[0]?.status).toBe("todo")
+    await writeFile(status, "---\nstatus: completed\n---\n")
+    await utimes(status, time, time)
+    expect((await schedule())[0]?.status).toBe("completed")
+    await publish(root, "0002-current", "todo")
+    await mkdir(slugDir(root, SLUG), { recursive: true })
+    await writeFile(join(slugDir(root, SLUG), CHECKPOINT_FILE), "broken")
+    const [added, broken] = await schedule()
+    expect(added?.slug).toBe("0002-current")
+    expect(broken?.checkpointError).toBeDefined()
+  }))

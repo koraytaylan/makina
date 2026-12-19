@@ -10,7 +10,7 @@ import type { DashboardFile, DashboardPlan } from "./dashboardTypes.ts"
 import { unlessMissing } from "./fsPath.ts"
 import { PLAN_SCOPE_DOCUMENT, PLAN_STATUS_DOCUMENT } from "./planPaths.ts"
 
-/** Only passive progress displays reuse completed summaries. No decision to run uses this index. */
+/** A scheduler verifies both summary documents on every hit. Only passive bands may defer that read. */
 interface BandHistory {
   readonly root: string
   readonly since: number

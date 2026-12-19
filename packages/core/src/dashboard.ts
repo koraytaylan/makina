@@ -206,8 +206,8 @@ async function priorSummary(root: string, slug: string, options: PlanReadOptions
   const prior = options.history?.summary(slug)
   if (
     prior &&
-    options.live?.detail &&
-    (!prior.summaryOnly ||
+    (options.live?.detail || options.live?.schedule) &&
+    ((options.live.detail && !prior.summaryOnly) ||
       options.live.taskDetails?.has(slug) ||
       prior.dependencies ||
       !options.summaryScan ||
@@ -391,7 +391,10 @@ async function loadDashboardPlansIn(
   live?: LivePlanRead,
 ): Promise<DashboardPlan[]> {
   const poll = live?.poll
-  if (!poll || live.schedule || live.detail || live.taskDetails || live.landedTaskCounts) {
+  if (poll && live.schedule) {
+    return scanPlans(root, repository, live, Date.now())
+  }
+  if (!poll || live.detail || live.taskDetails || live.landedTaskCounts) {
     return scanPlans(root, repository, live)
   }
   // A passive band may join a pane's snapshot. A pane always requests fresh documents.
