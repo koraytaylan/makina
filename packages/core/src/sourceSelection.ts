@@ -95,4 +95,4 @@ function plansLeftOutText(filter: PlanFilter | undefined, leftOut: number): stri
   return `the plan filter source.title = ${quoted(filter.title)} leaves out ${countOf(leftOut, "unfinished plan")}`
 }
 
-export { plansLeftOutText, sourceSelection }
+export { planSelection, plansLeftOutText, sourceSelection }

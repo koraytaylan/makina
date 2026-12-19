@@ -33,9 +33,10 @@ async function runDependencies(
     "api" | "log" | "root" | "invokingSessionID" | "toolCalling" | "onTaskStage" | "unattended"
   >,
   planArg: string,
+  admissionConfig?: FactoryConfig,
 ): Promise<RunDependencies> {
   const { root } = context
-  const { plan, config } = await loadRunTarget(root, planArg)
+  const { plan, config } = await loadRunTarget(root, planArg, admissionConfig)
   return { ...context, plan, config }
 }
 
@@ -185,10 +186,11 @@ class PlanReadError extends Error {}
 async function loadRunTarget(
   root: string,
   planArg: string,
+  admissionConfig?: FactoryConfig,
 ): Promise<{ plan: Plan; config: FactoryConfig }> {
   try {
     const directory = await resolvePlanDir(root, planArg)
-    const config = await loadFactoryConfig(root)
+    const config = admissionConfig ?? (await loadFactoryConfig(root))
     await requirePublishedPlan(root, directory, "implementation")
     const plan = await loadPlan(directory, (path, error) => {
       const code = errorCode(error)

@@ -20,7 +20,7 @@ import { forEachSequentially } from "./sequential.ts"
 import type { Notifier } from "./sessionActivity.ts"
 import { SessionInterruptedError } from "./sessionInterruptedError.ts"
 import { planSelected } from "./sourceFilter.ts"
-import type { PlanFilter } from "./types.ts"
+import type { FactoryConfig, PlanFilter } from "./types.ts"
 
 /** One plan a mode runs: the run it resumes, or the plan it starts. */
 interface AutoTarget {
@@ -182,7 +182,7 @@ async function plansLeftOut(
 function planStart(
   dependencies: ImplementDependencies,
   input: { readonly sessionId: string; readonly root: string },
-  auto?: ReadonlySet<string>,
+  auto?: { visited: ReadonlySet<string>; config: FactoryConfig },
 ): PlanStart {
   const { api, log, toolCalling, onTaskStage } = dependencies
   return async (slug, signal, withoutRound) => {
@@ -196,6 +196,7 @@ function planStart(
         onTaskStage,
       },
       slug,
+      auto?.config,
     )
     if (auto === undefined) {
       deps.runLocks = new RunLocks()
@@ -204,7 +205,7 @@ function planStart(
       dependencies,
       deps,
       { [SESSION_ID_FIELD]: input.sessionId, signal },
-      { auto, withoutRound, byMode: true },
+      { auto: auto?.visited, withoutRound, byMode: true },
     )
     return { ...start, runLocks: deps.runLocks }
   }

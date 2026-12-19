@@ -3235,6 +3235,12 @@ that applies:
    the item starts once a person approves it with `/makina-approve`, or with no
    approval when `approve = "automatic"`.
 
+Auto mode reads the plan filter again before choosing each new plan and
+checks it again at admission. Editing `source.title` leaves the current run
+alone. Auto mode announces the new selection and skips newly excluded plans
+without counting an attempt. If the settings become invalid, it ends with
+the cause. Correct the settings and run `/makina-implement` again.
+
 Auto mode lists unfinished plans that match its filter, including unreadable
 records and their causes. It counts excluded unfinished plans separately.
 

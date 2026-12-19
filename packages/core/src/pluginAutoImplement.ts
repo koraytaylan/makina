@@ -29,6 +29,7 @@ import {
   autoImplementTargets,
   type ModeRun,
   nextTarget,
+  type PlanStart,
   personStop,
   planStart,
   plansLeftForPerson,
@@ -43,8 +44,8 @@ import type { ImplementDependencies, Log, MakinaToolResult, RunEnding } from "./
 import { REPEAT, repeatSequentially } from "./sequential.ts"
 import { notifier } from "./sessionActivity.ts"
 import { planSelected } from "./sourceFilter.ts"
-import { plansLeftOutText } from "./sourceSelection.ts"
-import type { PlanFilter } from "./types.ts"
+import { planSelection, plansLeftOutText } from "./sourceSelection.ts"
+import type { FactoryConfig, PlanFilter } from "./types.ts"
 
 /** The conversation and checkout one auto mode serves, and the plans it chooses from. */
 interface AutoModeInput {
@@ -56,9 +57,10 @@ interface AutoModeInput {
 }
 
 /** Auto mode as the plans it runs see it, with the plan filter it chooses them by. */
-type AutoMode = ModeRun &
-  Pick<ModeControl, "publishAttempts"> &
-  Pick<AutoModeInput, "planFilter"> & {
+type AutoMode = Omit<ModeRun, "start"> &
+  Pick<ModeControl, "publishAttempts"> & {
+    planFilter?: PlanFilter
+    readonly startFor: (config: FactoryConfig) => PlanStart
     readonly visited: Set<string>
     readonly planPoll: DashboardPlanPoll
   }
@@ -77,13 +79,28 @@ const AUTO_MODE_NAME = "Makina auto mode"
 const AUTO_MODE_TEXT =
   "Makina auto mode started: it resumes the stopped runs and implements the remaining plans, one after another, until no unfinished plan is left."
 
-class AutoPlanReadError extends Error {}
+class AutoReadError extends Error {
+  readonly subject: "plans" | "settings"
+
+  constructor(subject: "plans" | "settings", { cause }: { cause: unknown }) {
+    super(errorMessage(cause), { cause })
+    this.subject = subject
+  }
+}
+
+async function autoSettings(root: string): Promise<FactoryConfig> {
+  try {
+    return await loadFactoryConfig(root)
+  } catch (error) {
+    throw new AutoReadError("settings", { cause: error })
+  }
+}
 
 async function readAutoPlans(root: string, poll: DashboardPlanPoll): Promise<DashboardPlan[]> {
   try {
     return await loadDashboardPlans(root, "schedule", poll)
   } catch (error) {
-    throw new AutoPlanReadError(errorMessage(error), { cause: error })
+    throw new AutoReadError("plans", { cause: error })
   }
 }
 
@@ -163,7 +180,7 @@ async function startAutoImplement(
     started = true
     return { content: AUTO_MODE_TEXT, started: true }
   } catch (error) {
-    if (!(error instanceof AutoPlanReadError)) {
+    if (!(error instanceof AutoReadError)) {
       throw error
     }
     const cause = autoPlanReadFailure(dependencies.log, error)
@@ -248,7 +265,7 @@ async function runAutoMode(
       root: input.root,
       log,
       notify,
-      start: planStart(dependencies, input, visited),
+      startFor: (config) => planStart(dependencies, input, { visited, config }),
       stop: personStop(control.signal, lifetime.signal),
       planFilter: input.planFilter,
       planPoll: input.planPoll ?? {},
@@ -280,14 +297,17 @@ async function autoModeEnding(
     try {
       end = await runRemainingPlans(mode, ended, visited)
     } catch (error) {
-      if (!(error instanceof AutoPlanReadError)) {
+      if (!(error instanceof AutoReadError)) {
         throw error
       }
-      const cause = autoPlanReadFailure(mode.log, error)
       end = autoInterruption(mode, ended)
-      if (end === undefined) {
-        return autoUnreadableNotice(visited.size, cause)
+      if (end) {
+        return autoEndNotice(mode, end)
       }
+      if (error.subject === "settings") {
+        return `${AUTO_MODE_NAME} ended after ${countOf(visited.size, "plan")} attempted. It could not read the settings: ${error.message}. Check factory.toml and run /${IMPLEMENT_COMMAND_NAME} again.`
+      }
+      return autoUnreadableNotice(visited.size, autoPlanReadFailure(mode.log, error))
     }
   }
   return autoEndNotice(mode, end)
@@ -307,6 +327,32 @@ async function nextAutoTarget(
     return { kind: "busy", slug: target.slug, reason }
   }
   return target
+}
+
+async function refreshSelection(
+  mode: AutoMode,
+  plans: DashboardPlan[],
+  told: Set<string>,
+  ended: AbortSignal,
+) {
+  const { root, notify, log } = mode
+  const { planFilter } = await autoSettings(root)
+  if (mode.planFilter?.title !== planFilter?.title) {
+    mode.planFilter = planFilter
+    await notify
+      .notice(
+        `${AUTO_MODE_NAME}: selection changed. Now considering ${planSelection(planFilter)}.`,
+        ended,
+      )
+      .catch((error: unknown) =>
+        log(`${AUTO_MODE_NAME} could not announce the selection: ${errorMessage(error)}`),
+      )
+  }
+  await tellLeftPlans(root, { filter: mode.planFilter, plans }, told, (reason) =>
+    notify
+      .notice(`${AUTO_MODE_NAME}: ${reason}.`, ended)
+      .catch((error: unknown) => log(`${AUTO_MODE_NAME} could not say so: ${errorMessage(error)}`)),
+  )
 }
 
 /**
@@ -342,13 +388,7 @@ function runRemainingPlans(
       .notice("Auto mode: reading the plans to choose the next one to implement.", ended)
       .catch((error: unknown) => log(`${AUTO_MODE_NAME} could not say so: ${errorMessage(error)}`))
     const plans = await read()
-    await tellLeftPlans(root, { filter: mode.planFilter, plans }, told, (reason) =>
-      notify
-        .notice(`${AUTO_MODE_NAME}: ${reason}.`, ended)
-        .catch((error: unknown) =>
-          log(`${AUTO_MODE_NAME} could not say so: ${errorMessage(error)}`),
-        ),
-    )
+    await refreshSelection(mode, plans, told, ended)
     const target = await nextAutoTarget(mode, plans)
     if (ended.aborted) {
       return REPEAT
@@ -356,21 +396,37 @@ function runRemainingPlans(
     if ("kind" in target) {
       return target
     }
-    await notify
-      .notice(targetNotice(AUTO_MODE_NAME, target), ended)
-      .catch((error: unknown) =>
-        log(`${AUTO_MODE_NAME} could not announce ${target.slug}: ${errorMessage(error)}`),
-      )
-    const { ending, waitReason } = await runModeTarget(mode, target, ended)
-    if (waitReason !== undefined) {
-      return (
-        autoInterruption(mode, ended) ?? { kind: "busy", slug: target.slug, reason: waitReason }
-      )
-    }
-    visited.add(target.slug)
-    await mode.publishAttempts(visited)
-    return (await endAfter(log, root, { slug: target.slug, ending })) ?? REPEAT
+    return runAutoTarget(mode, target, ended)
   })
+}
+
+async function runAutoTarget(
+  mode: AutoMode,
+  target: AutoTarget,
+  ended: AbortSignal,
+): Promise<AutoModeEnd | typeof REPEAT> {
+  const { log, root, notify, visited } = mode
+  await notify
+    .notice(targetNotice(AUTO_MODE_NAME, target), ended)
+    .catch((error: unknown) =>
+      log(`${AUTO_MODE_NAME} could not announce ${target.slug}: ${errorMessage(error)}`),
+    )
+  // A settings edit during the notices invalidates the choice without spending an attempt.
+  const config = await autoSettings(root)
+  if (config.planFilter?.title !== mode.planFilter?.title) {
+    return REPEAT
+  }
+  const { ending, waitReason } = await runModeTarget(
+    { ...mode, start: mode.startFor(config) },
+    target,
+    ended,
+  )
+  if (waitReason !== undefined) {
+    return autoInterruption(mode, ended) ?? { kind: "busy", slug: target.slug, reason: waitReason }
+  }
+  visited.add(target.slug)
+  await mode.publishAttempts(visited)
+  return (await endAfter(log, root, { slug: target.slug, ending })) ?? REPEAT
 }
 
 function remainingText({

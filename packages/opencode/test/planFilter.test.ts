@@ -7,6 +7,7 @@ import { afterEach, expect, setDefaultTimeout, spyOn, test } from "bun:test"
 import { cp, writeFile } from "node:fs/promises"
 import { join } from "node:path"
 import { IMPLEMENT_COMMAND_NAME } from "@makina/core/commandText.ts"
+import { factoryConfigPath } from "@makina/core/config.ts"
 import { SESSION_ID_FIELD } from "@makina/core/externalKeys.ts"
 import { commitAll } from "@makina/core/gitTree.ts"
 import { watchIsLive } from "@makina/core/modeControl.ts"
@@ -36,9 +37,13 @@ const LEFT_OUT_BOTH = 'the plan filter source.title = "payroll" leaves out 2 unf
 /** The second plan's packet: the fixture's task, in the second plan's workstream. */
 const SECOND_PACKET = `---\nid: result\ntitle: Create result module\nworkstream: "0002"\nkind: task\ndepends_on: []\ngated: false\ntouches: [src/result.ts]\nstatus: todo\nmerged_as: ""\n---\n# Create result module\n`
 
+function planSource(title: string): string {
+  return `[source]\nkind = "plans"\ntitle = "${title}"\n`
+}
+
 /** The fixture repository with a second plan beside its own, under the plan filter `title`. */
 async function twoPlans(title: string): Promise<void> {
-  await repository(`${PASSING_PROOF_SETTINGS}[source]\nkind = "plans"\ntitle = "${title}"\n`)
+  await repository(`${PASSING_PROOF_SETTINGS}${planSource(title)}`)
   await cp(join(root, `docs/plans/${FIRST_SLUG}`), join(root, `docs/plans/${SECOND_SLUG}`), {
     recursive: true,
   })
@@ -60,6 +65,61 @@ test("the modes' targets are the plans the filter selects, case ignored, and eve
   ])
   expect(await plansLeftOut(root, { title: "BILLING" })).toBe(1)
   expect(await plansLeftOut(root, undefined)).toBe(0)
+})
+
+test.each([
+  [planSource(FIRST_SLUG), "leaves out 1 unfinished plan"],
+  ["concurrency = 0", "could not read the settings"],
+])(
+  "auto mode checks changed settings before choosing another plan (%s)",
+  async (settings, expected) => {
+    await twoPlans("000")
+    const api = new CommandSessions(() => root)
+    api.onDevelop = () => writeFile(factoryConfigPath(root), `base_branch = "main"\n${settings}\n`)
+    const { command: implement } = await command(api)
+    await implement.execute({
+      [SESSION_ID_FIELD]: "parent",
+      prompt: { text: `/${IMPLEMENT_COMMAND_NAME}` },
+      delivery: "steer",
+    } as never)
+    const outcome = await api.waitForNoticeContaining(expected)
+    expect(String(outcome.description)).toContain("1 plan")
+    expect(api.reports).toHaveLength(1)
+    expect(
+      api.notices.some(({ description }) =>
+        String(description).includes(`implementing ${SECOND_SLUG}`),
+      ),
+    ).toBe(false)
+  },
+)
+
+test("auto mode reselects without an attempt when its announcement races a filter edit", async () => {
+  await twoPlans("0001-result")
+  const api = new CommandSessions(() => root)
+  const announce = api.synthetic.bind(api)
+  spyOn(api, "synthetic").mockImplementation(async (notice) => {
+    if (String(notice.description).includes(`implementing ${FIRST_SLUG}`)) {
+      await writeFile(factoryConfigPath(root), `base_branch = "main"\n${planSource("payroll")}`)
+    }
+    return announce(notice)
+  })
+  const { command: implement } = await command(api)
+  await implement.execute({
+    [SESSION_ID_FIELD]: "parent",
+    prompt: { text: `/${IMPLEMENT_COMMAND_NAME}` },
+    delivery: "steer",
+  } as never)
+  const outcome = await api.waitForNoticeContaining("Makina auto mode finished")
+  expect(String(outcome.description)).toContain(LEFT_OUT_BOTH)
+  expect(String(outcome.description)).toContain("0 plans")
+  expect(
+    api.notices.some(({ description }) =>
+      String(description).includes(
+        'selection changed. Now considering the approved plans whose title or slug contains "payroll"',
+      ),
+    ),
+  ).toBe(true)
+  expect(api.reports).toHaveLength(0)
 })
 
 test.each([
@@ -173,7 +233,7 @@ test.each([
 ] as const)(
   "the watch follows a request with filter %s and allows feedback only on selected plans",
   async (title, lookOnly) => {
-    await repository(`${PASSING_PROOF_SETTINGS}[source]\nkind = "plans"\ntitle = "${title}"\n`)
+    await repository(`${PASSING_PROOF_SETTINGS}${planSource(title)}`)
     await deliveredRun("review")
     const looks: (boolean | undefined)[] = []
     const probe = await startWatch({
