@@ -3275,6 +3275,11 @@ alone. Auto mode announces the new selection and skips newly excluded plans
 without counting an attempt. If the settings become invalid, it ends with
 the cause. Correct the settings and run `/makina-implement` again.
 
+The watch also checks for settings edits immediately before admitting a plan
+or following a request. If they changed, it starts a fresh pass with the
+new selection, without counting an attempt. It uses the settings it just
+validated for admission.
+
 Auto mode lists unfinished plans that match its filter, including unreadable
 records and their causes. It counts excluded unfinished plans separately.
 

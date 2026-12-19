@@ -32,12 +32,14 @@ interface AutoTarget {
 /**
  * The start of one plan through the entry `/makina-implement <plan>` uses; `signal` cancels a start
  * not yet admitted. `withoutRound` asks a delivered plan's start for the look at its request alone,
- * so changes a reviewer requested start no feedback round.
+ * so changes a reviewer requested start no feedback round. `config` is the validated settings
+ * snapshot the watch selected work with immediately before admission.
  */
 type PlanStart = (
   slug: string,
   signal: AbortSignal,
   withoutRound?: boolean,
+  config?: FactoryConfig,
 ) => Promise<ImplementationStart>
 
 /** One mode serving one conversation, as the plans it runs see it. */
@@ -146,11 +148,9 @@ async function nextTarget(
   filter?: PlanFilter,
   selector: ReadonlySet<string> | TargetSelector = {},
 ): Promise<AutoTarget | undefined> {
-  let selection: TargetSelector
-  if ("has" in selector) {
-    selection = { only: selector }
-  } else {
-    selection = selector
+  let selection = selector
+  if ("has" in selection) {
+    selection = { only: selection }
   }
   const { only, plans } = selection
   const [next] = await autoImplementTargets(root, filter, plans, { only, attempted })
@@ -185,7 +185,7 @@ function planStart(
   auto?: { visited: ReadonlySet<string>; config: FactoryConfig },
 ): PlanStart {
   const { api, log, toolCalling, onTaskStage } = dependencies
-  return async (slug, signal, withoutRound) => {
+  return async (slug, signal, withoutRound, config) => {
     const deps = await runDependencies(
       {
         api,
@@ -196,7 +196,7 @@ function planStart(
         onTaskStage,
       },
       slug,
-      auto?.config,
+      config ?? auto?.config,
     )
     if (auto === undefined) {
       deps.runLocks = new RunLocks()
@@ -244,7 +244,7 @@ async function runModeTarget(
   mode: ModeRun,
   { slug }: AutoTarget,
   signal: AbortSignal,
-  onAttempt?: () => Promise<void>,
+  options: { onAttempt?: () => Promise<void>; config?: FactoryConfig } = {},
 ): Promise<{
   ending: RunEnding
   waitReason?: string
@@ -253,7 +253,7 @@ async function runModeTarget(
 }> {
   let start: ImplementationStart
   try {
-    start = await mode.start(slug, signal)
+    start = await mode.start(slug, signal, undefined, options.config)
   } catch (error) {
     if (signal.aborted) {
       return { ending: "unfinished", waitReason: errorMessage(error) }
@@ -273,7 +273,7 @@ async function runModeTarget(
   // An admission repair may already be running while the chat receives its notice.
   const settlement = settleStopping(mode, slug, start)
   const refused = start.result.started !== true
-  const saved = onAttempt?.()
+  const saved = options.onAttempt?.()
   const notice = refused && tellRefusal(mode, slug, start.result.content, signal)
   await settleAll([settlement, saved, notice], `could not finish the attempt of ${slug}`)
   const ending = await settlement

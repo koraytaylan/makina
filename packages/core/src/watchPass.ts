@@ -6,6 +6,7 @@
  * A plan read failure during admission defers only that plan until the next poll wait.
  */
 
+import { isDeepStrictEqual } from "node:util"
 import { awaitUnderwayRun, plansForPass, underwayReason } from "./autoModeUnderway.ts"
 import { doublingBackoffMs, MAX_TRACKER_RETRY_MS } from "./backoff.ts"
 import { admissionIsLive, selfRepairIsLive } from "./checkpointLock.ts"
@@ -251,7 +252,7 @@ async function lookAtRequest(
   watch: WatchSession,
   plan: PlanInReview,
   own: ReadonlySet<string> | undefined,
-): Promise<Extract<PassStep, { kind: "halted" }> | undefined> {
+): Promise<PassStep | undefined> {
   if (watch.control.signal.aborted) {
     return
   }
@@ -265,6 +266,9 @@ async function lookAtRequest(
       `${watch.name}: the run it started for the request of ${slug} ended without answering it, so the watch starts no other for it and only follows the request; /${IMPLEMENT_COMMAND_NAME} ${slug} runs the feedback round.`,
     )
   }
+  if ((await settingsChanged(watch)) || watch.control.signal.aborted) {
+    return NEXT_PASS
+  }
   const lookOnly =
     plan.feedbackStopped === true ||
     unanswered ||
@@ -272,7 +276,7 @@ async function lookAtRequest(
     (own !== undefined && !own.has(slug))
   let start: ImplementationStart
   try {
-    start = await watch.ports.start(slug, watch.control.signal, lookOnly)
+    start = await watch.ports.start(slug, watch.control.signal, lookOnly, watch.config)
   } catch (error) {
     await delayRequest(
       watch,
@@ -318,10 +322,7 @@ async function followRequests(
   watch: WatchSession,
   own: ReadonlySet<string> | undefined,
   initialPlans: readonly DashboardPlan[],
-): Promise<
-  | { readonly held: PlanInReview[]; readonly plans: readonly DashboardPlan[] }
-  | Extract<PassStep, { kind: "halted" | "wait" }>
-> {
+): Promise<{ readonly held: PlanInReview[]; readonly plans: readonly DashboardPlan[] } | PassStep> {
   const busy = underwayReason(initialPlans)
   if (busy !== undefined) {
     return { kind: "wait", reason: busy }
@@ -406,6 +407,13 @@ async function readSettings(watch: WatchSession): Promise<PassStep | undefined> 
       reason: `the factory settings cannot be read (${errorMessage(error)}); fix them and the watch carries on`,
     }
   }
+}
+
+/** Restart the pass if settings changed: the plan selection and scoped tracker belong together. */
+async function settingsChanged(watch: WatchSession): Promise<boolean> {
+  const previous = watch.config
+  watch.config = await loadFactoryConfig(watch.root)
+  return !isDeepStrictEqual(previous, watch.config)
 }
 
 /** Check a scoped watch against the pass's settings and keep one resolution for both plans and intake. */
@@ -500,11 +508,14 @@ async function runNextPlan(
   if (!watch.said.has(deferredSubject(target.slug))) {
     await say(watch, targetNotice(watch.name, target))
   }
+  if ((await settingsChanged(watch)) || watch.control.signal.aborted) {
+    return NEXT_PASS
+  }
   const { ending, waitReason, unstarted, deferredReason } = await runModeTarget(
     watch.mode,
     target,
     watch.control.signal,
-    () => recordAttempt(watch, target.slug),
+    { onAttempt: () => recordAttempt(watch, target.slug), config: watch.config },
   )
   if (waitReason !== undefined) {
     return { kind: "wait", reason: waitReason }

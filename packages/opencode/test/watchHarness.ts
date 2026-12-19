@@ -161,9 +161,9 @@ async function startWatch(
   // Every call is counted before the given port answers it.
   const recording: WatchPorts = {
     ...given,
-    start: (slug, signal, withoutRound) => {
+    start: (slug, signal, withoutRound, config) => {
       probe.starts.push(slug)
-      return given.start(slug, signal, withoutRound)
+      return given.start(slug, signal, withoutRound, config)
     },
     intake: (inputs) => {
       probe.intakes.push(inputs)
