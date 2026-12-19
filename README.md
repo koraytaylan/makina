@@ -3540,7 +3540,9 @@ asked of anyone.
    doubling the delay up to ten minutes. Status and the dashboard show the
    cause and retry time. Naming the item explicitly skips the delay.
    On approval the plan lands under
-   `docs/plans/` with its number, as `NNNN-item-<key>`.
+   `docs/plans/` with its number, as `NNNN-item-<key>`. A run that starts
+   immediately after manual approval can post progress and link its request
+   to the item before the watch next checks the tracker.
 8. **When the plan is complete.** For Jira and Azure Boards, omitting
    `source.done` leaves the tracker state unchanged. Makina still posts the
    completion comment once, records the item as `completed`, and skips it on

@@ -56,8 +56,8 @@ async function keepPostedId(
 
 /**
  * One run's tracker and item. Request drafts use the same item without ever asking for
- * credentials. A manual approval may be recorded during the run, so reuse a miss only
- * while the directory of atomically replaced records is unchanged.
+ * credentials. A ready branch can be approved without changing intake, so reuse only
+ * stable misses while the directory of atomically replaced records is unchanged.
  */
 function planItemLookup(inputs: FollowerInputs) {
   const { root, config, slug } = inputs
@@ -79,9 +79,10 @@ function planItemLookup(inputs: FollowerInputs) {
       if (signature === missingAt) {
         return
       }
-      item = await planItem(root, tracker.target, slug)
-      if (item === undefined) {
+      item = await planItem(root, tracker.target, slug, () => {
         missingAt = signature
+      })
+      if (item === undefined) {
         return
       }
     }
@@ -91,8 +92,8 @@ function planItemLookup(inputs: FollowerInputs) {
 
 /**
  * The followers of the plan `slug`: the item the configured source's intake read it from, or
- * undefined when the plan came from no tracker item. Only the intake records and the source's own
- * settings are read. It never throws: a record or a setting that cannot be read is logged, and the
+ * undefined when the plan came from no tracker item. Intake gives the identity, and the planning
+ * record confirms a pending approval. A record or a setting that cannot be read is logged, and the
  * plan then has no followers.
  */
 async function planFollowers(
