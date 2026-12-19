@@ -4,15 +4,11 @@
  * get through while core calls run.
  */
 
-import {
-  CLAUDE_CODE_MAX_CONCURRENT_SUBAGENTS_KEY,
-  MAKINA_ROLE_CREDENTIAL_KEY,
-} from "@makina/core/externalKeys.ts"
-import { type HostEnvironment, hostEnvironment } from "@makina/core/hostEnvironment.ts"
+import { MAKINA_ROLE_CREDENTIAL_KEY } from "@makina/core/externalKeys.ts"
 import { isPlainRecord } from "@makina/core/record.ts"
+import { subagentCeiling } from "@makina/core/roleRuntimeSetting.ts"
 import { isBridgeCallName } from "./bridgeGuards.ts"
 import { BRIDGE_HELLO_TOOL } from "./bridgeProtocol.ts"
-import { MAX_CONCURRENT_ROLE_PROCESSES } from "./roleProcessAdmission.ts"
 
 /** Core tool calls one engine runs at once; the next core call is refused until one settles. */
 const MAX_CORE_CALLS_IN_FLIGHT = 8
@@ -20,22 +16,7 @@ const MAX_CORE_CALLS_IN_FLIGHT = 8
 /** The mod's bridge calls at once; this bounds only a runaway caller. */
 const MAX_BRIDGE_CALLS_IN_FLIGHT = 64
 
-/** A decimal subagent ceiling, as the host's own variable spells it. */
-const SUBAGENT_CEILING_PATTERN = /^[1-9][0-9]*$/u
-
 type CallLane = "core" | "bridge" | "role"
-
-/**
- * The host's concurrent subagent ceiling: its own variable, which moves it either way, or its default. A value the
- * variable cannot mean counts as unset, since a role's calls must still get a lane.
- */
-function subagentCeiling(environment: HostEnvironment = hostEnvironment()): number {
-  const value = environment[CLAUDE_CODE_MAX_CONCURRENT_SUBAGENTS_KEY]
-  if (value === undefined || !SUBAGENT_CEILING_PATTERN.test(value)) {
-    return MAX_CONCURRENT_ROLE_PROCESSES
-  }
-  return Number(value)
-}
 
 /**
  * The lane a tool call is admitted through. A call the role hook stamped runs in the role lane, so a run's role
@@ -90,9 +71,4 @@ function createCallAdmission(roleCalls: number = subagentCeiling()): CallAdmissi
 }
 
 export type { CallAdmission }
-export {
-  createCallAdmission,
-  MAX_BRIDGE_CALLS_IN_FLIGHT,
-  MAX_CORE_CALLS_IN_FLIGHT,
-  subagentCeiling,
-}
+export { createCallAdmission, MAX_BRIDGE_CALLS_IN_FLIGHT, MAX_CORE_CALLS_IN_FLIGHT }

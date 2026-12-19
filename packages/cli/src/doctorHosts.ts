@@ -244,22 +244,19 @@ async function hostLines(
   paths: SnapshotPaths,
   find: ProgramFinder,
   sandbox: Promise<SandboxAnswer | string> | SandboxAnswer | string,
-): Promise<DoctorLine[]> {
-  const findings = await Promise.all([
+) {
+  const [claude, openCode] = await Promise.all([
     claudeFinding(paths, find, sandbox),
     openCodeFinding(paths, find),
   ])
-  const lines = findings.map((finding) => finding.line)
-  if (findings.some((finding) => finding.runs)) {
-    return lines
-  }
-  return [
-    ...lines,
-    {
+  const lines = [claude.line, openCode.line]
+  if (!(claude.runs || openCode.runs)) {
+    lines.push({
       mark: "fix",
       text: "No host can run makina here yet: run makina install for a host on PATH, installing Claude Code or OpenCode first if neither is.",
-    },
-  ]
+    })
+  }
+  return { lines, claudeReady: claude.runs }
 }
 
 export type { DoctorLine, SandboxAnswer }

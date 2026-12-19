@@ -3,7 +3,13 @@ import { expect, test } from "bun:test"
 import { link, rm, writeFile } from "node:fs/promises"
 import { join } from "node:path"
 import { readFactoryConfigText, writeFactoryConfigText } from "@makina/core/config.ts"
-import { CLAUDE_CODE_PLUGIN_DIRS_KEY } from "@makina/core/externalKeys.ts"
+import {
+  CLAUDE_CODE_MAX_CONCURRENT_SUBAGENTS_KEY,
+  CLAUDE_CODE_PLUGIN_DIRS_KEY,
+  MAKINA_ROLE_RUNTIME_KEY,
+} from "@makina/core/externalKeys.ts"
+import { ROLE_RUNTIME_PROCESS } from "@makina/core/roleRuntimeSetting.ts"
+import { withEnv } from "@makina/core/test/env.ts"
 import { scratchDirectories } from "@makina/core/test/execution.ts"
 import { GUARD_PLUGIN_FOLDER } from "../src/claudeSettings.ts"
 import { readCliManifest, versionAtLeast } from "../src/cliManifest.ts"
@@ -84,6 +90,44 @@ command = "bun run build"`,
   expect(text).toContain("lint (task), build (integration)")
   expect(text).not.toContain("private-command")
   expect(text).not.toContain("GITHUB_TOKEN")
+})
+
+test("doctor reports Claude Code capacity separately and respects an increased subagent limit", async () => {
+  const paths = await checkout(fixture)
+  await installSnapshot(paths)
+  const probes = healthy({ invocationDirectory: paths.repository })
+  const settings = "concurrency = 4\n"
+  await writeFactoryConfigText(paths.repository, settings)
+  const check = (limit: string, runtime?: string) =>
+    withEnv(
+      {
+        [CLAUDE_CODE_MAX_CONCURRENT_SUBAGENTS_KEY]: limit,
+        [MAKINA_ROLE_RUNTIME_KEY]: runtime,
+      },
+      () => runDoctor(paths, MINIMUM_BUN, probes),
+    )
+  const blocked = await check("3")
+  expect(blocked.ok).toBe(false)
+  expect(blocked.lines.join("\n")).toContain("fix   Claude Code allows 3 concurrent roles")
+  expect(blocked.lines.join("\n")).toContain("ok    OpenCode")
+  expect((await check("4")).ok).toBe(true)
+  expect((await check("3", ROLE_RUNTIME_PROCESS)).ok).toBe(true)
+  const invalid = await check("4", "unknown")
+  expect(invalid.ok).toBe(false)
+  expect(invalid.lines.join("\n")).toContain(MAKINA_ROLE_RUNTIME_KEY)
+  expect(await readFactoryConfigText(paths.repository)).toBe(settings)
+})
+
+test("Claude Code limits never block an OpenCode-only install", async () => {
+  const paths = await checkout(fixture)
+  await installSnapshot(paths, { host: "opencode" })
+  const settings = "concurrency = 4\n"
+  await writeFactoryConfigText(paths.repository, settings)
+  const report = await withEnv({ [CLAUDE_CODE_MAX_CONCURRENT_SUBAGENTS_KEY]: "3" }, () =>
+    runDoctor(paths, MINIMUM_BUN, healthy({ invocationDirectory: paths.repository })),
+  )
+  expect(report.ok).toBe(true)
+  expect(await readFactoryConfigText(paths.repository)).toBe(settings)
 })
 
 test("doctor refuses invalid factory settings without changing them", async () => {

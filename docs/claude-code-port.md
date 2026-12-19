@@ -128,7 +128,7 @@ its own, and ends with its Claude Code process.
      stream `init` (session, cwd, permission mode, pinned model, no denied tool,
      every configured MCP server connected). Any mismatch kills the process group.
    - The live cap (`MAX_CONCURRENT_ROLE_PROCESSES`, 20, the host's concurrent
-     subagent ceiling) lives in `packages/claude/src/roleProcessAdmission.ts`, the restart
+     subagent ceiling by default) lives in `packages/core/src/roleRuntimeSetting.ts`, the restart
      budget (`MAX_ROLE_RESTARTS`, 3) in `packages/claude/src/roleProcessSupervise.ts`, and
      `packages/claude/src/roleProcesses.ts` owns the drain. A drain refuses every later
      start before it takes its snapshot.

@@ -6,6 +6,7 @@ import process from "node:process"
 import { diagnosticsPath } from "@makina/core/diagnostics.ts"
 import { MAKINA_ROLE_RUNTIME_KEY, XDG_STATE_HOME_KEY } from "@makina/core/externalKeys.ts"
 import { unlessMissing } from "@makina/core/fsPath.ts"
+import { ROLE_RUNTIME_PROCESS } from "@makina/core/roleRuntimeSetting.ts"
 import { withEnv } from "@makina/core/test/env.ts"
 import { scratchDirectories } from "@makina/core/test/execution.ts"
 import { pollUntil, within } from "@makina/core/test/timing.ts"
@@ -17,7 +18,6 @@ import {
   relayTraffic,
   serverReady,
 } from "../src/relay.ts"
-import { ROLE_RUNTIME_PROCESS } from "../src/roleRuntimeSetting.ts"
 import { PLUGIN_ROOT, READY_LINE } from "../src/server.ts"
 import { closeListeners, echoingServe, listening } from "./claudeEngineListenerHarness.ts"
 import { serverDirectories } from "./claudeEngineServerHarness.ts"

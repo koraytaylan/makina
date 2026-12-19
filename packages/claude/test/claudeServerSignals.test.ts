@@ -2,6 +2,7 @@ import { afterEach, expect, test } from "bun:test"
 import { readFile } from "node:fs/promises"
 import { join } from "node:path"
 import { MAKINA_ROLE_RUNTIME_KEY } from "@makina/core/externalKeys.ts"
+import { ROLE_RUNTIME_PROCESS } from "@makina/core/roleRuntimeSetting.ts"
 import { scratchDirectories } from "@makina/core/test/execution.ts"
 import { pollUntil, within } from "@makina/core/test/timing.ts"
 import {
@@ -11,7 +12,6 @@ import {
   type HostRequest,
 } from "../src/bridgeProtocol.ts"
 import { openEngineStream } from "../src/engineStream.ts"
-import { ROLE_RUNTIME_PROCESS } from "../src/roleRuntimeSetting.ts"
 import { READY_LINE, stopSignalHandler } from "../src/server.ts"
 import {
   killServers,

@@ -1,9 +1,9 @@
 import { expect, test } from "bun:test"
 import { noop } from "@makina/core/noop.ts"
+import { MAX_CONCURRENT_ROLE_PROCESSES } from "@makina/core/roleRuntimeSetting.ts"
 import { forEachSequentially } from "@makina/core/sequential.ts"
 import { settled, within } from "@makina/core/test/timing.ts"
 import type { CreateRoleProcess } from "../src/roleContract.ts"
-import { MAX_CONCURRENT_ROLE_PROCESSES } from "../src/roleProcessAdmission.ts"
 import { GroupUngroupableError } from "../src/roleProcessExit.ts"
 import { signal } from "./claudeMcpHarness.ts"
 import {

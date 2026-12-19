@@ -4,12 +4,31 @@
  * stands until the process layer is deleted.
  */
 
-import { asRefusal } from "@makina/core/errorMessage.ts"
-import { excerpt } from "@makina/core/excerpt.ts"
-import { MAKINA_ROLE_RUNTIME_KEY } from "@makina/core/externalKeys.ts"
-import { type HostEnvironment, hostEnvironment } from "@makina/core/hostEnvironment.ts"
-import { subagentCeiling } from "./callAdmission.ts"
-import { MAX_CONCURRENT_ROLE_PROCESSES } from "./roleProcessAdmission.ts"
+import { asRefusal } from "./errorMessage.ts"
+import { excerpt } from "./excerpt.ts"
+import {
+  CLAUDE_CODE_MAX_CONCURRENT_SUBAGENTS_KEY,
+  MAKINA_ROLE_RUNTIME_KEY,
+} from "./externalKeys.ts"
+import { type HostEnvironment, hostEnvironment } from "./hostEnvironment.ts"
+
+/** Default subagent ceiling and fixed process runtime limit. */
+const MAX_CONCURRENT_ROLE_PROCESSES = 20
+
+/** A decimal subagent ceiling, as the host's own variable spells it. */
+const SUBAGENT_CEILING_PATTERN = /^[1-9][0-9]*$/u
+
+/**
+ * The host's concurrent subagent ceiling: its own variable, which moves it either way, or its default. A value the
+ * variable cannot mean counts as unset, since a role's calls must still get a lane.
+ */
+function subagentCeiling(environment: HostEnvironment = hostEnvironment()): number {
+  const value = environment[CLAUDE_CODE_MAX_CONCURRENT_SUBAGENTS_KEY]
+  if (value === undefined || !SUBAGENT_CEILING_PATTERN.test(value)) {
+    return MAX_CONCURRENT_ROLE_PROCESSES
+  }
+  return Number(value)
+}
 
 /** The value that runs each role as a process. */
 const ROLE_RUNTIME_PROCESS = "process"
@@ -40,4 +59,10 @@ function roleCeiling(environment: HostEnvironment = hostEnvironment()): number {
   return subagentCeiling(environment)
 }
 
-export { ROLE_RUNTIME_PROCESS, roleCeiling, rolesRunAsProcesses }
+export {
+  MAX_CONCURRENT_ROLE_PROCESSES,
+  ROLE_RUNTIME_PROCESS,
+  roleCeiling,
+  rolesRunAsProcesses,
+  subagentCeiling,
+}

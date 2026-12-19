@@ -1,8 +1,5 @@
 import { expect, test } from "bun:test"
-import {
-  CLAUDE_CODE_MAX_CONCURRENT_SUBAGENTS_KEY,
-  MAKINA_ROLE_CREDENTIAL_KEY,
-} from "@makina/core/externalKeys.ts"
+import { MAKINA_ROLE_CREDENTIAL_KEY } from "@makina/core/externalKeys.ts"
 import {
   BRIDGE_CALL_NAMES,
   BRIDGE_FACTS_CALL,
@@ -13,9 +10,7 @@ import {
   createCallAdmission,
   MAX_BRIDGE_CALLS_IN_FLIGHT,
   MAX_CORE_CALLS_IN_FLIGHT,
-  subagentCeiling,
 } from "../src/callAdmission.ts"
-import { MAX_CONCURRENT_ROLE_PROCESSES } from "../src/roleProcessAdmission.ts"
 
 const CORE_LIMIT = MAX_CORE_CALLS_IN_FLIGHT
 const BRIDGE_LIMIT = MAX_BRIDGE_CALLS_IN_FLIGHT
@@ -71,16 +66,4 @@ test("a call the role hook stamped runs in the role lane, sized to the host's su
   expect(admission.admit("verify", {})).toBeFunction()
   held[0]?.()
   expect(admission.admit("verify", stamped)).toBeFunction()
-})
-
-test("the subagent ceiling follows the host's variable both ways, and nonsense counts as unset", () => {
-  const ceiling = (value: string | undefined) =>
-    subagentCeiling({ [CLAUDE_CODE_MAX_CONCURRENT_SUBAGENTS_KEY]: value })
-  const lower = 2
-  const higher = 40
-  expect(ceiling(String(lower))).toBe(lower)
-  expect(ceiling(String(higher))).toBe(higher)
-  for (const value of [undefined, "", "0", "-1", "many"]) {
-    expect(ceiling(value)).toBe(MAX_CONCURRENT_ROLE_PROCESSES)
-  }
 })

@@ -4,14 +4,8 @@
  */
 
 import { asRefusal } from "@makina/core/errorMessage.ts"
+import { MAX_CONCURRENT_ROLE_PROCESSES } from "@makina/core/roleRuntimeSetting.ts"
 import type { LiveRole, RoleState } from "./roleSupervisorState.ts"
-
-/**
- * Named cap on tracked role processes, closing ones included. It equals the host's default concurrent
- * subagent ceiling, so a role the engine admits always has a host slot; config validation keeps
- * `concurrency` under it.
- */
-const MAX_CONCURRENT_ROLE_PROCESSES = 20
 
 /** The message of a start refused because every role process slot is taken. */
 const ROLE_CAP_MESSAGE = `${MAX_CONCURRENT_ROLE_PROCESSES} role processes are already running; wait for one to finish`
@@ -41,4 +35,4 @@ function admitRole(live: ReadonlyMap<string, LiveRole>, sessionId: string): void
   }
 }
 
-export { admitRole, MAX_CONCURRENT_ROLE_PROCESSES, ROLE_CAP_MESSAGE }
+export { admitRole, ROLE_CAP_MESSAGE }

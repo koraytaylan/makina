@@ -14,6 +14,7 @@ import { hostEnvironment } from "@makina/core/hostEnvironment.ts"
 import { type HostPlatform, hostPlatform, PLATFORM_NAMES } from "@makina/core/hostPlatform.ts"
 import { checkoutOnlySandboxAvailable } from "@makina/core/roleCheckoutOnly.ts"
 import { sandboxAvailable } from "@makina/core/roleConfinement.ts"
+import { roleCeiling } from "@makina/core/roleRuntimeSetting.ts"
 import { versionAtLeast } from "./cliManifest.ts"
 import { type DoctorLine, hostLines, type SandboxAnswer, sandboxLine } from "./doctorHosts.ts"
 import { findProgram, type ProgramFinder } from "./hosts.ts"
@@ -82,25 +83,33 @@ function machineProbes(directory: string = homedir()): DoctorProbes {
 const MAX_SETTINGS_LINE = 500
 
 /** Inspect only this checkout's effective settings. Never print commands or register credentials. */
-async function settingsLines(directory?: string): Promise<DoctorLine[]> {
+async function settingsLines(
+  directory?: string,
+): Promise<{ lines: DoctorLine[]; concurrency?: number }> {
   if (!directory) {
-    return []
+    return { lines: [] }
   }
   try {
     const root = await tryRepositoryRoot(directory)
     if (!root) {
-      return []
+      return { lines: [] }
     }
     // Keep the CLI startup graph dependency-free. Only a checkout inspection needs the host's parsers.
     const { describeSettings }: typeof import("./doctorSettings.ts") = await import(
       import.meta.resolve("./doctorSettings.ts")
     )
-    return (await describeSettings(root)).map((text) => ({
-      mark: "ok",
-      text: printableStart(text, MAX_SETTINGS_LINE),
-    }))
+    const { lines, concurrency } = await describeSettings(root)
+    return {
+      concurrency,
+      lines: lines.map((text) => ({
+        mark: "ok",
+        text: printableStart(text, MAX_SETTINGS_LINE),
+      })),
+    }
   } catch (error) {
-    return [{ mark: "fix", text: printableStart(errorMessage(error), MAX_SETTINGS_LINE) }]
+    return {
+      lines: [{ mark: "fix", text: printableStart(errorMessage(error), MAX_SETTINGS_LINE) }],
+    }
   }
 }
 
@@ -117,6 +126,23 @@ function platformLine(platform: HostPlatform): DoctorLine {
     return { mark: "fix", text: `Platform: ${name}. makina runs on Linux, WSL 2 and macOS only.` }
   }
   return { mark: "ok", text: `Platform: ${name}.` }
+}
+
+function claudeCapacity(concurrency: number): DoctorLine[] {
+  try {
+    const limit = roleCeiling()
+    if (concurrency > limit) {
+      return [
+        {
+          mark: "fix",
+          text: `Claude Code allows ${limit} concurrent roles in this environment. Reduce concurrency from ${concurrency} to ${limit} or lower in factory.toml.`,
+        },
+      ]
+    }
+    return []
+  } catch (error) {
+    return [{ mark: "fix", text: `Claude Code cannot start roles. ${errorMessage(error)}` }]
+  }
 }
 
 /** Whether this Bun is new enough. */
@@ -186,14 +212,20 @@ async function runDoctor(
     bunLine(probes.bunVersion, minimumBun),
     gitResult,
     sandboxLine(sandbox, probes.platform),
-    ...hosts,
-    ...settings,
+    ...hosts.lines,
+    ...settings.lines,
   ]
+  const generalFailure = found.some((line) => line.mark === "fix")
+  if (hosts.claudeReady && settings.concurrency !== undefined) {
+    found.push(...claudeCapacity(settings.concurrency))
+  }
   const ok = found.every((line) => line.mark !== "fix")
   let verdict = "Nothing blocks a run: start a session in a repository and run /makina-init."
-  if (!ok) {
+  if (generalFailure) {
     verdict = "makina cannot run here yet: fix each line marked fix, then run makina doctor again."
-  } else if (settings.length > 0) {
+  } else if (!ok) {
+    verdict = "Fix the Claude Code settings before running it in this checkout."
+  } else if (settings.lines.length > 0) {
     verdict = "Nothing blocks a run in this checkout."
   }
   return {

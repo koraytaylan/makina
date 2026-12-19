@@ -2,7 +2,6 @@ import { expect, test } from "bun:test"
 import { SESSION_ID_FIELD } from "@makina/claude/contract.ts"
 import { boundDirectWorkflows } from "@makina/claude/directBinding.ts"
 import { createClaudeHost } from "@makina/claude/host.ts"
-import { MAX_CONCURRENT_ROLE_PROCESSES } from "@makina/claude/roleProcessAdmission.ts"
 import { NOT_THIS_SESSION_REFUSAL } from "@makina/claude/sessionErrors.ts"
 import {
   CLAUDE_MODEL_REFERENCE_MAX_CHARS,
@@ -28,6 +27,7 @@ import { MAKINA_PERMISSIONS, MAKINA_TOOL_NAMESPACE } from "@makina/core/permissi
 import { planningCoordinator } from "@makina/core/planningPrompts.ts"
 import { startMakina } from "@makina/core/plugin.ts"
 import type { MakinaTool } from "@makina/core/pluginContract.ts"
+import { MAX_CONCURRENT_ROLE_PROCESSES } from "@makina/core/roleRuntimeSetting.ts"
 import { withStateHome } from "@makina/core/test/env.ts"
 import { scratchDirectories } from "@makina/core/test/execution.ts"
 import { makinaHost } from "@makina/opencode/test/pluginHooks.ts"

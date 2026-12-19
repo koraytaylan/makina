@@ -1424,6 +1424,11 @@ In a Git checkout, `makina doctor` also checks the factory settings. It shows
 the delivery mode, concurrency, gate slots, role models and configured gate
 names and scopes. A model marked `inherit` uses the chat's selection. Invalid
 settings produce a `fix` line and a nonzero exit. Doctor leaves the file alone.
+When the Claude Code installation is ready, doctor also checks concurrency
+against the role limit in the environment where you run doctor. It names
+Claude Code and the limit if you need to lower concurrency. An OpenCode-only
+installation skips this check. If Claude Code starts with different environment
+settings, its own limit still applies at startup.
 
 Before reusing a snapshot, installation checks its marker, both OpenCode
 entry modules, the Claude Code and guard manifests, hooks and entry files
