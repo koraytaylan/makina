@@ -1,5 +1,8 @@
 import { chmod, mkdir, writeFile } from "node:fs/promises"
-import { join } from "node:path"
+import { delimiter, join } from "node:path"
+import { PATH_KEY } from "../src/externalKeys.ts"
+import { hostEnvironment } from "../src/hostEnvironment.ts"
+import { withEnv } from "./env.ts"
 import { EXECUTABLE_MODE, scratchDirectories } from "./execution.ts"
 
 const scratch = scratchDirectories("makina-program-stub-")
@@ -16,4 +19,15 @@ export async function programStub(name: string, body: string): Promise<string> {
   await writeFile(stub, `#!/bin/sh\n${body}\n`)
   await chmod(stub, EXECUTABLE_MODE)
   return directory
+}
+
+/** Keep PATH fixed while the test changes the program it finds there. */
+export async function withProgramStub(
+  name: string,
+  body: string,
+  run: (file: string) => Promise<void>,
+): Promise<void> {
+  const directory = await programStub(name, body)
+  const path = [directory, hostEnvironment()[PATH_KEY]].join(delimiter)
+  await withEnv({ [PATH_KEY]: path }, () => run(join(directory, name)))
 }

@@ -2,7 +2,7 @@
 import { createHash } from "node:crypto"
 import { checkoutSnapshot } from "./checkoutSnapshot.ts"
 import { compareCodeUnits } from "./compare.ts"
-import { buildDirectory, executionVariables } from "./execution.ts"
+import { BASH_PROGRAM, buildDirectory, executionVariables } from "./execution.ts"
 import { gateExecutionIdentity } from "./gateFingerprint.ts"
 import { withoutGitOverrides } from "./gitProcess.ts"
 import { type HostEnvironment, hostEnvironment } from "./hostEnvironment.ts"
@@ -17,6 +17,8 @@ import { executionPathVariables } from "./runShell.ts"
 import { withoutServiceSecrets } from "./serviceSecrets.ts"
 import { SNAPSHOT_HASH_CONCURRENCY } from "./snapshotEntries.ts"
 import type { FileObserver, RegularFileHash } from "./snapshotMeasurements.ts"
+import { commandPrograms } from "./toolchainCommands.ts"
+import { programIdentities } from "./toolchains.ts"
 import type { Gate } from "./types.ts"
 
 /** Previous digests could omit directory aliases and paths beneath a symlink. */
@@ -72,7 +74,7 @@ async function checkoutDigestForSnapshot(
       JSON.stringify({
         directory,
         gate: gateExecutionIdentity(gate),
-        environment: await gateEnvironment(directory),
+        environment: await proofEnvironment(directory, [gate]),
         snapshot,
       }),
     )
@@ -94,14 +96,22 @@ async function checkoutProofRead(
   return { digest: await checkoutDigestForSnapshot(gate, directory, snapshot), snapshot }
 }
 
-/** Include all variables visible to a gate, with the same overrides as its shell. */
-async function gateEnvironment(directory: string): Promise<[string, string | undefined][]> {
+/** Re-resolve programs on the shell's actual search path: an upgrade can leave PATH unchanged. */
+async function proofEnvironment(directory: string, gates: Gate[], toolchains: string[] = []) {
   const path = await executionPathVariables()
-  return sortedProcessEnvironment({
+  const variables = sortedProcessEnvironment({
     ...hostEnvironment(),
     ...executionVariables(buildDirectory(directory)),
     ...path,
   })
+  const commands = gates.flatMap((gate) => [gate, ...(gate.setup ?? [])])
+  const names = [
+    BASH_PROGRAM,
+    ...toolchains,
+    ...commands.flatMap(({ command }) => commandPrograms(command)),
+  ]
+  const programs = await programIdentities(names, directory, Object.fromEntries(variables))
+  return { variables, programs }
 }
 
 /** Order inherited variables independently of host locale after removing Git overrides and service secrets. */
@@ -203,7 +213,7 @@ async function digestEntries(gate: Gate, directory: string, chunks: Uint8Array[]
     JSON.stringify({
       directory,
       gate: gateExecutionIdentity(gate),
-      environment: await gateEnvironment(directory),
+      environment: await proofEnvironment(directory, [gate]),
       declaredInputVersion: DECLARED_INPUT_VERSION,
     }),
   )
@@ -220,4 +230,11 @@ interface AfterCommandInputs {
 }
 
 export type { AfterCommandInputs, CheckoutProofRead, ProofRead }
-export { checkoutProofRead, proofDigest, proofRead, sortedProcessEnvironment, sweepInputReader }
+export {
+  checkoutProofRead,
+  proofDigest,
+  proofEnvironment,
+  proofRead,
+  sortedProcessEnvironment,
+  sweepInputReader,
+}

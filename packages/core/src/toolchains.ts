@@ -5,11 +5,15 @@
  * the login `PATH` before review and approval, so a run never discovers a
  * missing tool by failing inside its sandbox. An amendment may extend it.
  */
+import { stat } from "node:fs/promises"
 import { homedir } from "node:os"
 import { delimiter, dirname, join } from "node:path"
 import process from "node:process"
+import { PATH_KEY } from "./externalKeys.ts"
 import { canonicalPath } from "./fsCanonicalPath.ts"
+import { statSignature } from "./fsPath.ts"
 import { inPathTree } from "./planPaths.ts"
+import { mapSequentially } from "./sequential.ts"
 import { commandPrograms, PATH_FORM, programName, TOOLCHAIN_NAME } from "./toolchainCommands.ts"
 import type { FactoryConfig, Gate, Plan } from "./types.ts"
 
@@ -124,21 +128,43 @@ async function installedUnderHome(word: string, path: string, home: string): Pro
  * Where a program word is an executable file: a bare name on `path`, or a path form taken as written,
  * with `~` and `$HOME` read as `home`.
  */
-function resolveInvocation(word: string, path: string, home: string): string | undefined {
+function resolveInvocation(
+  word: string,
+  path: string,
+  home: string,
+  cwd?: string,
+): string | undefined {
   if (!PATH_FORM.test(word)) {
-    return resolveProgram(word, path)
+    return resolveProgram(word, path, cwd)
   }
   let target = join(home, word.slice(word.indexOf("/")))
   if (word.startsWith("/")) {
     target = word
   }
-  return Bun.which(target, Object.fromEntries([["PATH", path]])) ?? undefined
+  return resolveProgram(target, path, cwd)
 }
 
 /** Where `name` resolves on `path` (a `PATH` value), or undefined when it does not. */
-function resolveProgram(name: string, path: string): string | undefined {
-  // Bun's option is named after the variable it stands for.
-  return Bun.which(name, Object.fromEntries([["PATH", path]])) ?? undefined
+function resolveProgram(name: string, path: string, cwd?: string): string | undefined {
+  return Bun.which(name, { [PATH_KEY]: path, cwd }) ?? undefined
+}
+
+/** Stat the selected executable, following links, without running the tool or reading its binary. */
+function programIdentities(
+  names: Iterable<string>,
+  directory: string,
+  variables: Readonly<Record<string, string | undefined>>,
+) {
+  const path = variables[PATH_KEY] ?? ""
+  const home = variables.HOME || homedir()
+  return mapSequentially(new Set(names), async (name) => {
+    const file = resolveInvocation(name, path, home, directory)
+    if (file === undefined) {
+      return [name]
+    }
+    const info = await stat(file, { bigint: true })
+    return [name, file, String(info.mode), statSignature(info)]
+  })
 }
 
 /** A command a plan or a reading runs, by the name of the check or gate that holds it. */
@@ -178,7 +204,7 @@ export function readOnlyToolchainCaches(
   return [...homeCaches, relocated]
 }
 
-export { TOOLCHAIN_HOMES }
+export { planCommands, programIdentities, TOOLCHAIN_HOMES }
 
 /**
  * The facts about `toolchains` and the `commands` that run beside them, checked against the login `PATH` of

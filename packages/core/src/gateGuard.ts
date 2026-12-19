@@ -4,7 +4,7 @@ import { failedExecution } from "./gateFingerprint.ts"
 import type { GateResult, GateRunOptions } from "./gateResult.ts"
 import { type GateCommandOptions, runGate } from "./gateRun.ts"
 import { changedPathListing } from "./gitStatus.ts"
-import { type CheckoutProofRead, sweepInputReader } from "./proofDigest.ts"
+import { type CheckoutProofRead, proofRead, sweepInputReader } from "./proofDigest.ts"
 import { forEachSequentially } from "./sequential.ts"
 import {
   realOrListedPath,
@@ -172,12 +172,12 @@ function preparationViolation(
   return undefined
 }
 
-/** Even a failing command can change a passed gate's ignored inputs, which must block fixes. */
+/** Even a failing command can change a passed gate's ignored inputs or tools, which must block fixes. */
 async function verifySweepInputs(
   gates: readonly Gate[],
   results: GateResult[],
   worktree: string,
-  { inputDigests, signal, onResult }: GateRunOptions,
+  { inputDigests, signal, onResult, initialSnapshot }: GateRunOptions,
 ): Promise<ReadonlyMap<string, RegularFileHash> | undefined> {
   if (!inputDigests?.size) {
     return
@@ -189,9 +189,17 @@ async function verifySweepInputs(
     if (!(gate && result?.passed)) {
       return
     }
-    let change = "Declared verification inputs changed during the gate sweep"
+    let change = "Verification environment changed during the gate sweep"
     try {
-      if ((await read(gate)) === digest) {
+      let current: string
+      if (gate.inputs) {
+        change = "Declared verification inputs changed during the gate sweep"
+        current = await read(gate)
+      } else {
+        // The checkout guard checks the tree separately. Re-key its baseline with the current tools.
+        current = (await proofRead(gate, worktree, signal, initialSnapshot)).digest
+      }
+      if (current === digest) {
         return
       }
     } catch (error) {
@@ -223,6 +231,7 @@ function sweepGuard(worktree: string, options: GateRunOptions, readOnly: boolean
   inputDigests.clear()
   let baseline: string | undefined
   let finalRead: string | undefined
+  let declaredInputs = false
   function onSnapshot(next: string | undefined) {
     if (rejectCheckoutChanges) {
       baseline ??= next
@@ -238,12 +247,13 @@ function sweepGuard(worktree: string, options: GateRunOptions, readOnly: boolean
         onSnapshot,
         onAfterSnapshot(after) {
           onSnapshot(after)
-          if (readOnly && inputDigests.size === 0) {
+          if (readOnly && !declaredInputs) {
             finalRead = after
           }
         },
         onDigest(digest) {
-          if (rejectCheckoutChanges && gate.inputs) {
+          if (rejectCheckoutChanges) {
+            declaredInputs ||= gate.inputs !== undefined
             inputDigests.set(offset, digest)
           }
         },
@@ -253,6 +263,7 @@ function sweepGuard(worktree: string, options: GateRunOptions, readOnly: boolean
       const observed = await verifySweepInputs(gates, results, worktree, {
         signal,
         inputDigests,
+        initialSnapshot: baseline,
         onResult,
       })
       if (baseline !== undefined) {

@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test"
 import { chmod, rm, writeFile } from "node:fs/promises"
 import { join } from "node:path"
-import { MAKINA_VERIFICATION_TEST_ENV_KEY } from "../src/externalKeys.ts"
+import { MAKINA_PROOF_EPOCH_KEY } from "../src/externalKeys.ts"
 import { failedExecution, failureFingerprint, type GateExecution } from "../src/gateFingerprint.ts"
 import { runGates } from "../src/gates.ts"
 import { gitOk } from "../src/git.ts"
@@ -125,8 +125,11 @@ test("a gate that changes its checkout and failed gates always execute rather th
 
 test("host environment changes invalidate proofs and timeouts never enter the cache", async () => {
   const h = await fixture(scratch)
-  await withEnv({ [MAKINA_VERIFICATION_TEST_ENV_KEY]: "first" }, () => h.run())
-  await withEnv({ [MAKINA_VERIFICATION_TEST_ENV_KEY]: "second" }, () => h.run())
+  await withEnv({ [MAKINA_PROOF_EPOCH_KEY]: "first" }, () => h.run())
+  await withEnv({ [MAKINA_PROOF_EPOCH_KEY]: "second" }, async () => {
+    expect((await h.run())[0]?.reused).toBeUndefined()
+    expect((await h.run())[0]?.reused).toBe(true)
+  })
   expect(await h.count()).toBe("xx")
   h.gate.command = "printf x >> runs; sleep 60"
   h.gate.timeoutMs = SHORT_PROOF_TIMEOUT_MS

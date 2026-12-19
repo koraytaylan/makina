@@ -18,7 +18,12 @@ import { noop } from "./noop.ts"
 import { pendingTasks, verificationIssue } from "./planChecks.ts"
 import { verifyPlanRecordReadiness } from "./planRecord.ts"
 import { hostConfigurationTouchIssues, juniorTaskIssues } from "./planTaskGrain.ts"
-import { provenReadiness, type ReadinessInputs, recordReadiness } from "./readinessProof.ts"
+import {
+  provenReadiness,
+  type ReadinessInputs,
+  readinessKey,
+  recordReadiness,
+} from "./readinessProof.ts"
 import { verifiedExecutionBaseline } from "./recoverAdmission.ts"
 import { inReviewNote } from "./runInReview.ts"
 import type { ModelGrammar } from "./sessionShapes.ts"
@@ -243,18 +248,40 @@ async function witnessAdmission(
     ref: baseline.ref,
     approvalRef: baseline.approvalRef,
   }
-  const proven = provenReadiness(inputs)
-  if (proven !== undefined) {
-    await baseline.unchanged()
+  const key = await readinessKey(inputs)
+  const proven = provenReadiness(key)
+  const evidence = proven ?? (await readinessEvidence(inputs, options, cleanupLog))
+  await baseline.unchanged()
+  const current = await readinessKey(inputs)
+  options.signal?.throwIfAborted()
+  if (current.digest !== key.digest) {
+    return {
+      kind: "refused",
+      reason: refusalOf(
+        `the environment changed while checking readiness for ${plan.slug}. Run the plan again.`,
+      ),
+      repairable: false,
+    }
+  }
+  if (proven === undefined) {
+    recordReadiness(key, evidence)
+  } else {
     options.log(
       `Readiness proof reused for ${plan.slug}: the plan, the settings, the environment and both baseline commits are the ones it last passed on`,
     )
-    return { kind: "ready", evidence: proven }
   }
+  return { kind: "ready", evidence }
+}
+
+async function readinessEvidence(
+  { root, plan, approvalRef, ref }: ReadinessInputs,
+  options: AdmissionOptions,
+  cleanupLog: (message: string) => void,
+): Promise<string[]> {
   const preflight = await preflightAt({
-    plan: baseline.plan,
+    plan,
     directory: root,
-    ref: baseline.approvalRef,
+    ref: approvalRef,
     clean: "planRecord",
     log: noop,
     signal: options.signal,
@@ -262,17 +289,14 @@ async function witnessAdmission(
     onCleanupFailure: logCheckoutCleanup(PREFLIGHT_SCOPE, cleanupLog),
   })
   logBlocks(options.log, preflight)
-  const execution = await runExecutionChecks(root, baseline.plan, options.log, {
+  const execution = await runExecutionChecks(root, plan, options.log, {
     signal: options.signal,
-    baselineRef: baseline.ref,
-    integrationBaselineRef: baseline.approvalRef,
+    baselineRef: ref,
+    integrationBaselineRef: approvalRef,
     onProgress: options.onProgress,
     onCleanupFailure: logCheckoutCleanup(WITNESS_SCOPE, cleanupLog),
   })
-  await baseline.unchanged()
-  const evidence = [...preflight, ...execution]
-  recordReadiness(inputs, evidence)
-  return { kind: "ready", evidence }
+  return [...preflight, ...execution]
 }
 
 export type { AdmissionOptions, AdmissionOutcome, AdmissionPrecheck }

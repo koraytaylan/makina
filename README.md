@@ -513,7 +513,8 @@ approved. The final plan gates still run against the
 saved implementation, never the approval baseline or a prototype witness.
 The preflight and these witnesses run in fresh checkouts of pinned commits, so
 their result depends only on those commits, the plan as admitted, the settings
-and the host environment. A start or resume whose inputs are all identical to
+and the host environment, including the resolved programs for declared
+toolchains and approved commands (see the gate cache below). A start or resume whose inputs are all identical to
 the plan's last passed readiness proof in the same host process reuses that
 proof and logs `Readiness proof reused for <plan>`; this is how the resume that
 follows an accepted repair skips the proof the repair's own acceptance just
@@ -2414,8 +2415,17 @@ Matching includes hidden and ignored files; additions, deletions, contents,
 permissions, command, deadline, host environment, and checkout identity affect reuse, and symlink
 inputs are refused because their targets may escape the declared closure.
 The environment key includes host session variables visible to the command and
-the merged login-shell `PATH`. Makina's fresh scratch directory does not prevent
-reuse.
+the merged login-shell `PATH`. Makina also checks Bash and programs it can
+identify from plain command words in checks and setup. It compares resolved
+paths, device and inode numbers, mode, size and modification and change
+times. It does not read executable contents. Makina's fresh scratch
+directory does not prevent reuse.
+
+A wrapper's dependencies, dynamically selected programs, changes to `PATH`
+inside a command and edits that preserve all checked metadata can escape
+detection. To force fresh gate and readiness proofs after such a change,
+start the host with a new value for an inherited variable, for example
+`MAKINA_PROOF_EPOCH=2026-12-20-a opencode`. Keep that value for later reuse.
 Concurrent checked requests for the same gate and environment in one
 checkout share setup and execution when caching is enabled. A waiting
 request rechecks its inputs before reusing a passing proof. Cancelling

@@ -2,29 +2,34 @@ import { afterEach, expect, test } from "bun:test"
 import { writeFile } from "node:fs/promises"
 import { join } from "node:path"
 import { parseFactoryConfig, writeFactoryConfigText } from "@makina/core/config.ts"
+import { MAKINA_PROOF_EPOCH_KEY } from "@makina/core/externalKeys.ts"
 import { verifyRepairFeasibility } from "@makina/core/feasibility.ts"
-import { implementationAdmission } from "@makina/core/feasibilityAdmission.ts"
+import {
+  type AdmissionOptions,
+  implementationAdmission,
+} from "@makina/core/feasibilityAdmission.ts"
 import { gateSlot, gateSlots } from "@makina/core/gateSlots.ts"
 import { commitAll } from "@makina/core/gitTree.ts"
 import { loadPlan } from "@makina/core/plan.ts"
+import { PLAN_SCOPE_DOCUMENT, planDirPath } from "@makina/core/planPaths.ts"
 import {
   MAX_READINESS_PROOFS,
   provenReadiness,
   type ReadinessInputs,
+  readinessKey,
   recordReadiness,
 } from "@makina/core/readinessProof.ts"
 import { withEnv } from "@makina/core/test/env.ts"
 import { removeFixtures } from "@makina/core/test/execution.ts"
+import { withProgramStub } from "@makina/core/test/programStub.ts"
 import { OPENCODE_MODEL_GRAMMAR } from "../src/modelGrammar.ts"
-import { feasibilityDirectories, fixture, SLUG } from "./feasibilityFixtures.ts"
+import { feasibilityDirectories, fixture, replaceRecord, SLUG } from "./feasibilityFixtures.ts"
 
 afterEach(() => removeFixtures(feasibilityDirectories.splice(0)))
 
 const CONFIG = parseFactoryConfig('base_branch="main"')
 const REUSED = `Readiness proof reused for ${SLUG}`
-
-/** An environment variable no host sets, so setting it changes the proof's environment. */
-const CHANGED_VARIABLE = "MAKINA_READINESS_TEST"
+const READINESS_TOOL = "makina-test-readiness-tool"
 
 /**
  * Longest the test of five full proofs may take. Each proof builds fresh checkouts with many Git starts, which
@@ -33,10 +38,11 @@ const CHANGED_VARIABLE = "MAKINA_READINESS_TEST"
 const FIVE_PROOFS_TEST_MS = 30_000
 
 /** Admit the plan and return the outcome with what the admission logged. */
-async function admit(root: string, config = CONFIG) {
+async function admit(root: string, config = CONFIG, onProgress?: AdmissionOptions["onProgress"]) {
   const logged: string[] = []
-  const plan = await loadPlan(join(root, "docs/plans", SLUG))
+  const plan = await loadPlan(planDirPath(root, SLUG))
   const outcome = await implementationAdmission(root, plan, config, {
+    onProgress,
     modelGrammar: OPENCODE_MODEL_GRAMMAR,
     log: (line) => logged.push(line),
   })
@@ -84,8 +90,10 @@ test(
     await admit(root)
     const settings = { ...CONFIG, concurrency: CONFIG.concurrency + 1 }
     expect(proved((await admit(root, settings)).logged)).toBe(true)
-    const environment = await withEnv({ [CHANGED_VARIABLE]: "changed" }, () => admit(root))
-    expect(proved(environment.logged)).toBe(true)
+    await withEnv({ [MAKINA_PROOF_EPOCH_KEY]: "changed" }, async () => {
+      expect(proved((await admit(root, settings)).logged)).toBe(true)
+      expect(proved((await admit(root, settings)).logged)).toBe(false)
+    })
     await writeFile(join(root, "unrelated.txt"), "new base content\n")
     await commitAll(root, "test: move the base")
     expect(proved((await admit(root)).logged)).toBe(true)
@@ -101,6 +109,33 @@ test("a failed readiness proof is never remembered", async () => {
   const refusal = "Plan feasibility failed before implementation"
   await expect(admit(root)).rejects.toThrow(refusal)
   await expect(admit(root)).rejects.toThrow(refusal)
+})
+
+test("admission proves readiness again after an in-place tool change on the same PATH", async () => {
+  const { root } = await fixture(READINESS_TOOL)
+  await withProgramStub(READINESS_TOOL, "exit 0", async (file) => {
+    expect((await admit(root)).outcome.kind).toBe("ready")
+    await writeFile(file, "#!/bin/sh\nexit 1\n")
+    await expect(admit(root)).rejects.toThrow("Plan feasibility failed before implementation")
+  })
+})
+
+test("a declared tool changing during readiness refuses admission and leaves no reusable proof", async () => {
+  const { root } = await fixture()
+  await replaceRecord(root, PLAN_SCOPE_DOCUMENT, "[bun, git]", `[bun, git, ${READINESS_TOOL}]`)
+  await withProgramStub(READINESS_TOOL, "exit 0", async (file) => {
+    const { outcome } = await admit(root, CONFIG, async (event) => {
+      if (event.kind === "start" && event.gate.name === "budget") {
+        await writeFile(file, "#!/bin/sh\nexit 1\n")
+      }
+    })
+    expect(outcome).toEqual({
+      kind: "refused",
+      reason: `refused: the environment changed while checking readiness for ${SLUG}. Run the plan again.`,
+      repairable: false,
+    })
+    expect(proved((await admit(root)).logged)).toBe(true)
+  })
 })
 
 test("a repair proof queues at the configured limit and releases it after a failed preflight", async () => {
@@ -134,18 +169,23 @@ test("a repair proof queues at the configured limit and releases it after a fail
 
 test("a remembered proof answers only for every input it was recorded with", async () => {
   const proof = await inputs()
-  expect(provenReadiness(proof)).toBeUndefined()
-  recordReadiness(proof, ["evidence"])
-  expect(provenReadiness(proof)).toEqual(["evidence"])
-  expect(provenReadiness({ ...proof, ref: `${COMMIT_C}` })).toBeUndefined()
-  expect(provenReadiness({ ...proof, approvalRef: `${COMMIT_C}` })).toBeUndefined()
+  const key = await readinessKey(proof)
+  expect(provenReadiness(key)).toBeUndefined()
+  recordReadiness(key, ["evidence"])
+  expect(provenReadiness(key)).toEqual(["evidence"])
+  expect(provenReadiness(await readinessKey({ ...proof, ref: `${COMMIT_C}` }))).toBeUndefined()
+  expect(
+    provenReadiness(await readinessKey({ ...proof, approvalRef: `${COMMIT_C}` })),
+  ).toBeUndefined()
   const [task] = proof.plan.tasks
   const landed = { ...proof.plan, tasks: [{ ...task, status: "done" }] } as ReadinessInputs["plan"]
-  expect(provenReadiness({ ...proof, plan: landed })).toBeUndefined()
-  expect(provenReadiness({ ...proof, root: join(proof.root, "elsewhere") })).toBeUndefined()
+  expect(provenReadiness(await readinessKey({ ...proof, plan: landed }))).toBeUndefined()
+  expect(
+    provenReadiness(await readinessKey({ ...proof, root: join(proof.root, "elsewhere") })),
+  ).toBeUndefined()
   // The caller owns the evidence it is handed: changing it never changes the remembered proof.
-  provenReadiness(proof)?.push("tampered")
-  expect(provenReadiness(proof)).toEqual(["evidence"])
+  provenReadiness(key)?.push("tampered")
+  expect(provenReadiness(key)).toEqual(["evidence"])
 })
 
 test("the process remembers a bounded number of plans' proofs and drops the oldest first", async () => {
@@ -154,12 +194,11 @@ test("the process remembers a bounded number of plans' proofs and drops the olde
     ...proof,
     plan: { ...proof.plan, slug: `${index}-bounded` },
   }))
-  for (const entry of plans) {
-    recordReadiness(entry, [entry.plan.slug])
+  const keys = await Promise.all(plans.map(readinessKey))
+  for (const [index, entry] of plans.entries()) {
+    recordReadiness(keys[index], [entry.plan.slug])
   }
-  expect(provenReadiness(plans[0] as ReadinessInputs)).toBeUndefined()
-  expect(provenReadiness(plans[1] as ReadinessInputs)).toEqual(["1-bounded"])
-  expect(provenReadiness(plans.at(-1) as ReadinessInputs)).toEqual([
-    `${MAX_READINESS_PROOFS}-bounded`,
-  ])
+  expect(provenReadiness(keys[0])).toBeUndefined()
+  expect(provenReadiness(keys[1])).toEqual(["1-bounded"])
+  expect(provenReadiness(keys[MAX_READINESS_PROOFS])).toEqual([`${MAX_READINESS_PROOFS}-bounded`])
 })

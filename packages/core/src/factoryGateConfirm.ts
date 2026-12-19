@@ -129,6 +129,7 @@ async function confirmFailures(
     signal: deps.signal,
     onResult: rows?.result,
     inputDigests: checkout.inputDigests,
+    initialSnapshot: pass.snapshot,
   })
   return { results: confirmed, unstable }
 }

@@ -8,8 +8,9 @@
  */
 import { resolve } from "node:path"
 import { reloadSafeRegistry } from "./hostRegistry.ts"
-import { sortedProcessEnvironment } from "./proofDigest.ts"
+import { proofEnvironment } from "./proofDigest.ts"
 import { sha256Hex } from "./sha256.ts"
+import { planCommands } from "./toolchains.ts"
 import type { FactoryConfig, Plan } from "./types.ts"
 
 /** Plans whose latest passed readiness proof the process remembers; the oldest is dropped first. */
@@ -41,37 +42,38 @@ function readinessProofs(): Map<string, ReadinessProof> {
   return reloadSafeRegistry(READINESS_PROOFS_REGISTRY, () => new Map<string, ReadinessProof>())
 }
 
-/** The registry entry of one plan of one repository. */
-function proofEntry({ root, plan }: ReadinessInputs): string {
-  return JSON.stringify([resolve(root), plan.slug])
+interface ReadinessKey {
+  entry: string
+  digest: string
 }
 
-/** One digest of every input of a readiness proof, the host environment included. */
-function readinessDigest(inputs: ReadinessInputs): string {
-  const { plan, config, ref, approvalRef } = inputs
-  return sha256Hex(
-    JSON.stringify({ plan, config, ref, approvalRef, environment: sortedProcessEnvironment() }),
-  )
+/** Capture the proof's inputs before the first witness and check them again before acceptance. */
+async function readinessKey(inputs: ReadinessInputs): Promise<ReadinessKey> {
+  const { root, plan, config, ref, approvalRef } = inputs
+  const environment = await proofEnvironment(root, planCommands(plan, config), plan.toolchains)
+  return {
+    entry: JSON.stringify([resolve(root), plan.slug]),
+    digest: sha256Hex(JSON.stringify({ plan, config, ref, approvalRef, environment })),
+  }
 }
 
 /**
  * The evidence of the plan's latest passed readiness proof, when it was proved
  * on exactly these inputs; undefined when any of them differs or nothing passed.
  */
-function provenReadiness(inputs: ReadinessInputs): string[] | undefined {
-  const proof = readinessProofs().get(proofEntry(inputs))
-  if (proof?.digest !== readinessDigest(inputs)) {
+function provenReadiness({ entry, digest }: ReadinessKey): string[] | undefined {
+  const proof = readinessProofs().get(entry)
+  if (proof?.digest !== digest) {
     return undefined
   }
   return [...proof.evidence]
 }
 
 /** Remember a passed readiness proof as the plan's latest; only a pass is ever recorded. */
-function recordReadiness(inputs: ReadinessInputs, evidence: readonly string[]): void {
+function recordReadiness({ entry, digest }: ReadinessKey, evidence: readonly string[]): void {
   const proofs = readinessProofs()
-  const entry = proofEntry(inputs)
   proofs.delete(entry)
-  proofs.set(entry, { digest: readinessDigest(inputs), evidence: [...evidence] })
+  proofs.set(entry, { digest, evidence: [...evidence] })
   const [oldest] = proofs.keys()
   if (proofs.size > MAX_READINESS_PROOFS && oldest !== undefined) {
     proofs.delete(oldest)
@@ -79,4 +81,10 @@ function recordReadiness(inputs: ReadinessInputs, evidence: readonly string[]): 
 }
 
 export type { ReadinessInputs }
-export { MAX_READINESS_PROOFS, provenReadiness, READINESS_PROOFS_REGISTRY, recordReadiness }
+export {
+  MAX_READINESS_PROOFS,
+  provenReadiness,
+  READINESS_PROOFS_REGISTRY,
+  readinessKey,
+  recordReadiness,
+}

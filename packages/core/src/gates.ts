@@ -11,10 +11,11 @@ import { type GateResult, type GateRunOptions, gateCommandFailed } from "./gateR
 import { type GateCommandOptions, runGate } from "./gateRun.ts"
 import { journalTiming } from "./journal.ts"
 import { noop } from "./noop.ts"
-import { sweepInputReader } from "./proofDigest.ts"
+import { proofEnvironment, sweepInputReader } from "./proofDigest.ts"
 import { GLOB_METACHARACTER } from "./proofInputs.ts"
 import { recordRunWork } from "./runTiming.ts"
 import { findSequentially } from "./sequential.ts"
+import { sha256Hex } from "./sha256.ts"
 import type { FileObserver } from "./snapshotMeasurements.ts"
 import type { Gate } from "./types.ts"
 import { coordinatedPreparation, type PreparedProof } from "./verificationRegistry.ts"
@@ -126,7 +127,9 @@ async function runSetupCommands(
   const failure = await findSequentially(
     setupCommands,
     async (setup): Promise<GateResult | undefined> => {
-      const key = JSON.stringify(setup)
+      const setupKey = async () =>
+        sha256Hex(JSON.stringify([setup, await proofEnvironment(worktree, [setup])]))
+      const key = await setupKey()
       if (prepared.has(key)) {
         return
       }
@@ -145,6 +148,12 @@ async function runSetupCommands(
       }
       if (!execution.result.passed) {
         return { ...execution.result, preparation: true }
+      }
+      if ((await setupKey()) !== key) {
+        return failedExecution(
+          execution,
+          `Preparation '${setup.name}' changed the verification environment. Run it again.`,
+        ).result
       }
       if (options.readOnly) {
         snapshot = after.checkout
