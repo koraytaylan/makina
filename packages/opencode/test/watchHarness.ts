@@ -261,15 +261,12 @@ function heldRun(): {
 } {
   const ending = Promise.withResolvers<RunEnding>()
   let release: (() => Promise<void>) | undefined
-  ending.promise.then(
-    () => release?.(),
-    () => release?.(),
-  )
   return {
     start: async () => {
       const runLocks = new RunLocks()
       release = await acquireLock(root, RESULT_SLUG, { runLocks })
-      return { ...(await startedRun("started", ending.promise)), runLocks }
+      const settled = ending.promise.finally(release)
+      return { ...(await startedRun("started", settled)), runLocks }
     },
     ending,
     release: () => release?.() ?? Promise.resolve(),
