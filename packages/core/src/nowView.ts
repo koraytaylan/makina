@@ -18,7 +18,7 @@ import { itemDrafts } from "./nowViewItem.ts"
 import { isActiveWork, openReasons } from "./nowViewOpen.ts"
 import { quietSections } from "./nowViewQuiet.ts"
 import { runDraft } from "./nowViewRun.ts"
-import { oneLine } from "./nowViewText.ts"
+import { oneLine, workListingNote } from "./nowViewText.ts"
 import type { NowView } from "./nowViewTypes.ts"
 
 /** Queued work shares the working rail but follows all live work and reviews. */
@@ -103,7 +103,7 @@ function nowView(inputs: NowViewInputs, now: number): NowView {
   const shown = kept.slice(0, MAX_NOW_BLOCKS)
   const blocks = shown.map((draft) => draft.block)
   const slugs = new Set(drafts.flatMap((draft) => draft.slugs))
-  const items = inputs.work?.items.length
+  const items = inputs.work && inputs.work.items.length + inputs.work.more
   let hint = hintOf(state, blocks, watch)
   if (ctx.intakeQueueBlocked && state === "watching") {
     hint = "The watch's intake queue cannot be read in full."
@@ -114,7 +114,7 @@ function nowView(inputs: NowViewInputs, now: number): NowView {
     moreBlocks: kept.length - shown.length,
     quiet: quietSections(ctx, slugs, [...demoted]),
     ...(shown.length === 0 && { idle: idleOf(watch, inputs.auto) }),
-    hint: [inputs.work?.refresh, hint].filter(Boolean).join(" "),
+    hint: [workListingNote(inputs.work), inputs.work?.refresh, hint].filter(Boolean).join(" "),
     counts: {
       plans: inputs.plans.filter((plan) => plan.invalidRecord !== true).length,
       ...(items !== undefined && { items }),

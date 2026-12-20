@@ -2,6 +2,8 @@
 import { expect, test } from "bun:test"
 import { writeFile } from "node:fs/promises"
 import { join } from "node:path"
+import { WORK_FRESH_MS } from "../src/dashboardTracker.ts"
+import { loadDashboardWork } from "../src/dashboardWork.ts"
 import { MAX_SERVICE_PAGES } from "../src/httpClient.ts"
 import { intakeStep } from "../src/intake.ts"
 import { intakeDirectory, saveIntakeRecord } from "../src/intakeRecord.ts"
@@ -9,16 +11,20 @@ import { INTAKE_CURSOR } from "../src/intakeScan.ts"
 import { itemDigest } from "../src/intakeText.ts"
 import { MAX_GET_JQL_LENGTH } from "../src/jiraSearch.ts"
 import { noop } from "../src/noop.ts"
+import { nowView } from "../src/nowView.ts"
 import { forEachSequentially } from "../src/sequential.ts"
+import { githubSource } from "../src/sourceGithub.ts"
 import { gitlabSource } from "../src/sourceGitlab.ts"
 import { jiraSource } from "../src/sourceJira.ts"
 import type { SourceSettings } from "../src/types.ts"
 import { MAX_PAGE_TOKEN_CHARACTERS, type WorkSource } from "../src/workSource.ts"
 import { parsedLines } from "./configRefusal.ts"
+import { withFakeGithub } from "./fakeGithub.ts"
 import { withFakeGitlab } from "./fakeGitlab.ts"
 import { withFakeJira } from "./fakeJira.ts"
 import { jsonReply } from "./httpServer.ts"
 import { fakeReader, INTAKE_LIMITS, LABEL, TOKEN } from "./intakeFixture.ts"
+import { NOW, section, inputs as viewInputs } from "./nowViewFixture.ts"
 import { fixture, registerPlanningBranchFixtures } from "./planningBranchFixture.ts"
 import { JIRA_LIMITS, jiraOptions } from "./sourceJiraFixture.ts"
 
@@ -59,6 +65,52 @@ async function handledQueue(source: WorkSource, settings: SourceSettings, keys: 
   return { inputs, reader, cursor }
 }
 
+async function readPartialDashboard({ inputs, cursor }: Awaited<ReturnType<typeof handledQueue>>) {
+  const saved = await cursor.text()
+  const options = {
+    config: inputs.config,
+    tracker: Promise.resolve({
+      target: { ...inputs.source.target, location: inputs.source.name },
+      connect: () => Promise.resolve(inputs.source),
+    }),
+  }
+  const work = await loadDashboardWork(inputs.root, { ...options, now: NOW })
+  const now = nowView(viewInputs({ work, watch: { kind: "on" } }), NOW)
+  const later = { ...options, now: NOW + WORK_FRESH_MS }
+  const pending = await loadDashboardWork(inputs.root, { ...later, background: true })
+  const refreshed = await loadDashboardWork(inputs.root, later)
+  return {
+    later,
+    observed: {
+      nextPage: work?.nextPage,
+      more: work?.more,
+      error: work?.error,
+      items: work?.items.length,
+      allBlocked: work?.items.every((item) => item.state === "blocked"),
+      hint: now.hint,
+      next: section(now, "next"),
+      pendingPage: pending?.nextPage,
+      refreshing: pending?.refresh !== undefined,
+      refreshedPage: refreshed?.nextPage,
+      cursorUnchanged: (await cursor.text()) === saved,
+    },
+  }
+}
+
+const PARTIAL_DASHBOARD = {
+  nextPage: NEXT_PAGE,
+  more: 0,
+  error: undefined,
+  items: HANDLED,
+  allBlocked: true,
+  hint: expect.stringContaining(`Page ${NEXT_PAGE} and later`),
+  next: undefined,
+  pendingPage: NEXT_PAGE,
+  refreshing: true,
+  refreshedPage: NEXT_PAGE,
+  cursorUnchanged: true,
+}
+
 test("GitLab resumes after handled issues across restarts and named lookups, then wraps", async () => {
   await withFakeGitlab(
     { project: "group/widgets", token: TOKEN, pageSize: PAGE_SIZE },
@@ -72,6 +124,9 @@ test("GitLab resumes after handled issues across restarts and named lookups, the
       expect(await intakeStep(inputs)).toEqual({ kind: "scanning", page: NEXT_PAGE })
       expect(gitlab.requests).toHaveLength(MAX_SERVICE_PAGES)
       const saved = await cursor.text()
+      expect((await readPartialDashboard({ inputs, reader, cursor })).observed).toEqual(
+        PARTIAL_DASHBOARD,
+      )
       expect(await intakeStep({ ...inputs, only: "9999" })).toEqual({ kind: "idle" })
       const byTitle = gitlabSource(
         gitlab.connection,
@@ -128,6 +183,9 @@ test.each([
       expect(jira.calls()).toHaveLength(MAX_SERVICE_PAGES)
       const saved = await cursor.text()
       expect(saved).not.toContain(TOKEN)
+      expect((await readPartialDashboard({ inputs, reader, cursor })).observed).toEqual(
+        PARTIAL_DASHBOARD,
+      )
       expect(await intakeStep({ ...inputs, only: "ABC-9999" })).toEqual({ kind: "idle" })
       const restarted = { ...inputs, source: source() }
       const invalid = {
@@ -158,6 +216,31 @@ test.each([
     })
   },
 )
+
+test("GitHub's dashboard says that its bounded listing leaves the next page unchecked without moving the watch's cursor", async () => {
+  await withFakeGithub(
+    { repository: "group/widgets", token: TOKEN, pageSize: PAGE_SIZE },
+    async (github) => {
+      const settings: SourceSettings = { kind: "github", approve: "manual", labels: [LABEL] }
+      const add = (title: string) => String(github.addIssue({ title, labels: [LABEL] }))
+      const keys = Array.from({ length: HANDLED }, () => add("Handled"))
+      const fresh = github.addIssue({ title: "Fresh", labels: [LABEL] })
+      const source = githubSource(github.connection, settings, INTAKE_LIMITS)
+      const queue = await handledQueue(source, settings, keys)
+      expect(await intakeStep(queue.inputs)).toEqual({ kind: "scanning", page: NEXT_PAGE })
+      const { later, observed } = await readPartialDashboard(queue)
+      expect(observed).toEqual(PARTIAL_DASHBOARD)
+      github.closeIssue(fresh)
+      const complete = await loadDashboardWork(queue.inputs.root, {
+        ...later,
+        now: later.now + WORK_FRESH_MS,
+      })
+      expect(complete?.nextPage).toBeUndefined()
+      expect(complete?.error).toBeUndefined()
+      expect(complete?.items).toHaveLength(HANDLED)
+    },
+  )
+})
 
 test.each([
   ["cloud", HANDLED],

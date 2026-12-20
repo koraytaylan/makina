@@ -13,17 +13,13 @@ import { printableStart } from "@makina/core/excerpt.ts"
 import { reloadSafeRegistry } from "@makina/core/hostRegistry.ts"
 import { nowView } from "@makina/core/nowView.ts"
 import { MAX_NOW_URL_CHARACTERS } from "@makina/core/nowViewBounds.ts"
-import type { NowViewInputs } from "@makina/core/nowViewInputs.ts"
 import { loadNowViewInputs } from "@makina/core/nowViewLoad.ts"
-import { itemLabel } from "@makina/core/nowViewText.ts"
 import type { NowView } from "@makina/core/nowViewTypes.ts"
 import { sha256Hex } from "@makina/core/sha256.ts"
 import { MAX_COMMAND_TEXT_CHARS } from "./bridgeProtocol.ts"
 import { PANE_DIGEST_CHARACTERS } from "./paneFields.ts"
 import {
   encodePaneNowPage,
-  MAX_PANE_QUEUE_ITEMS,
-  MAX_PANE_QUEUE_LEFT,
   type PaneNowFragment,
   type PaneNowHead,
   type PaneQueueHead,
@@ -31,6 +27,7 @@ import {
   parsePaneNowRequest,
 } from "./paneNowModel.ts"
 import { PANE_NOW_TEXT_CHARACTERS } from "./paneNowShapes.ts"
+import { queueOf } from "./paneQueue.ts"
 import { recordRedrawPace, redrawPaceOf } from "./redrawPace.ts"
 import { replyPageEnd } from "./replyPage.ts"
 import { boardAgentOf, boardStageRecord } from "./runBoard.ts"
@@ -56,9 +53,6 @@ const TEXT_LIMITS = [
   SHORT_TEXT_CHARACTERS,
   SHORTEST_TEXT_CHARACTERS,
 ] as const
-
-/** The colon and blank a selection that is empty leaves at the end of the tracker's heading. */
-const TRAILING_COLON = /: $/u
 
 interface PaneNowKept {
   digest: string
@@ -153,71 +147,6 @@ function viewFragments(view: NowView, agentOf: (plan: string, task: string) => s
   return fragments
 }
 
-/** The line of one sub-item an item's work left out: its key and title, and why. */
-function leftLine(key: string, title: string | undefined, reason: string | undefined): string {
-  let label = itemLabel(key)
-  if (title !== undefined && title !== "") {
-    label = `${label} ${title}`
-  }
-  return `${label}: ${reason ?? "left out of the work"}`
-}
-
-/** The left-out lines of one item's record: each sub-item with its reason, the rest counted. */
-function leftLines(inputs: NowViewInputs, key: string): string[] {
-  const record = inputs.intake.find((entry) => entry.key === key)
-  const kept = new Map((record?.leftReasons ?? []).map((entry) => [entry.key, entry]))
-  const lines = (record?.left ?? []).map((left) =>
-    leftLine(left, kept.get(left)?.title, kept.get(left)?.reason),
-  )
-  if (lines.length <= MAX_PANE_QUEUE_LEFT) {
-    return lines
-  }
-  const shown = lines.slice(0, MAX_PANE_QUEUE_LEFT - 1)
-  return [...shown, `+${lines.length - shown.length} more left out`]
-}
-
-/** The tracker's heading: its service and the work the settings select, empty when the plans are the source. */
-function queueTitle(inputs: NowViewInputs): string {
-  const { work } = inputs
-  if (work === undefined) {
-    return ""
-  }
-  return `${work.service}: ${work.selection}`.replace(TRAILING_COLON, "")
-}
-
-/** What the Queue tab says besides its items: a pending refresh, a failure or an empty list. */
-function queueNote(inputs: NowViewInputs): string | undefined {
-  const { work } = inputs
-  if (work === undefined) {
-    return undefined
-  }
-  if (work.error !== undefined) {
-    return `Cannot read ${work.service} in full: ${work.error}`
-  }
-  if (work.items.length === 0 && work.refresh === undefined) {
-    return `No open ${work.service} items match the settings.`
-  }
-  return work.refresh
-}
-
-/** The Queue tab: its head and one item for each open item of the tracker, up to the bound. */
-function queueOf(inputs: NowViewInputs): { head: PaneQueueHead; items: PaneQueueItem[] } {
-  const { work } = inputs
-  const listed = work?.items.slice(0, MAX_PANE_QUEUE_ITEMS) ?? []
-  const note = queueNote(inputs)
-  const more = (work?.more ?? 0) + Math.max(0, (work?.items.length ?? 0) - listed.length)
-  return {
-    head: { title: queueTitle(inputs), more, ...(note !== undefined && { note }) },
-    items: listed.map((item) => ({
-      key: item.key,
-      state: item.state,
-      title: item.title,
-      ...(item.cause !== undefined && { cause: item.cause }),
-      left: leftLines(inputs, item.key),
-    })),
-  }
-}
-
 /** The head's body: everything of the view the fragments do not carry. */
 function headBody(view: NowView, queue: PaneQueueHead): HeadBody {
   const { state, moreBlocks, hint, counts, band, watch, idle, failures, opens, auto } = view
@@ -310,4 +239,4 @@ async function loadPaneNow(
   return { head: parts.head, plans: inputs.plans }
 }
 
-export { cutText, loadPaneNow, paneNowParts, paneNowReply, panePlanPoll, queueOf, rememberPaneNow }
+export { cutText, loadPaneNow, paneNowParts, paneNowReply, panePlanPoll, rememberPaneNow }

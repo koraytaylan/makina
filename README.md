@@ -2057,6 +2057,13 @@ bare `/makina-implement` that starts nothing, the watch's wait and
 leaves out. A bare `/makina-implement` whose settings cannot be read is
 refused, since its plan filter cannot be read.
 
+The dashboards check the first 10 pages of GitHub, GitLab and Jira
+independently of the watch. If more pages remain, they name the first
+unchecked page. Counts then cover only listed items and saved records.
+Claude Code marks that queue with a `+`. The watch can find additional
+work beyond those pages. Opening the dashboard never moves the watch's
+position.
+
 The watch reads up to 10 pages per look on GitHub, GitLab and Jira.
 If those pages contain nothing it can take and more remain, the Now view
 and `/makina-watch status` show the next page. The watch continues there

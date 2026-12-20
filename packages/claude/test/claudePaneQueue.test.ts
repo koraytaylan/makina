@@ -1,16 +1,21 @@
 /** The Queue tab: the tracker's items as the engine cuts them for the wire, and as the pane draws them. */
 import { expect, test } from "bun:test"
 import type { DashboardWork } from "@makina/core/dashboardWork.ts"
+import { MAX_SERVICE_PAGES } from "@makina/core/httpClient.ts"
 import { nowView } from "@makina/core/nowView.ts"
 import { inputs, NOW, record } from "@makina/core/test/nowViewFixture.ts"
+import { required } from "@makina/core/test/required.ts"
 import { MAX_COMMAND_TEXT_CHARS } from "../src/bridgeProtocol.ts"
-import { paneNowParts, queueOf } from "../src/paneNow.ts"
+import { dashboardPaneTree } from "../src/dashboardPaneView.tsx"
+import { paneNowParts } from "../src/paneNow.ts"
 import { assemblePaneNow } from "../src/paneNowAssemble.ts"
 import {
   encodePaneNowHead,
   MAX_PANE_QUEUE_ITEMS,
   MAX_PANE_QUEUE_LEFT,
+  parsePaneNowHead,
 } from "../src/paneNowModel.ts"
+import { queueOf } from "../src/paneQueue.ts"
 import { queueNodes } from "../src/paneQueueView.tsx"
 import { LAYOUT_ELEMENTS, layoutLines, viewOf } from "./claudePaneNowLayout.ts"
 
@@ -68,6 +73,29 @@ test("a tracker that cannot be read, or selects nothing, says so in the Queue's 
   expect(failed.note).toBe("Cannot read Jira in full: the service answered 503")
   const empty = queueOf(inputs({ work: jiraWork([]) })).head
   expect(empty.note).toBe("No open Jira items match the settings.")
+})
+
+test("a capped listing carries the next unchecked page across the pane wire and qualifies the empty queue count", () => {
+  const nextPage = MAX_SERVICE_PAGES + 1
+  const work = { ...jiraWork([]), nextPage }
+  const data = inputs({ work })
+  const parts = paneNowParts(nowView(data, NOW), queueOf(data), () => undefined)
+  const head = parsePaneNowHead(JSON.parse(encodePaneNowHead(parts.head)))
+  expect(head?.queue.nextPage).toBe(nextPage)
+  expect(
+    parsePaneNowHead({ ...parts.head, queue: { ...parts.head.queue, nextPage: -1 } }),
+  ).toBeUndefined()
+  const pane = required(assemblePaneNow(parts.head, parts.fragments), "partial queue pane")
+  const tree = dashboardPaneTree(
+    LAYOUT_ELEMENTS,
+    { now: pane, plans: { total: 0, digest: "0", rows: [] } },
+    { frame: 0, columns: COLUMNS },
+  )
+  expect(layoutLines(tree, COLUMNS).join("\n")).toContain("Queue 0+")
+  const lines = layoutLines(queueNodes(LAYOUT_ELEMENTS, pane.queue, COLUMNS), COLUMNS)
+  expect(lines).toContain('JIRA: JIRA ITEMS THE FILTER "PROJECT = ABC" ADMITS (KNOWN) 0')
+  expect(lines).toContain(`Page ${nextPage} and later are unchecked. Counts are incomplete.`)
+  expect(lines.join("\n")).not.toContain("No open Jira items match")
 })
 
 test("items past the list's cap are counted as more, with the tracker's own count added", () => {

@@ -59,6 +59,8 @@ interface DashboardWork {
   readonly available?: { readonly items: readonly DashboardWorkItem[]; readonly more: number }
   /** How many items the list leaves out. */
   readonly more: number
+  /** The first tracker page beyond this dashboard's bounded listing. Counts cover known items only. */
+  readonly nextPage?: number
   /** Present while the interactive view shows local records and any previous tracker items. */
   readonly refresh?: string
   /** Why the tracker or the records could not be read in full, which never quotes a token. */
@@ -254,6 +256,7 @@ async function loadDashboardWork(
       }),
     items: merged.slice(0, MAX_WORK_ITEMS),
     more: Math.max(0, merged.length - MAX_WORK_ITEMS),
+    ...(look.nextPage !== undefined && { nextPage: look.nextPage }),
     ...(errors.length > 0 && { error: errors.join("; ") }),
     ...(taken.error !== undefined && { intakeError: taken.error }),
   }

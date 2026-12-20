@@ -6,6 +6,7 @@
 
 import { countOf } from "@makina/core/countText.ts"
 import type { DashboardWork } from "@makina/core/dashboardWork.ts"
+import { workListingNote } from "@makina/core/nowViewText.ts"
 
 /** The characters markdown reads as syntax, which a tracker's text must not carry into the page. */
 const MARKDOWN_SYNTAX = /[\\`*_{}[\]()#+\-.!|<>~&]/gu
@@ -26,7 +27,11 @@ function workHeaderNote(work?: DashboardWork): string {
   if (work.error !== undefined && work.items.length === 0) {
     return `${work.service}: unreadable`
   }
-  return `${work.service}: ${countOf(work.items.length + work.more, "item")}`
+  let noun = "item"
+  if (work.nextPage !== undefined) {
+    noun = "known item"
+  }
+  return `${work.service}: ${countOf(work.items.length + work.more, noun)}`
 }
 
 /** One item's bullet: its key and where makina has it, its title, and the cause of a block or failed close. */
@@ -55,12 +60,19 @@ function workMarkdown(work?: DashboardWork): string {
       `**Cannot read ${plainMarkdown(work.service)} in full:** ${plainMarkdown(work.error)}`,
     )
   }
-  if (work.items.length === 0 && work.error === undefined && work.refresh === undefined) {
+  const partial = workListingNote(work)
+  if (partial !== undefined) {
+    lines.push(plainMarkdown(partial))
+  } else if (work.items.length === 0 && work.error === undefined && work.refresh === undefined) {
     lines.push("No open items match the settings.")
   }
   lines.push(...work.items.map(itemLine))
   if (work.more > 0) {
-    lines.push(`+${work.more} more in ${plainMarkdown(work.service)}`)
+    let more = `+${work.more} more`
+    if (partial !== undefined) {
+      more += " known"
+    }
+    lines.push(`${more} in ${plainMarkdown(work.service)}`)
   }
   return lines.join("\n\n")
 }

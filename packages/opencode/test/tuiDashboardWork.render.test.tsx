@@ -1,6 +1,7 @@
 /** The tracker's work on the OpenCode dashboard: a header note, a page the `w` key opens, and the tracker's text kept inert. */
 import { afterEach, expect, spyOn, test } from "bun:test"
 import type { DashboardWork } from "@makina/core/dashboardWork.ts"
+import { MAX_SERVICE_PAGES } from "@makina/core/httpClient.ts"
 import { workHeaderNote, workMarkdown } from "../src/tuiDashboardWork.ts"
 import {
   disposeDashboardHarness,
@@ -75,6 +76,17 @@ test("a tracker that cannot be read is said in the header and the page, and the 
   expect(workHeaderNote(undefined)).toBe("")
   expect(workMarkdown(undefined)).toContain("approved plans")
   expect(workMarkdown({ ...WORK, items: [], more: 0 })).toContain("No open items match")
+})
+
+test("a capped tracker listing identifies the next unchecked page and qualifies its count, even when no items are listed", () => {
+  const nextPage = MAX_SERVICE_PAGES + 1
+  const partial = { ...WORK, nextPage }
+  expect(workHeaderNote(partial)).toBe("Jira: 4 known items")
+  expect(workMarkdown(partial)).toContain("+1 more known in Jira")
+  const empty = { ...partial, items: [], more: 0 }
+  expect(workHeaderNote(empty)).toBe("Jira: 0 known items")
+  expect(workMarkdown(empty)).toContain(`Page ${nextPage} and later are unchecked`)
+  expect(workMarkdown(empty)).not.toContain("No open items match")
 })
 
 test("toggling w hides plan scope and timeline details while tracker work is displayed", async () => {

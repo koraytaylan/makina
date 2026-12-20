@@ -1,4 +1,5 @@
 /** The small text helpers the Now view's modules share: bounded one-line text, clocks and names. */
+import type { DashboardWork } from "./dashboardWork.ts"
 import { printableStart } from "./excerpt.ts"
 import type { IntakeSourceKind } from "./intakeRecordShape.ts"
 import { formatTokenCount, type TokenTotals, totalTokens } from "./tokenUsage.ts"
@@ -106,6 +107,14 @@ function dotted(parts: readonly (string | undefined)[]): string {
   return parts.filter((part) => part !== undefined && part !== "").join(" · ")
 }
 
+/** The notice shared by views when the bounded tracker listing cannot establish total counts. */
+function workListingNote(work?: DashboardWork): string | undefined {
+  if (work?.nextPage !== undefined) {
+    return `Page ${work.nextPage} and later are unchecked. Counts are incomplete.`
+  }
+  return undefined
+}
+
 export {
   ageOfMs,
   ageText,
@@ -118,4 +127,5 @@ export {
   oneLine,
   SOURCE_LABELS,
   tokensText,
+  workListingNote,
 }

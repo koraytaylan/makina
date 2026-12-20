@@ -86,7 +86,11 @@ function fixedTabs(now: PaneNow): PaneDetailTab[] {
     { key: PANE_PLANS_TAB, label: `Plans ${counts.plans}`, closable: false },
   ]
   if (counts.items !== undefined) {
-    tabs.push({ key: PANE_QUEUE_TAB, label: `Queue ${counts.items}`, closable: false })
+    let label = `Queue ${counts.items}`
+    if (now.queue.nextPage !== undefined) {
+      label += "+"
+    }
+    tabs.push({ key: PANE_QUEUE_TAB, label, closable: false })
   }
   return tabs
 }

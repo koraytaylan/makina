@@ -19,7 +19,12 @@ import type {
   NowState,
   NowWatch,
 } from "../../core/src/nowViewTypes.ts"
-import { hasExactKeys, isNonNegativeSafeInteger, isPlainRecord } from "../../core/src/record.ts"
+import {
+  hasExactKeys,
+  isNonNegativeSafeInteger,
+  isPlainRecord,
+  isPositiveSafeInteger,
+} from "../../core/src/record.ts"
 import { hasOnlyKeys, isPaneDigest } from "./paneFields.ts"
 import {
   isNowState,
@@ -64,6 +69,7 @@ interface PaneQueueItem {
 interface PaneQueueHead {
   readonly title: string
   readonly more: number
+  readonly nextPage?: number
   readonly note?: string
 }
 
@@ -125,6 +131,7 @@ const COUNTS_SHAPE: Shape<NowCounts> = { plans: required(isCount), items: option
 const QUEUE_HEAD_SHAPE: Shape<PaneQueueHead> = {
   title: required(text),
   more: required(isCount),
+  nextPage: optional(isPositiveSafeInteger),
   note: optional(text),
 }
 const QUEUE_ITEM_SHAPE: Shape<PaneQueueItem> = {

@@ -7,7 +7,7 @@ import { journalFailure } from "./journal.ts"
 import type { ResolvedTracker, ServiceInputs } from "./services.ts"
 import { sha256Hex } from "./sha256.ts"
 import type { FactoryConfig } from "./types.ts"
-import type { WorkItem } from "./workSource.ts"
+import type { WorkItem, WorkItemScan } from "./workSource.ts"
 
 /** How long a look at the tracker is reused. */
 const WORK_FRESH_MS = 30_000
@@ -22,6 +22,7 @@ interface TrackerOptions {
 /** What one look at the tracker found: its open items, or why it could not be read. */
 interface TrackerLook {
   readonly items: readonly Pick<WorkItem, "key" | "title" | "url">[]
+  readonly nextPage?: number
   readonly refreshing?: true
   readonly error?: string
 }
@@ -72,8 +73,10 @@ function lookKey(root: string, config: FactoryConfig, tracker: string): string {
 async function lookAtTracker(tracker: ResolvedTracker): Promise<TrackerLook> {
   try {
     const source = await tracker.connect()
+    const scan: WorkItemScan = { firstPage: 1 }
     const items = await source.items(AbortSignal.timeout(WORK_LOOK_TIMEOUT_MS), {
       includeParts: false,
+      scan,
     })
     return {
       items: items.map(({ key, title, url }) => ({
@@ -81,6 +84,7 @@ async function lookAtTracker(tracker: ResolvedTracker): Promise<TrackerLook> {
         title: printableExcerpt(title, MAX_WORK_TITLE_CHARACTERS),
         url,
       })),
+      ...(scan.nextPage !== undefined && { nextPage: scan.nextPage }),
     }
   } catch (error) {
     return { items: [], error: refusalReason(errorMessage(error)) }
@@ -132,7 +136,12 @@ function trackerLook(
     running.set(key, pending)
   }
   if (background) {
-    return Promise.resolve({ items: known?.look.items ?? [], refreshing: true })
+    const nextPage = known?.look.nextPage
+    return Promise.resolve({
+      items: known?.look.items ?? [],
+      ...(nextPage !== undefined && { nextPage }),
+      refreshing: true,
+    })
   }
   return pending
 }

@@ -15,7 +15,7 @@ import {
 import { runHostCommand } from "@makina/claude/commands.ts"
 import { dashboardSummaryPages } from "@makina/claude/dashboardSummary.ts"
 import { bindDirectWorkflows } from "@makina/claude/directBinding.ts"
-import { queueOf } from "@makina/claude/paneNow.ts"
+import { queueOf } from "@makina/claude/paneQueue.ts"
 import { nowBandEnvelope } from "@makina/claude/progressBand.ts"
 import { BASH_TIMEOUT, ROLE_BASH_TIMEOUT_MS, RUN_IN_BACKGROUND } from "@makina/claude/roleHook.ts"
 import { RETIRED_ROLE_MESSAGE } from "@makina/claude/settingsCommands.ts"
@@ -68,9 +68,11 @@ import { implementingArchitectRules } from "@makina/core/factoryRoles.ts"
 import { pathPresent } from "@makina/core/fsPath.ts"
 import { gitOk } from "@makina/core/git.ts"
 import { branchExists } from "@makina/core/gitRepository.ts"
+import { MAX_SERVICE_PAGES } from "@makina/core/httpClient.ts"
 import { ROLE_LABELS } from "@makina/core/modelPicker.ts"
 import { noop } from "@makina/core/noop.ts"
 import { nowView } from "@makina/core/nowView.ts"
+import { workListingNote } from "@makina/core/nowViewText.ts"
 import { Planning } from "@makina/core/planning.ts"
 import { startMakina } from "@makina/core/plugin.ts"
 import { confinedCommand } from "@makina/core/roleConfinement.ts"
@@ -712,4 +714,21 @@ test("a failed read survives an empty checkout in the Now view and the Claude te
   const view = nowView(inputs({ failures: [cause] }), NOW)
   expect(view.failures).toContain(cause)
   expect(dashboardSummaryPages([], undefined, view)[0]).toContain(cause)
+})
+
+test("both dashboards report the first unchecked tracker page instead of an empty queue", () => {
+  const nextPage = MAX_SERVICE_PAGES + 1
+  const work = { service: "Jira", selection: "project = ABC", items: [], more: 0, nextPage }
+  const state = inputs({ work })
+  const note = workListingNote(work)
+  expect(note).toContain(String(nextPage))
+  expect(queueOf(state).head).toMatchObject({ note, nextPage })
+  expect(nowView(state, NOW).hint).toContain(String(nextPage))
+  for (const text of [
+    workMarkdown(work),
+    ...dashboardSummaryPages([], work, nowView(state, NOW)),
+  ]) {
+    expect(text).toContain(`Page ${nextPage}`)
+    expect(text).not.toContain("No open")
+  }
 })

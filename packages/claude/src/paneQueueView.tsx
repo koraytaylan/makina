@@ -62,13 +62,19 @@ function itemRow(elements: ModElements, item: PaneQueueItem, columns: number): M
 /** The Queue tab's nodes: the tracker's heading over its items, then the note and the count left out. */
 function queueNodes(elements: ModElements, queue: PaneQueue, columns: number): ModNode[] {
   const rows = queue.items.map((item) => itemRow(elements, item, columns))
+  let title = queue.title.toUpperCase()
+  let more = `+${queue.more} more`
+  if (queue.nextPage !== undefined) {
+    title += " (KNOWN)"
+    more += " known"
+  }
   if (queue.more > 0) {
-    rows.push(dimLine(elements, `+${queue.more} more`))
+    rows.push(dimLine(elements, more))
   }
   if (queue.note !== undefined) {
     rows.push(dimLine(elements, truncate(queue.note, columns)))
   }
-  return [sectionBox(elements, queue.title.toUpperCase(), queue.items.length + queue.more, rows)]
+  return [sectionBox(elements, title, queue.items.length + queue.more, rows)]
 }
 
 export { queueNodes }
