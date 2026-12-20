@@ -194,7 +194,7 @@ async function verifySweepInputs(
       let current: string
       if (gate.inputs) {
         change = "Declared verification inputs changed during the gate sweep"
-        current = await read(gate)
+        current = (await read(gate)).digest
       } else {
         // The checkout guard checks the tree separately. Re-key its baseline with the current tools.
         current = (await proofRead(gate, worktree, signal, initialSnapshot)).digest

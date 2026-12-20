@@ -3,6 +3,7 @@ import { errorMessage } from "./errorMessage.ts"
 import { failedExecution, failureFingerprint, type GateExecution } from "./gateFingerprint.ts"
 import type { GateResult, GateWaitDeadline } from "./gateResult.ts"
 import { reportGateWait } from "./gateSlots.ts"
+import { journalEvent } from "./journal.ts"
 import {
   acceptableKeys,
   cachedProof,
@@ -104,7 +105,7 @@ interface ProofLookup {
 async function reusableProof(
   gate: Gate,
   directory: string,
-  options: ProofOptions & { readInputs?: (gate: Gate) => Promise<string> } = {},
+  options: ProofOptions & { readInputs?: (gate: Gate) => Promise<ProofRead> } = {},
 ): Promise<ProofLookup> {
   const { signal, checked = false, precomputedSnapshot } = options
   signal?.throwIfAborted()
@@ -114,12 +115,15 @@ async function reusableProof(
   let read: ProofRead
   try {
     if (gate.inputs && options.readInputs) {
-      read = { digest: await options.readInputs(gate) }
+      read = await options.readInputs(gate)
     } else {
       read = await proofRead(gate, directory, signal, precomputedSnapshot)
     }
   } catch {
     signal?.throwIfAborted()
+    return {}
+  }
+  if (read.bypass) {
     return {}
   }
   const { digest, snapshot } = read
@@ -168,6 +172,7 @@ async function verifiedGate(
       return unkeyableInputs(error)
     }
     // Undeclared inputs key on the checkout itself; one it cannot snapshot simply executes.
+    reportBypass(directory, gate, "checkout could not be keyed")
     return (await execute({ read })).result
   }
   const { digest, snapshot: before } = keyed
@@ -177,7 +182,8 @@ async function verifiedGate(
   const observed = { digest, signal, onAfterSnapshot, afterInputs }
   const run = (cacheKey?: string) =>
     executeVerified(gate, directory, command, { ...observed, key: cacheKey })
-  if (proof.bypassCache || !proofPrograms([gate]).complete) {
+  if (proof.bypassCache || keyed.bypass) {
+    reportBypass(directory, gate, keyed.bypass ?? "fresh proof requested")
     return run()
   }
   const prefix = proofPrefix(gate, directory)
@@ -190,9 +196,8 @@ async function verifiedGate(
   // Callers wait for existing work, but never cancel another caller's proof.
   const pending = state.pending.get(key)
   if (pending) {
-    return (
-      (await adoptedFailure(key, pending, proof)) ?? verifiedGate(gate, directory, execute, proof)
-    )
+    const failed = await adoptedFailure(key, pending, proof)
+    return failed ?? verifiedGate(gate, directory, execute, proof)
   }
   // Another mode's failure is judged by different rules, so it is never adopted; only
   // its success is reused, through the cache, when the mode is acceptable.
@@ -203,8 +208,16 @@ async function verifiedGate(
     return verifiedGate(gate, directory, execute, proof)
   }
   // Nothing waited since the digest's read, so execution may take its snapshot as the checkout before it.
-  const running = run(key)
-  proofDeadlines().set(running, proof.deadline ?? (() => 0))
+  return publishProof(key, run(key), proof.deadline)
+}
+
+async function publishProof(
+  key: string,
+  running: Promise<GateResult>,
+  deadline?: GateWaitDeadline,
+) {
+  const state = verificationRegistry()
+  proofDeadlines().set(running, deadline ?? (() => 0))
   state.pending.set(key, running)
   try {
     return await running
@@ -214,6 +227,10 @@ async function verifiedGate(
       state.pending.delete(key)
     }
   }
+}
+
+function reportBypass(directory: string, gate: Gate, reason: string): void {
+  journalEvent("proof.bypass", { directory, gate: gate.name, reason })
 }
 
 /** Use the caller's digest when supplied, or read proof inputs with any known checkout snapshot. */

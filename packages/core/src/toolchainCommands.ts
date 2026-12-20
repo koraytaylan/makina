@@ -97,9 +97,11 @@ const CHANGES_PATH = /^(?:PATH\+?=|PATH$)/u
 const EXPANSION = /[$`*?[{}]/u
 const HOME_PREFIX = /^\$HOME\//u
 const SHELL_PROGRAM = /^(?:\/bin\/)?(?:ba|da|z)?sh$/u
+const CHECKOUT_PROGRAM = /^(?:\.\/|\w[\w.+-]*\/)(?:\w[\w.+-]*\/)*\w[\w.+-]*$/u
+const DIRECTORY_COMMANDS = new Set(["cd", "pushd", "popd", "builtin", "trap"])
 
 /** Follow simple wrappers, keeping their own program names for proof keys. */
-function invocation(words: string[], proof: boolean, programs: string[]): boolean {
+function invocation(words: string[], programs: string[], scripts?: string[]): boolean {
   let wrapped = false
   let complete = true
   const target = words.find((word) => {
@@ -109,7 +111,7 @@ function invocation(words: string[], proof: boolean, programs: string[]): boolea
     const program = unquote(word)
     if (COMMAND_PREFIXES.has(programName(program))) {
       wrapped = true
-      if (proof) {
+      if (scripts) {
         programs.push(program)
       }
       return false
@@ -128,10 +130,14 @@ function invocation(words: string[], proof: boolean, programs: string[]): boolea
   if (NON_COMMANDS.has(target) || (!wrapped && SHELL_WORDS.has(program))) {
     return complete
   }
+  if (scripts && CHECKOUT_PROGRAM.test(program)) {
+    scripts.push(program)
+    return complete
+  }
   if (!TOOLCHAIN_NAME.test(name)) {
     return false
   }
-  if (proof || !SHELL_WORDS.has(name)) {
+  if (scripts || !SHELL_WORDS.has(name)) {
     programs.push(program)
   }
   return (
@@ -155,15 +161,26 @@ function indirectWord(word: string): boolean {
 /** Unknown executables rule out reuse, but known ones still participate in drift checks. */
 function inspectCommand(command: string, proof: boolean) {
   const programs: string[] = []
+  let scripts: string[] | undefined
+  if (proof) {
+    scripts = []
+  }
   const parts = commandParts(command)
   let { complete } = parts
   for (const words of parts.commands) {
-    const known = invocation(words, proof, programs)
+    const known = invocation(words, programs, scripts)
     if (!known || words.some(indirectWord)) {
       complete = false
     }
   }
-  return { programs, complete }
+  if (
+    scripts &&
+    scripts.length > 0 &&
+    parts.commands.some((words) => words.some((word) => DIRECTORY_COMMANDS.has(unquote(word))))
+  ) {
+    complete = false
+  }
+  return { programs, complete, scripts: scripts ?? [] }
 }
 
 /** A check's toolchain names and paths, excluding shell builtins and checkout-relative scripts. */
@@ -177,6 +194,7 @@ function proofPrograms(gates: Gate[]) {
   const readings = commands.map(({ command }) => inspectCommand(command, true))
   return {
     names: readings.flatMap(({ programs }) => programs),
+    scripts: readings.flatMap(({ scripts }) => scripts),
     complete: readings.every((reading) => reading.complete),
   }
 }

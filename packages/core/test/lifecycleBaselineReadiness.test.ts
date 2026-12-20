@@ -1,5 +1,6 @@
 import { afterEach, expect, setDefaultTimeout, test } from "bun:test"
 import { writeFile } from "node:fs/promises"
+import { join } from "node:path"
 import { parseFactoryConfig } from "../src/config.ts"
 import { executionBaselineIssues } from "../src/executionBaseline.ts"
 import { executionIssue } from "../src/executionContract.ts"
@@ -8,7 +9,7 @@ import { parseExecutionChecks } from "../src/executionParse.ts"
 import { runExecutionChecks } from "../src/executionWitness.ts"
 import { revParse } from "../src/gitRepository.ts"
 import { readinessKey } from "../src/readinessProof.ts"
-import { removeFixtures } from "./execution.ts"
+import { EXECUTABLE_MODE, removeFixtures } from "./execution.ts"
 import {
   fixture,
   LIFECYCLE_TEST_TIMEOUT_MS,
@@ -26,8 +27,18 @@ async function readinessFixture() {
   const { root, plan } = await fixture()
   const ref = await revParse(root, "HEAD")
   const config = parseFactoryConfig("")
-  return { plan, key: () => readinessKey({ root, plan, ref, approvalRef: ref, config }) }
+  return { root, plan, key: () => readinessKey({ root, plan, ref, approvalRef: ref, config }) }
 }
+
+test("a readiness witness cannot key a checkout script from the working tree", async () => {
+  const { root, plan, key } = await readinessFixture()
+  const route = required(plan.executionChecks?.[0], "bootstrap route")
+  route.command = "./check.sh"
+  const before = await key()
+  expect(before.reusable).toBe(false)
+  await writeFile(join(root, "check.sh"), "#!/bin/sh\nexit 0\n", { mode: EXECUTABLE_MODE })
+  expect(await key()).toEqual(before)
+})
 
 test("an acceptance-only command stays in the plan digest but its executable does not", async () => {
   const { plan, key } = await readinessFixture()

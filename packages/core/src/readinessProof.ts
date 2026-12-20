@@ -12,7 +12,6 @@ import { reloadSafeRegistry } from "./hostRegistry.ts"
 import { preflightChecks } from "./planChecks.ts"
 import { proofEnvironment } from "./proofDigest.ts"
 import { sha256Hex } from "./sha256.ts"
-import { proofPrograms } from "./toolchainCommands.ts"
 import type { FactoryConfig, Plan } from "./types.ts"
 
 /** Plans whose latest passed readiness proof the process remembers; the oldest is dropped first. */
@@ -61,9 +60,9 @@ async function readinessKey(inputs: ReadinessInputs): Promise<ReadinessKey> {
       check,
     ]),
   ]
-  const environment = await proofEnvironment(root, commands, plan.toolchains)
+  const environment = await proofEnvironment(root, commands, { toolchains: plan.toolchains })
   return {
-    reusable: proofPrograms(commands).complete,
+    reusable: !environment.bypass,
     entry: JSON.stringify([resolve(root), plan.slug]),
     digest: sha256Hex(JSON.stringify({ plan, config, ref, approvalRef, environment })),
   }

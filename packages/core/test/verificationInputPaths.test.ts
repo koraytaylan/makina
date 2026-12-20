@@ -6,7 +6,7 @@ import { runGatesApplyingFixes } from "../src/gateFix.ts"
 import { runGates } from "../src/gates.ts"
 import { commitAll } from "../src/gitTree.ts"
 import { noop } from "../src/noop.ts"
-import { proofDigest, sweepInputReader } from "../src/proofDigest.ts"
+import { proofRead, sweepInputReader } from "../src/proofDigest.ts"
 import { encodedInputs, mergedChunks } from "../src/proofFrames.ts"
 import { mapBounded, mapSequentially } from "../src/sequential.ts"
 import { SNAPSHOT_FRAME_WINDOW, SNAPSHOT_HASH_CONCURRENCY } from "../src/snapshotEntries.ts"
@@ -111,12 +111,12 @@ test("recursive and direct globs share expansion and validate each file once per
     { name: "direct", command: "cat src/nested/.hidden", inputs: ["src/*"] },
     { name: "subset", command: "cat src/0", inputs: ["src/0*"] },
   ]
-  const expected = await mapSequentially(gates, (gate) => proofDigest(gate, root))
+  const expected = await mapSequentially(gates, (gate) => proofRead(gate, root))
   const scans = spyOn(Bun.Glob.prototype, "scan")
   const stats = spyOn(await import("node:fs/promises"), "lstat")
   try {
     const read = async () => {
-      expect(await mapSequentially(gates, (gate) => reader.read(gate))).toEqual(expected)
+      expect(await mapSequentially(gates, reader.read)).toEqual(expected)
       expect(scans).toHaveBeenCalledTimes(2)
       expect(stats.mock.calls.filter(([path]) => path === join(root, "src/0"))).toHaveLength(1)
     }
@@ -127,7 +127,7 @@ test("recursive and direct globs share expansion and validate each file once per
     await read()
     await writeFile(hidden, "changed")
     reader.clear()
-    expect(await reader.read(gates[0])).not.toBe(expected[0])
+    expect(await reader.read(gates[0])).not.toEqual(expected[0])
   } finally {
     scans.mockRestore()
     stats.mockRestore()
@@ -143,11 +143,11 @@ test("interleaved and duplicate literals expand the common glob once per read in
     inputs: ["src/**", "input", "src/0", literal],
   }))
   await mapSequentially(gates, (gate) => writeFile(join(root, gate.name), gate.name))
-  const expected = await mapSequentially(gates, (gate) => proofDigest(gate, root))
+  const expected = await mapSequentially(gates, (gate) => proofRead(gate, root))
   const expansions = spyOn(await import("../src/proofInputs.ts"), "hashedInputs")
   try {
     const read = async () => {
-      expect(await mapSequentially(gates, (gate) => reader.read(gate))).toEqual(expected)
+      expect(await mapSequentially(gates, reader.read)).toEqual(expected)
       expect(
         expansions.mock.calls.filter(([patterns]) => patterns.includes("src/**")),
       ).toHaveLength(1)
@@ -194,7 +194,7 @@ test("mixed input ranges retain one-shot digest ordering and deduplication", asy
   ]
   await mapSequentially(inputs, async (patterns) => {
     const gate = { name: "check", command: "cat src/0", inputs: patterns }
-    expect(await reader.read(gate)).toBe(await proofDigest(gate, root))
+    expect(await reader.read(gate)).toEqual(await proofRead(gate, root))
   })
 })
 

@@ -297,4 +297,4 @@ async function fileHash(
 }
 
 export type { InputInventory }
-export { GLOB_METACHARACTER, hashedInputs, MAX_OBSERVED_INPUTS }
+export { checkedInput, GLOB_METACHARACTER, hashedInputs, MAX_OBSERVED_INPUTS }

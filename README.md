@@ -2437,12 +2437,20 @@ the merged login-shell `PATH`. Makina also checks Bash and programs named in
 checks and setup, including quoted names and commands inside shell conditions,
 branches, loops and groups. It compares resolved paths, device and inode
 numbers, mode, size and modification and change times. It does not read
-executable contents. Makina's fresh scratch directory does not prevent reuse.
+executable contents for programs found on the search path. For a literal
+checkout path such as `./gradlew`, `./scripts/check.sh` or `vendor/bin/phpunit`,
+Makina hashes the script (up to 1 MiB) and checks its interpreter, including
+a single program named by `#!/usr/bin/env`. This also covers ignored scripts
+and gates with other declared inputs. Fresh scratch directories do not affect reuse.
 
 When Makina cannot identify a program, for example when a variable supplies
 its name or a command runs through `sh -c`, it skips reuse for that gate and
 for readiness proofs that run it. It runs such setup commands separately
-for each gate. A wrapper's dependencies, changes to `PATH` inside a script
+for each gate. A checkout script reached through a symlink, a possible
+change of working directory or an unsupported interpreter also requires a
+fresh check. When a preflight or witness uses a checkout program, readiness
+runs fresh because the working tree cannot identify the script in a
+temporary checkout. A wrapper's dependencies, changes to `PATH` inside a script
 and edits that preserve all checked metadata can escape
 detection. To force fresh gate and readiness proofs after such a change,
 start the host with a new value for an inherited variable, for example
@@ -3825,7 +3833,8 @@ also appended to `~/.local/state/makina/diagnostics.log`.
 - elapsed milliseconds and stage for checkout scans (`checkout.snapshot`),
   elapsed milliseconds for declared input
   reads (`proof.inputs`) and gate sweeps (`gate.sweep`), including how many
-  checks reused a proof. Each `gate.command` separates time waiting for a slot
+  checks reused a proof. A `proof.bypass` entry names the gate and explains
+  why it ran fresh. Each `gate.command` separates time waiting for a slot
   (`waitMs`) from command time (`ms`);
 - each prompt sent to a role and the messages read back;
 - each Git command with its directory, input, exit status and output (about

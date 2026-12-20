@@ -17,7 +17,6 @@ import { recordRunWork } from "./runTiming.ts"
 import { findSequentially } from "./sequential.ts"
 import { sha256Hex } from "./sha256.ts"
 import type { FileObserver } from "./snapshotMeasurements.ts"
-import { proofPrograms } from "./toolchainCommands.ts"
 import type { Gate } from "./types.ts"
 import { coordinatedPreparation, type PreparedProof } from "./verificationRegistry.ts"
 import { reusableProof, type VerifiedGateOptions, verifiedGate } from "./verifiedGate.ts"
@@ -125,10 +124,12 @@ async function runSetupCommands(
   const failure = await findSequentially(
     setupCommands,
     async (setup): Promise<GateResult | undefined> => {
-      const setupKey = async () =>
-        sha256Hex(JSON.stringify([setup, await proofEnvironment(worktree, [setup])]))
-      const key = await setupKey()
-      if (prepared.has(key)) {
+      const setupKey = async () => {
+        const environment = await proofEnvironment(worktree, [setup])
+        return { key: sha256Hex(JSON.stringify([setup, environment])), bypass: environment.bypass }
+      }
+      const { key, bypass } = await setupKey()
+      if (!bypass && prepared.has(key)) {
         return
       }
       signal?.throwIfAborted()
@@ -147,7 +148,7 @@ async function runSetupCommands(
       if (!execution.result.passed) {
         return { ...execution.result, preparation: true }
       }
-      if ((await setupKey()) !== key) {
+      if ((await setupKey()).key !== key) {
         return failedExecution(
           execution,
           `Preparation '${setup.name}' changed the verification environment. Run it again.`,
@@ -156,7 +157,7 @@ async function runSetupCommands(
       if (options.readOnly) {
         snapshot = after.checkout
       }
-      if (proofPrograms([setup]).complete) {
+      if (!bypass) {
         prepared.add(key)
       }
       evidence.push(execution.result.output)

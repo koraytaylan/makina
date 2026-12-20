@@ -13,6 +13,7 @@ import {
   type InputInventory,
   MAX_OBSERVED_INPUTS,
 } from "./proofInputs.ts"
+import { scriptPrograms } from "./proofScripts.ts"
 import { executionPathVariables } from "./runShell.ts"
 import { withoutServiceSecrets } from "./serviceSecrets.ts"
 import { SNAPSHOT_HASH_CONCURRENCY } from "./snapshotEntries.ts"
@@ -40,6 +41,8 @@ async function proofDigest(gate: Gate, directory: string, signal?: AbortSignal):
 interface ProofRead {
   readonly digest: string
   readonly snapshot?: string
+  /** An incomplete key still detects drift, but cannot authorize reuse. */
+  readonly bypass?: string
 }
 
 /** One read of a checkout, as the proof key of a gate without declared inputs and as its guard's snapshot. */
@@ -55,10 +58,11 @@ async function proofRead(
   snapshot?: string,
 ): Promise<ProofRead> {
   if (gate.inputs) {
-    return { digest: await inputDigest(gate, directory, signal), snapshot }
+    const entries = await hashedInputs(gate.inputs, directory, signal)
+    return { ...(await digestEntries(gate, directory, encodedInputs(entries).chunks)), snapshot }
   }
   if (snapshot !== undefined) {
-    return { digest: await checkoutDigestForSnapshot(gate, directory, snapshot), snapshot }
+    return checkoutDigestForSnapshot(gate, directory, snapshot)
   }
   return await checkoutProofRead(gate, directory, signal)
 }
@@ -68,17 +72,19 @@ async function checkoutDigestForSnapshot(
   gate: Gate,
   directory: string,
   snapshot: string,
-): Promise<string> {
-  return createHash("sha256")
+): Promise<CheckoutProofRead> {
+  const environment = await proofEnvironment(directory, [gate])
+  const digest = createHash("sha256")
     .update(
       JSON.stringify({
         directory,
         gate: gateExecutionIdentity(gate),
-        environment: await proofEnvironment(directory, [gate]),
+        environment,
         snapshot,
       }),
     )
     .digest("hex")
+  return { digest, snapshot, bypass: environment.bypass }
 }
 
 /**
@@ -93,20 +99,43 @@ async function checkoutProofRead(
   onFile?: FileObserver,
 ): Promise<CheckoutProofRead> {
   const snapshot = await checkoutSnapshot(directory, signal, "proof", { onFile })
-  return { digest: await checkoutDigestForSnapshot(gate, directory, snapshot), snapshot }
+  return checkoutDigestForSnapshot(gate, directory, snapshot)
 }
 
 /** Re-resolve programs on the shell's actual search path: an upgrade can leave PATH unchanged. */
-async function proofEnvironment(directory: string, gates: Gate[], toolchains: string[] = []) {
+async function proofEnvironment(
+  directory: string,
+  gates: Gate[],
+  readiness?: { toolchains?: string[] },
+) {
   const path = await executionPathVariables()
   const variables = sortedProcessEnvironment({
     ...hostEnvironment(),
     ...executionVariables(buildDirectory(directory)),
     ...path,
   })
-  const names = [BASH_PROGRAM, ...toolchains, ...proofPrograms(gates).names]
-  const programs = await programIdentities(names, directory, Object.fromEntries(variables))
-  return { variables, programs }
+  const { names, scripts, complete } = proofPrograms(gates)
+  const env = Object.fromEntries(variables)
+  const programs = await programIdentities(
+    [BASH_PROGRAM, ...(readiness?.toolchains ?? []), ...names],
+    directory,
+    env,
+  )
+  if (!complete || (scripts.length > 0 && env.BASH_ENV)) {
+    return { variables, programs, bypass: "command or working directory is not static" }
+  }
+  if (scripts.length === 0) {
+    return { variables, programs }
+  }
+  if (readiness) {
+    return {
+      variables,
+      programs,
+      bypass: "checkout executable belongs to a fresh witness checkout",
+    }
+  }
+  const local = await scriptPrograms(directory, scripts, env)
+  return { variables, programs: [...programs, ...local.programs], bypass: local.bypass }
 }
 
 /** Order inherited variables independently of host locale after removing Git overrides and service secrets. */
@@ -115,15 +144,6 @@ function sortedProcessEnvironment(
 ): [string, string | undefined][] {
   const sanitized = withoutGitOverrides(withoutServiceSecrets(environment))
   return Object.entries(sanitized).sort(([left], [right]) => compareCodeUnits(left, right))
-}
-
-/**
- * Digest the gate, its directory, the host environment and every declared input's
- * path, mode and bytes; the checking mode is applied separately by the proof key.
- */
-async function inputDigest(gate: Gate, directory: string, signal?: AbortSignal): Promise<string> {
-  const entries = await hashedInputs(gate.inputs ?? [], directory, signal)
-  return digestEntries(gate, directory, encodedInputs(entries).chunks)
 }
 
 /** Share expansions of identical patterns and hashes of overlapping paths until a possible write. */
@@ -148,7 +168,7 @@ function sweepInputReader(directory: string, signal?: AbortSignal) {
     return hashed
   }
   let previous: { gate: Gate; parts: EncodedInputs[] } | undefined
-  const read = async (gate: Gate): Promise<string> => {
+  const read = async (gate: Gate): Promise<ProofRead> => {
     signal?.throwIfAborted()
     const parts = await inputParts(gate.inputs ?? [], closure)
     previous = { gate, parts }
@@ -181,7 +201,7 @@ function sweepInputReader(directory: string, signal?: AbortSignal) {
           onFile(path, measured)
         }
       },
-      read: () => read(gate),
+      read: async () => (await read(gate)).digest,
     }
   }
   return { read, clear, afterCommand, observed, onFile }
@@ -203,19 +223,24 @@ async function inputParts(
   return [await closure(patterns)]
 }
 
-async function digestEntries(gate: Gate, directory: string, chunks: Uint8Array[]): Promise<string> {
+async function digestEntries(
+  gate: Gate,
+  directory: string,
+  chunks: Uint8Array[],
+): Promise<ProofRead> {
+  const environment = await proofEnvironment(directory, [gate])
   const hash = createHash("sha256").update(
     JSON.stringify({
       directory,
       gate: gateExecutionIdentity(gate),
-      environment: await proofEnvironment(directory, [gate]),
+      environment,
       declaredInputVersion: DECLARED_INPUT_VERSION,
     }),
   )
   for (const chunk of chunks) {
     hash.update(chunk)
   }
-  return hash.digest("hex")
+  return { digest: hash.digest("hex"), bypass: environment.bypass }
 }
 
 /** Only the post-command guard feeds this reader, and only until the next possible write. */
