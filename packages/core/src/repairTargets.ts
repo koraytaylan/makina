@@ -2,9 +2,9 @@
 import { factoryStateSlugs, loadCheckpoint, PLANNING_BRANCH_PREFIX } from "./checkpoint.ts"
 import { compareCodeUnits } from "./compare.ts"
 import { TRAILING_REFERENCE_PUNCTUATION } from "./draftRepair.ts"
-import { errorMessage } from "./errorMessage.ts"
+import { asRefusal, errorMessage } from "./errorMessage.ts"
 import { tryRepositoryRoot } from "./gitRepository.ts"
-import { numericSlugWordPattern, planDirectoryPattern } from "./patterns.ts"
+import { numericSlugWordPattern, PLAN_NUMBER_WIDTH, planDirectoryPattern } from "./patterns.ts"
 import { existingPlans, parsePlanNumber } from "./planNumbers.ts"
 import { listPlanningRecords } from "./planningRecords.ts"
 import { PLAN_RECORDS_ROOT, planRecordDir } from "./planPaths.ts"
@@ -44,34 +44,87 @@ interface PlanNumberSpan {
   to?: number
 }
 
-/** `9 and onwards`, `9+`, `9 onward`: a span open at the top. */
-const OPEN_PLAN_NUMBER_SPAN =
-  /(?<![\w.-])(?<from>\d{1,4})(?:\s*\+|\s+(?:and|&)\s+(?:onwards?|later|up|beyond|above|higher)\b|\s+onwards?\b)/gu
-/** `from 9`, `from plan 9`: the same open span, spelled as a start point. */
-const FROM_PLAN_NUMBER = /\bfrom\s+(?:plans?\s+)?(?<from>\d{1,4})\b/gu
-/** `plans 9-12`, `plan 9 to 12`: a bounded span; the plan keyword keeps dates out. */
-const BOUNDED_PLAN_NUMBERS =
-  /\bplans?\s+(?<from>\d{1,4})\s*(?:-|–|—|to|through|\.\.)\s*(?<to>\d{1,4})\b/gu
-/** `plan 9`, `plans 9`: one plan number. */
-const SINGLE_PLAN_NUMBER = /\bplans?\s+(?<number>\d{1,4})\b/gu
+/** A number is never taken from a longer word, date, slug or decimal. */
+const NUMBER = `0*\\d{1,${PLAN_NUMBER_WIDTH}}(?![\\w/]|\\.\\d)`
+const NUMBER_SPAN = new RegExp(
+  `^(${NUMBER})(?:\\s*(?:-|–|—|to|through|\\.\\.)\\s*(${NUMBER})|(` +
+    String.raw`\s*\+|\s+(?:and|&)\s+(?:onwards?|later|up|beyond|above|higher)\b|\s+onwards?\b))?(?![-–—])`,
+  "iu",
+)
+const LIST_CONTINUATION = /^(?:\s*,\s*|\s+(?:and|&)\s+)(?=\d)/iu
+const INVALID_CONTINUATION = /^\s*(?:[-–—+\d/]|\.\.|,(?:\s*[,\d]|\s*$)|(?:or|to|through)\s+\d)/iu
+const PLAN_KEYWORD = /\b(?<open>from\s+)?plans?\s+(?=\d)/giu
+const LIST_PROSE = /^\s+\w/u
+const BARE_LIST = /(?:^|,|\band\b)\s*\d+(?:[,\s]|$)/iu
+const REPAIR_VERB = /^repair\s+/iu
+const FROM = /^from\s+/iu
+const ALL = /^all$/iu
+const HAS_DIGIT = /\d/u
+const SCOPE_SEPARATOR = /(?:^|\s)--(?:\s|$)/u
 
-/**
- * The numeric plan spans a free-text repair request names. Dates, slugs and
- * bare numbers without a plan keyword are not spans, so they never bind plans.
- */
-function numericRepairSpans(instructions: string): PlanNumberSpan[] {
+function ambiguousScope(): Error {
+  const reason = "repair scope is unclear. Try 9, 9,10, 9-12 or all. Put instructions after --."
+  return new Error(asRefusal(reason))
+}
+
+/** Only the text before a separate `--` may select published plans or a planning batch. */
+function repairSelector(request: string): string {
+  const [selector] = request.trim().split(SCOPE_SEPARATOR, 1)
+  if (!selector && SCOPE_SEPARATOR.test(request)) {
+    throw ambiguousScope()
+  }
+  return selector.trim()
+}
+
+function numberList(text: string, open: boolean) {
   const spans: PlanNumberSpan[] = []
-  for (const [, from, to] of instructions.matchAll(BOUNDED_PLAN_NUMBERS)) {
-    spans.push({ from: Number(from), to: Number(to) })
+  let rest = text
+  while (true) {
+    const match = NUMBER_SPAN.exec(rest)
+    if (!match) {
+      return
+    }
+    const [, value, end, onwards] = match
+    const from = Number(value)
+    if (!end && (open || onwards)) {
+      spans.push({ from })
+    } else {
+      spans.push({ from, to: Number(end ?? value) })
+    }
+    rest = rest.slice(match[0].length)
+    const next = LIST_CONTINUATION.exec(rest)
+    if (!next) {
+      return { spans, rest }
+    }
+    rest = rest.slice(next[0].length)
   }
-  for (const [, from] of instructions.matchAll(OPEN_PLAN_NUMBER_SPAN)) {
-    spans.push({ from: Number(from) })
+}
+
+/** Bare numbers and open ranges require a whole selector. In prose only an explicit plan keyword introduces numbers. */
+function numericRepairSpans(text: string): PlanNumberSpan[] {
+  const bare = text.replace(REPAIR_VERB, "")
+  const numbers = numberList(bare.replace(FROM, ""), FROM.test(bare))
+  if (numbers?.rest === "") {
+    return numbers.spans
   }
-  for (const [, from] of instructions.matchAll(FROM_PLAN_NUMBER)) {
-    spans.push({ from: Number(from) })
+  const spans: PlanNumberSpan[] = []
+  for (const match of text.matchAll(PLAN_KEYWORD)) {
+    const rest = text.slice(match.index + match[0].length)
+    const parsed = numberList(rest, Boolean(match[1]))
+    if (parsed) {
+      if (
+        INVALID_CONTINUATION.test(parsed.rest) ||
+        (parsed.spans.length > 1 && LIST_PROSE.test(parsed.rest))
+      ) {
+        throw ambiguousScope()
+      }
+      spans.push(...parsed.spans)
+    } else if (namedRepairPlans(rest.split(PLAN_REFERENCE_SEPARATORS, 1)[0]).length === 0) {
+      throw ambiguousScope()
+    }
   }
-  for (const [, number] of instructions.matchAll(SINGLE_PLAN_NUMBER)) {
-    spans.push({ from: Number(number), to: Number(number) })
+  if (numbers && spans.length > 0 && !FROM.test(bare)) {
+    throw ambiguousScope()
   }
   return spans
 }
@@ -123,32 +176,29 @@ async function batchReferenceHint(root: string, spans: readonly PlanNumberSpan[]
 }
 
 /**
- * The host-owned repair scope, fixed at admission: every plan the request names
- * explicitly, or, when it names none, every published plan with an unlanded saved
- * run (including active or unreadable ones, so their verification fails closed).
- * Decimal plan numbers and all-numeric words such as dates in free text are too
- * ambiguous to bind and are not targets.
- * @throws {Error} When the request names a plan that does not exist under docs/plans.
+ * Fix the mandatory published plans before any role starts. Unnumbered free text keeps
+ * the interrupted-run default. Ambiguous selectors never fall back to that default.
  */
 async function repairRequiredTargets(root: string, instructions: string): Promise<string[]> {
-  const named = namedRepairPlans(instructions)
-  const spans = numericRepairSpans(instructions)
+  const selector = repairSelector(instructions)
+  const named = namedRepairPlans(selector)
+  const spans = numericRepairSpans(selector)
+  if (named.length > 0 && spans.length === 0 && BARE_LIST.test(selector)) {
+    throw ambiguousScope()
+  }
   if (named.length === 0 && spans.length === 0) {
-    return interruptedPlans(root)
+    const all = ALL.test(selector)
+    if (!all && (HAS_DIGIT.test(selector) || SCOPE_SEPARATOR.test(instructions))) {
+      throw ambiguousScope()
+    }
+    const interrupted = await interruptedPlans(root)
+    if (all && interrupted.length === 0) {
+      throw new Error(asRefusal("repair scope 'all' has no unfinished run"))
+    }
+    return interrupted
   }
-  const empty = spans.find((span) => span.to !== undefined && span.to < span.from)
-  if (empty) {
-    throw new Error(`refused: repair names an empty plan range ${describeSpan(empty)}`)
-  }
-  // A numbered request binds every published plan it spans, and refuses rather than binding none.
   const numbered = await numberedPlans(root, spans)
-  if (spans.length > 0 && numbered.length === 0) {
-    throw new Error(
-      `refused: repair names plans ${spans.map(describeSpan).join(", ")}, but no published plan under ${PLAN_RECORDS_ROOT} matches${await batchReferenceHint(root, spans)}`,
-    )
-  }
-  await requirePublishedPlans(root, named)
-  return [...new Set([...numbered, ...named])]
+  return publishedRepairTargets(root, [...numbered, ...named])
 }
 
 /**
@@ -157,12 +207,8 @@ async function repairRequiredTargets(root: string, instructions: string): Promis
  * @throws {Error} When a plan is not published under docs/plans.
  */
 async function publishedRepairTargets(root: string, slugs: readonly string[]): Promise<string[]> {
-  await requirePublishedPlans(root, slugs)
-  return [...new Set(slugs)]
-}
-
-async function requirePublishedPlans(root: string, slugs: readonly string[]): Promise<void> {
-  await forEachSequentially(slugs, async (slug) => {
+  const targets = [...new Set(slugs)]
+  await forEachSequentially(targets, async (slug) => {
     await resolvePlanDir(root, planRecordDir(slug)).catch((error: unknown) => {
       throw new Error(
         `refused: repair names plan ${slug}, which is not a published plan under ${PLAN_RECORDS_ROOT}: ${errorMessage(error)}`,
@@ -170,17 +216,51 @@ async function requirePublishedPlans(root: string, slugs: readonly string[]): Pr
       )
     })
   })
+  return targets
 }
 
-/** Published plans whose number lies inside a span, in directory order. */
+/** Every number in a closed range must exist exactly once. An open range takes the published plans from its start. */
 async function numberedPlans(root: string, spans: readonly PlanNumberSpan[]): Promise<string[]> {
   if (spans.length === 0) {
     return []
   }
-  return (await existingPlans(root)).filter((name) => {
-    const number = parsePlanNumber(name)
-    return number !== undefined && inSpans(number, spans)
-  })
+  const published = Map.groupBy(await existingPlans(root), parsePlanNumber)
+  const missing = missingNumber(published, spans)
+  if (missing) {
+    const { span, number } = missing
+    const hint = await batchReferenceHint(root, [span])
+    throw new Error(
+      asRefusal(
+        `repair names plans ${describeSpan(span)}, but no published plan under ${PLAN_RECORDS_ROOT} matches${hint} (missing plan ${number})`,
+      ),
+    )
+  }
+  const targets: string[] = []
+  for (const [number, names] of published) {
+    if (number !== undefined && inSpans(number, spans)) {
+      if (names.length > 1) {
+        throw new Error(asRefusal(`repair plan number ${number} is ambiguous: ${names.join(", ")}`))
+      }
+      targets.push(...names)
+    }
+  }
+  return targets
+}
+
+function missingNumber(
+  published: ReadonlyMap<number | undefined, string[]>,
+  spans: readonly PlanNumberSpan[],
+): { span: PlanNumberSpan; number: number } | undefined {
+  for (const span of spans) {
+    if (span.to !== undefined && span.to < span.from) {
+      throw new Error(asRefusal(`repair names an empty plan range ${describeSpan(span)}`))
+    }
+    for (let number = span.from; number <= (span.to ?? span.from); number += 1) {
+      if (!published.has(number)) {
+        return { span, number }
+      }
+    }
+  }
 }
 
 async function interruptedPlans(root: string): Promise<string[]> {
@@ -229,4 +309,5 @@ export {
   publishedRepairTargets,
   refuseTargetsInReview,
   repairRequiredTargets,
+  repairSelector,
 }

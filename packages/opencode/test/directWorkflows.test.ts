@@ -108,7 +108,7 @@ test("a second direct repair in the conversation is refused, and unload drains t
     await hold.promise
   }
   expect(await direct.startRepair({ sessionId: "parent", target: RESULT_SLUG })).toEqual({
-    content: `Makina repair started for ${RESULT_SLUG}.`,
+    content: `Repairing ${RESULT_SLUG}; its verified outcome arrives as a summary.`,
     started: true,
   })
   await within(spawned.promise, "the repair's start", STEP_WAIT_MS)

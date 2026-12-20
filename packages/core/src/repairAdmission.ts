@@ -1,7 +1,10 @@
 /** Repair admission: settle a run's settings, pinned model and host-owned scope. */
+import { runIsStoppable } from "./checkpointLock.ts"
+import { STOP_PLAN_COMMAND_TEXT } from "./commandText.ts"
 import { loadFactoryConfig } from "./config.ts"
 import { draftRepairScope } from "./draftRepair.ts"
 import { asRefusal } from "./errorMessage.ts"
+import { excerpt, MAX_ROLE_SUMMARY_CHARACTERS } from "./excerpt.ts"
 import { INVOKING_SESSION_ID_KEY } from "./externalKeys.ts"
 import type { TaskCardEvent } from "./factoryTypes.ts"
 import type { ReadinessModelLookup } from "./feasibilityModels.ts"
@@ -12,13 +15,14 @@ import { repairAdmissionReport } from "./repairCard.ts"
 import { refusedRepairWithRecord } from "./repairRecord.ts"
 import { checkoutOf, type RepairRun } from "./repairRun.ts"
 import {
-  namedRepairPlans,
   publishedRepairTargets,
   refuseTargetsInReview,
   repairRequiredTargets,
+  repairSelector,
 } from "./repairTargets.ts"
 import { repairToolchains } from "./repairToolchains.ts"
 import { resolveRoleModels } from "./roleModels.ts"
+import { forEachSequentially } from "./sequential.ts"
 import type { SessionApi } from "./sessions.ts"
 
 /** The one role a repair pins a model for; review passes run on the architect model too. */
@@ -29,6 +33,7 @@ const ROLES = ["architect"] as const
  * repair a person started first settles what each target plan's saved run left in its checkouts
  * ({@link refuseUnsettledCheckouts}); one the host scopes (`run.scope`, the automatic repair of a
  * failed run) was settled by its supervisor before it started.
+ * @returns The resolved scope named in the command acknowledgement.
  * @throws {Error} When the scope is refused (recorded durably), or the run was cancelled.
  */
 async function admitRepairRun(
@@ -39,7 +44,7 @@ async function admitRepairRun(
   },
   parentId: string,
   run: RepairRun,
-): Promise<void> {
+): Promise<string> {
   const report = repairAdmissionReport(deps, parentId, run)
   await report("is loading the factory settings")
   const config = await loadFactoryConfig(run.root)
@@ -55,26 +60,22 @@ async function admitRepairRun(
   run.config = config
   run.models = models
   const instructions = commandArgument(run.prompt.text, repairCommandPrefixPattern)
+  let scope: string
   try {
     if (run.scope) {
       await report("is reading the plans it repairs")
       run.targets = await publishedRepairTargets(run.root, run.scope)
     } else {
       await report("is resolving the repair's scope from its request")
-      const draft = await draftRepairScope(run.root, instructions)
-      if (draft && namedRepairPlans(instructions).length > 0) {
-        throw new Error(
-          asRefusal(
-            "repair names both a planning batch and published plans; name one scope per repair",
-          ),
-        )
-      }
+      const selector = repairSelector(instructions)
+      const draft = await draftRepairScope(run.root, selector)
       run.draft = draft?.record
       run.targets = draft?.targets ?? (await repairRequiredTargets(run.root, instructions))
     }
     if (run.draft === undefined) {
       await refuseTargetsInReview(run.root, run.targets)
       if (run.scope === undefined) {
+        await refuseLiveRuns(run.root, run.targets)
         await report("is settling what the plans' saved runs left")
         await refuseUnsettledCheckouts(
           { api: deps.api, [INVOKING_SESSION_ID_KEY]: parentId, log: noop, root: run.root },
@@ -82,12 +83,37 @@ async function admitRepairRun(
         )
       }
     }
-    await report("is reading the plans' toolchains")
+    scope = run.targets.join(", ") || "published plans (no unfinished run)"
+    if (run.draft) {
+      scope = `${run.draft.branch} (${scope})`
+    }
+    if (scope.length > MAX_ROLE_SUMMARY_CHARACTERS) {
+      scope = `${run.targets.length} plans: ${excerpt(scope, MAX_ROLE_SUMMARY_CHARACTERS)}`
+    }
+    await report(`is reading the toolchains for ${scope}`)
     run.toolchains = await repairToolchains(checkoutOf(run), run.targets)
   } catch (error) {
     throw await refusedRepairWithRecord(run.root, { request: run.prompt.text }, error)
   }
   run.cancellation.signal.throwIfAborted()
+  return scope
+}
+
+/**
+ * Refuse a repair whose published target plans have a live run or automatic repair; a lock whose
+ * liveness is indeterminate counts as live. A planning-batch repair has no run to race.
+ * @throws {Error} A refusal naming the live plan, or a lock lookup failure.
+ */
+async function refuseLiveRuns(root: string, targets: readonly string[]): Promise<void> {
+  await forEachSequentially(targets, async (slug) => {
+    if (await runIsStoppable(root, slug)) {
+      throw new Error(
+        asRefusal(
+          `${slug} has a live run or automatic repair; stop it with /${STOP_PLAN_COMMAND_TEXT.name} ${slug} before repairing it`,
+        ),
+      )
+    }
+  })
 }
 
 export { admitRepairRun }

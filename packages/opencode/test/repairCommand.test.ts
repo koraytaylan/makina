@@ -6,7 +6,10 @@ import { attemptRecordDirectory } from "@makina/core/attemptRecord.ts"
 import { REPAIR_COMMAND_NAME } from "@makina/core/commandText.ts"
 import { PARENT_ID_KEY, PROVIDER_ID_KEY } from "@makina/core/externalKeys.ts"
 import { gitOk } from "@makina/core/git.ts"
+import { createPlanningBranch } from "@makina/core/planningBranch.ts"
+import { forEachSequentially } from "@makina/core/sequential.ts"
 import { planStatusError } from "@makina/core/statusDependencies.ts"
+import { withStateHome } from "@makina/core/test/env.ts"
 import {
   roleVerification,
   UNBOUND_VERIFICATION_ERROR,
@@ -21,6 +24,7 @@ import {
   reviewRules,
 } from "./repairCommandFixture.ts"
 
+const REPAIR_SCOPE_REFUSAL = /repair (?:scope|names plans 99)/u
 const DEPENDENCY = "0017-air-view-currents-winds-and-thermals"
 const DEPENDENT = "0018-sculpted-aeolia"
 const PLAN_PATH = `docs/plans/${DEPENDENCY}`
@@ -28,6 +32,43 @@ const LEGACY_STATUS = "# Plan 0017\n\n- **Status:** 📋 Planned.\n"
 const TASK = '---\nid: ground\nstatus: planned\nmerged_as: ""\ngated: false\n---\n# Ground\n'
 
 afterEach(closeRepairFixtures)
+
+test("a planning reference never swallows another plan selector, and instructions never select a batch", async () => {
+  await withStateHome("repair-batch-state-", async () => {
+    const h = await fixture()
+    const batch = await createPlanningBranch(h.root, "math-tools", "main", [
+      { slug: "math-core", objective: "Provide integer addition", dependsOn: [] },
+    ])
+    const draft = `planning:math-tools/${batch.plans[0].slug}`
+    const before = await gitOk(batch.directory, ["status", "--porcelain"])
+    const mixed = [`${draft} and plan 4`, `4,${draft}`, `all, ${draft}`]
+    await forEachSequentially(mixed, async (request) => {
+      await h.invoke(request)
+      expect(lastNotice(h)).toContain("name one scope per repair")
+    })
+    expect(h.prompt).not.toHaveBeenCalled()
+    expect(h.create).not.toHaveBeenCalled()
+    expect(await gitOk(batch.directory, ["status", "--porcelain"])).toBe(before)
+    await h.invoke(`${draft} -- compare plan 4`)
+    const scope = `Repair targets: ${batch.branch} (${batch.plans[0].slug}).`
+    expect(h.prompt.mock.calls[0]?.[0].text).toContain(scope)
+    await h.invoke(`4 -- compare ${draft}`)
+    expect(h.prompt.mock.calls.at(-1)?.[0].text).toContain("Repair targets: 0004-target.")
+  })
+})
+
+test.each(["4,99", "plan 4 and plan 99", "4 --bad", "from 2 failing tests", "planning:missing"])(
+  "ambiguous or incomplete repair %j refuses before a handoff, worker or checkout edit",
+  async (text) => {
+    const h = await fixture()
+    const before = await gitOk(h.root, ["status", "--porcelain"])
+    await h.invoke(text)
+    expect(lastNotice(h)).toMatch(REPAIR_SCOPE_REFUSAL)
+    expect(h.create).not.toHaveBeenCalled()
+    expect(h.prompt).not.toHaveBeenCalled()
+    expect(await gitOk(h.root, ["status", "--porcelain"])).toBe(before)
+  },
+)
 
 test.each(["", `/${REPAIR_COMMAND_NAME}`, REPAIR_COMMAND_NAME, " /MAKINA-REPAIR \n"])(
   "repair %j spawns no session and announces the reviewed workflow without blocking",
@@ -242,7 +283,7 @@ test("repair admission refuses a named plan that is not published, before spawni
 
 test("a repair role's brief carries the host-required targets after the repair packet", async () => {
   const h = await fixture()
-  await h.invoke("repair 0004-target")
+  await h.invoke("4 -- compare plan 99")
   await h.feedback()
   const brief = h.prompt.mock.calls.find(([input]) => input.sessionID === "repair-role-1")?.[0].text
   if (!brief) {
@@ -252,7 +293,8 @@ test("a repair role's brief carries the host-required targets after the repair p
   const notice = brief.indexOf(
     "# Host-required repair targets\n0004-target: the independent review must name every one",
   )
-  expect(brief.startsWith("repair 0004-target")).toBe(true)
+  expect(brief.startsWith("4 -- compare plan 99")).toBe(true)
+  expect(brief).toContain("Repair only these plans.")
   expect(packet).toBeGreaterThan(0)
   expect(notice).toBeGreaterThan(packet)
 })

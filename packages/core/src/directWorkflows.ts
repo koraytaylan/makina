@@ -1,7 +1,5 @@
 /** The workflows a host starts without the conversation's model: implementation, repair, planning and the watch, each admitted and then run detached. */
-import { runIsStoppable } from "./checkpointLock.ts"
-import { REPAIR_COMMAND_NAME, STOP_PLAN_COMMAND_TEXT } from "./commandText.ts"
-import { draftRepairScope } from "./draftRepair.ts"
+import { REPAIR_COMMAND_NAME } from "./commandText.ts"
 import { errorMessage, refusalReason } from "./errorMessage.ts"
 import { excerpt } from "./excerpt.ts"
 import { SESSION_ID_FIELD } from "./externalKeys.ts"
@@ -15,8 +13,6 @@ import type { RunTargetIdentity } from "./pluginAdmission.ts"
 import { startAutoImplement } from "./pluginAutoImplement.ts"
 import type { MakinaToolResult, PluginWorkflows } from "./pluginContract.ts"
 import { implementTool } from "./pluginImplementTool.ts"
-import { repairRequiredTargets } from "./repairTargets.ts"
-import { forEachSequentially } from "./sequential.ts"
 import { admitSessionPrompt, notifier } from "./sessionActivity.ts"
 import { sessionCheckoutRoot } from "./sessions.ts"
 import { type WatchRequest, watchCommand } from "./watchCommand.ts"
@@ -168,7 +164,7 @@ function directWorkflows(workflows: PluginWorkflows, planningAsk?: PlanningAsk):
     startAutoImplementation: ({ sessionId, root }) =>
       startAutoImplement(workflows, { sessionId, root }),
     startItemImplementation: (start) => startItemIfNamed(workflows, start),
-    startRepair: (start) => startRepair(workflows, start),
+    startRepair: (start) => workflows.lifetime.hold(startRepair(workflows, start)),
     requestRestatement: (start) => requestDirectRestatement(workflows, restating, start),
     startRestatedPlanning: ({ sessionId, objective }) => {
       if (!restating.delete(sessionId)) {
@@ -201,21 +197,17 @@ async function startRepair(
   const { sessionId } = start
   const target = start.target.trim()
   const instructions = `/${REPAIR_COMMAND_NAME} ${target}`.trim()
-  let root: string
+  let scope: string
   try {
     lifetime.signal.throwIfAborted()
-    root = await sessionCheckoutRoot(api, sessionId, lifetime.signal)
-    await refuseLiveRuns(root, instructions)
-    // Checked last, with no await before the repair claims the conversation.
-    if (repairs.isPending(sessionId)) {
-      throw new Error("refused: a repair is already pending in this conversation")
-    }
+    const root = await sessionCheckoutRoot(api, sessionId, lifetime.signal)
+    scope = await repairs.admitDirect(root, sessionId, instructions, { signal: lifetime.signal })
   } catch (error) {
     return refused("Makina repair", error)
   }
   const notify = notifier(api, sessionId)
   const repaired = repairs
-    .repairAutomatically(root, sessionId, instructions, { signal: lifetime.signal })
+    .feedback(sessionId, lifetime.signal)
     .then(
       (verified) => notify.report(verified),
       (error: unknown) => notify.report(`Makina repair failed: ${errorMessage(error)}`),
@@ -224,29 +216,10 @@ async function startRepair(
       log(`repair report for ${sessionId} was not delivered: ${errorMessage(error)}`),
     )
   ignoreRejection(lifetime.hold(repaired))
-  let scope = "the plans with an unfinished run"
-  if (target !== "") {
-    scope = target
+  return {
+    content: `Repairing ${scope}; its verified outcome arrives as a summary.`,
+    started: true,
   }
-  return { content: `Makina repair started for ${scope}.`, started: true }
-}
-
-/**
- * Refuse a repair whose published target plans have a live run or automatic repair; a lock whose
- * liveness is indeterminate counts as live. A planning-batch repair has no run to race.
- * @throws {Error} A refusal naming the live plan, or the target resolution's own refusal.
- */
-async function refuseLiveRuns(root: string, instructions: string): Promise<void> {
-  if (await draftRepairScope(root, instructions)) {
-    return
-  }
-  await forEachSequentially(await repairRequiredTargets(root, instructions), async (slug) => {
-    if (await runIsStoppable(root, slug)) {
-      throw new Error(
-        `refused: ${slug} has a live run or automatic repair; stop it with /${STOP_PLAN_COMMAND_TEXT.name} ${slug} before repairing it`,
-      )
-    }
-  })
 }
 
 export type { DirectWorkflows }

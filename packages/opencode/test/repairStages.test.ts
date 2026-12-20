@@ -81,7 +81,7 @@ test("a repair spawns only its two roles and parents them on the conversation", 
 test("an automatic repair's named scope is repaired, though its blocker text reads like a plan span", async () => {
   const h = await fixture()
   const repairs = hostDrivenRepairs(h)
-  const request = `Repair the run of docs/plans/${PLAN}, which stopped on this blocker: I did not read the check's body (lines 121 onward)`
+  const request = `Repair the run of docs/plans/${PLAN}, which stopped on this blocker: I did not check plans 121 onward`
   await expect(
     repairs.repairAutomatically(h.root, CONVERSATION, request, {
       signal: new AbortController().signal,

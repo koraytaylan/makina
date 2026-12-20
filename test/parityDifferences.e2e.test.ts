@@ -53,6 +53,7 @@ import { stopRequestReason } from "@makina/core/checkpointStop.ts"
 import {
   IMPLEMENT_COMMAND_NAME,
   MODEL_COMMAND_NAME,
+  REPAIR_COMMAND_NAME,
   RETRY_TASK_COMMAND_NAME,
   STOP_PLAN_COMMAND_TEXT,
 } from "@makina/core/commandText.ts"
@@ -100,6 +101,7 @@ import { actionHost } from "@makina/opencode/test/tuiSidebarFixture.ts"
 import { createCachedRootResolver } from "@makina/opencode/tuiCommand.ts"
 import { workHeaderNote, workMarkdown } from "@makina/opencode/tuiDashboardWork.ts"
 import { pressNowAction } from "@makina/opencode/tuiNowActions.ts"
+import { toldBy } from "./parityCommandFixture.ts"
 import { parityLifecycle } from "./parityHosts.ts"
 import { journaledSessionDifference } from "./parityJournal.ts"
 import { bareImplementNotices } from "./parityStages.ts"
@@ -184,6 +186,21 @@ const STARTING_COMMAND_NAMES = DIRECT_COMMAND_NAMES.filter(
 
 /** Commands: OpenCode registers the core commands; the second host runs plan, implement and repair itself. */
 function commandDifferences(): void {
+  test(
+    "a repair names its resolved targets in OpenCode's handoff and Claude Code's start line",
+    async () => {
+      const request = "1 -- inspect plan 99 for context"
+      const opencode = await hostFor(OPENCODE, true)
+      expect(await toldBy(opencode, REPAIR_COMMAND_NAME, request)).toContain(PLAN_SLUG)
+      expect(opencode.mainChat()[0]?.text).toContain(`Repair targets: ${PLAN_SLUG}.`)
+      const second = await hostFor(SECOND_HOST, true)
+      expect(await toldBy(second, REPAIR_COMMAND_NAME, request)).toBe(
+        `Repairing ${PLAN_SLUG}; its verified outcome arrives as a summary.`,
+      )
+    },
+    PARITY_TEST_TIMEOUT_MS,
+  )
+
   test(
     "the core commands: OpenCode registers plan, approve, implement, repair, retry-task and watch",
     async () => {

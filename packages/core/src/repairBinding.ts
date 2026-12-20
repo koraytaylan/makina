@@ -17,7 +17,7 @@ import type { ToolCalling } from "./types.ts"
 function requiredTargetsNotice(targets: readonly string[]): string {
   let choice: string
   if (targets.length > 0) {
-    choice = `${targets.join(", ")}: the independent review must name every one of these in targets, and the host verifies each of them after an ACCEPT.`
+    choice = `${targets.join(", ")}: the independent review must name every one of these in targets, and the host verifies each of them after an ACCEPT. Repair only these plans. Other plans mentioned in instructions after -- are context only.`
   } else {
     choice =
       "None: no plan was named and no published plan has an unlanded saved run; the review must still name the plans it verified."

@@ -94,7 +94,7 @@ test("each direct command returns its start's one line, starting its workflow fo
   ])
 })
 
-test("an admitted implementation or repair answers one short line instead of the start's own text", async () => {
+test("an admitted implementation answers one short line instead of the start's own text", async () => {
   const root = await scratch()
   await planRepository(root, true)
   bindRecording({ content: "Makina implementation started in the background ...", started: true })
@@ -107,14 +107,13 @@ test("an admitted implementation or repair answers one short line instead of the
     ok: true,
     text: "Makina implementation started in the background ...",
   })
-  expect(await run(root, REPAIR_COMMAND_NAME, ` ${PLAN_SLUG} `)).toEqual({
-    ok: true,
-    text: `Repairing ${PLAN_SLUG}; its verified outcome arrives as a summary.`,
-  })
-  expect(await run(root, REPAIR_COMMAND_NAME, "")).toEqual({
-    ok: true,
-    text: "Repairing every plan with an unfinished run; its verified outcome arrives as a summary.",
-  })
+})
+
+test("a repair prints the admitted scope instead of echoing the request", async () => {
+  const root = await scratch()
+  const text = `Repairing ${PLAN_SLUG}; its verified outcome arrives as a summary.`
+  bindRecording({ content: text, started: true })
+  expect(await run(root, REPAIR_COMMAND_NAME, "1 -- compare plan 9")).toEqual({ ok: true, text })
 })
 
 test("an argument the tracker source names as an item starts that item's run, and no plan is looked up", async () => {

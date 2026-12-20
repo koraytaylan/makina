@@ -24,6 +24,9 @@ import { forEachSequentially } from "./sequential.ts"
 const DRAFT_REFERENCE_PATTERN =
   /(?:^|[\s,;(])planning:(?<branch>[A-Za-z0-9][A-Za-z0-9._-]*)\/(?<plan>[^\s,;()[\]{}<>"'`]+)/gu
 
+const MALFORMED_DRAFT = /\bplanning:/iu
+const MIXED_SCOPE = /\d|(?:^|,)\s*all\s*(?:,|$)/iu
+
 /** Longest list of out-of-batch paths a refusal names. */
 const MAX_REPORTED_PATHS = 8
 
@@ -55,8 +58,21 @@ export async function draftRepairScope(
       plan: plan.replace(TRAILING_REFERENCE_PUNCTUATION, ""),
     }),
   )
+  const remainder = instructions.replace(DRAFT_REFERENCE_PATTERN, " ")
+  if (MALFORMED_DRAFT.test(remainder)) {
+    throw new Error(
+      asRefusal("repair scope needs a planning reference as planning:<branch>/<NNNN-slug>"),
+    )
+  }
   if (references.length === 0) {
     return undefined
+  }
+  if (MIXED_SCOPE.test(remainder)) {
+    throw new Error(
+      asRefusal(
+        "repair names both a planning batch and published plans; name one scope per repair and put instructions after --",
+      ),
+    )
   }
   const records = await listPlanningRecords(root)
   const scopes = references.map(({ branch, plan }): DraftRepairScope => {

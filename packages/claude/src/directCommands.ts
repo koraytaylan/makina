@@ -125,11 +125,7 @@ async function runImplement(args: string, context: CommandContext): Promise<stri
 async function runRepair(args: string, context: CommandContext): Promise<string> {
   const sessionId = requireSessionId(context, REPAIR_COMMAND_NAME)
   const target = args.trim()
-  const scope = target || "every plan with an unfinished run"
-  return startedLine(
-    await boundDirectWorkflows().startRepair({ sessionId, target }),
-    `Repairing ${scope}; its verified outcome arrives as a summary.`,
-  )
+  return startedLine(await boundDirectWorkflows().startRepair({ sessionId, target }))
 }
 
 /**

@@ -15,6 +15,12 @@ import type { CommandRequest } from "./sessions.ts"
 import type { TaskDriveResult } from "./taskDriveTypes.ts"
 import { driveHostStages } from "./taskStages.ts"
 
+interface DirectRepairOptions {
+  readonly signal: AbortSignal
+  readonly tracking?: RepairTracking
+  readonly scope?: readonly string[]
+}
+
 /** Repairs the host drives itself, with host-owned roles and independent acceptance. */
 class RepairAgents {
   private readonly runs = new Map<string, RepairRun>()
@@ -56,13 +62,13 @@ class RepairAgents {
         await this.cancelRun(input.sessionID, previous)
       }
       run.cancellation.signal.throwIfAborted()
-      await admitRepairRun(this.deps, input.sessionID, run)
+      const scope = await admitRepairRun(this.deps, input.sessionID, run)
       run.cancellation.signal.throwIfAborted()
       await admitSessionPrompt(this.deps.api, {
         ...input.prompt,
         [SESSION_ID_FIELD]: input.sessionID,
         delivery: input.delivery ?? "steer",
-        text: `${input.prompt.text ?? ""}\n\n${repairStartNotice(this.deps.toolCalling)}`,
+        text: `${input.prompt.text ?? ""}\n\nRepair targets: ${scope}.\n${repairStartNotice(this.deps.toolCalling)}`,
       })
     } catch (error) {
       if (!run.cancellation.signal.aborted) {
@@ -86,18 +92,21 @@ class RepairAgents {
     root: string,
     parentId: string,
     instructions: string,
-    {
-      signal,
-      tracking = this.chatTracking,
-      scope,
-    }: {
-      readonly signal: AbortSignal
-      readonly tracking?: RepairTracking
-      readonly scope?: readonly string[]
-    },
+    options: DirectRepairOptions,
+  ): Promise<string> {
+    await this.admitDirect(root, parentId, instructions, options)
+    return this.feedback(parentId, options.signal)
+  }
+
+  /** Claim the conversation and pin the targets once. The caller must drive feedback after admission. */
+  async admitDirect(
+    root: string,
+    parentId: string,
+    instructions: string,
+    { signal, tracking = this.chatTracking, scope }: DirectRepairOptions,
   ): Promise<string> {
     this.shutdown.signal.throwIfAborted()
-    if (this.runs.has(parentId)) {
+    if (this.isPending(parentId)) {
       throw new Error("refused: a repair is already pending in this conversation")
     }
     const run: RepairRun = {
@@ -112,19 +121,16 @@ class RepairAgents {
     const cancel = (): void => run.cancellation.abort()
     signal.addEventListener("abort", cancel, { once: true })
     try {
-      try {
-        if (signal.aborted) {
-          cancel()
-        }
-        run.cancellation.signal.throwIfAborted()
-        await admitRepairRun(this.deps, parentId, run)
-      } catch (error) {
-        if (!run.cancellation.signal.aborted) {
-          reportRepairTerminal(this.deps, run, "failed", errorMessage(error))
-        }
-        throw await this.cleanupFailure(parentId, run, error)
+      if (signal.aborted) {
+        cancel()
       }
-      return await this.feedback(parentId, signal)
+      run.cancellation.signal.throwIfAborted()
+      return await admitRepairRun(this.deps, parentId, run)
+    } catch (error) {
+      if (!run.cancellation.signal.aborted) {
+        reportRepairTerminal(this.deps, run, "failed", errorMessage(error))
+      }
+      throw await this.cleanupFailure(parentId, run, error)
     } finally {
       signal.removeEventListener("abort", cancel)
     }
