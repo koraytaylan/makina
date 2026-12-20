@@ -1,34 +1,32 @@
 /** Host-owned planning records: their state paths, reading, validation of their shape and location, listing and batch selection. */
-import { lstat, readdir, readFile, realpath } from "node:fs/promises"
+import { lstat, readdir, realpath } from "node:fs/promises"
 import { basename, dirname, join, resolve } from "node:path"
 import { PLANNING_BRANCH_PREFIX } from "./checkpoint.ts"
 import { compareCodeUnits } from "./compare.ts"
-import { errorMessage } from "./errorMessage.ts"
-import { pathPresent, unlessMissing, writeFileAtomic } from "./fsPath.ts"
+import { cacheableSignature, pathPresent, unlessMissing, writeFileAtomic } from "./fsPath.ts"
 import { GIT_ENTRY } from "./gitDirectoryNames.ts"
 import { branchExists, existingBranches } from "./gitRepository.ts"
 import { listWorktrees, parseWorktreeListing } from "./gitWorktree.ts"
-import { parseJsonTextOrError } from "./jsonSpans.ts"
-import { planDirectoryPattern } from "./patterns.ts"
+import { type BoundedCacheScan, boundedCacheScan } from "./hostRegistry.ts"
 import { matchesPlanNumber } from "./planNumbers.ts"
+import {
+  PLANNING_RECORD_EXTENSION,
+  planningDirectory,
+  planningHome,
+  readPlanningRecord,
+} from "./planningRecordRead.ts"
 import type { PlanningRecord } from "./planningTypes.ts"
-import { isOptionalString, isPlainRecord } from "./record.ts"
-import { makinaStateHome, repoKey, repositoryIdentity } from "./stateHome.ts"
+import { PLAN_DOCUMENT_READ_LIMIT } from "./planPaths.ts"
+import { mapBounded } from "./sequential.ts"
+import { repositoryIdentity } from "./stateHome.ts"
 
-/** Extension of a host-owned planning record beside its planning worktree. */
-const PLANNING_RECORD_EXTENSION = ".json"
+const PLANNING_RECORD_CACHE_NAME = "planning.validatedRecords"
+const MAX_CACHED_PLANNING_RECORDS = 2048
+const MAX_CACHED_PLANNING_RECORD_BYTES = 32_768
 
-/** Root of every repository's persistent planning worktrees and records. */
-function planningHome(): string {
-  return join(makinaStateHome(), "planning")
-}
-
-/**
- * Persistent planning worktrees and records of the repository identified by
- * `repository` (see {@link repositoryIdentity}); legacy external drafts are never consumed.
- */
-function planningDirectory(repository: string): string {
-  return join(planningHome(), repoKey(repository))
+interface CachedPlanningRecord {
+  readonly signature: string
+  readonly record: PlanningRecord
 }
 
 /**
@@ -58,108 +56,15 @@ async function savePlanningRecord(record: PlanningRecord): Promise<void> {
   await writeFileAtomic(`${record.directory}${PLANNING_RECORD_EXTENSION}`, JSON.stringify(record))
 }
 
-/**
- * Whether a planning record read from `file` in the planning directory `base`
- * belongs exactly there: it names this repository identity `repository` (its
- * `repository` field, or its checkout `root` for a record saved before records
- * were keyed by repository), the worktree beside the record file and the
- * `plans/<name>` branch that file name implies.
- */
-function planningRecordAtLocation(
-  repository: string,
-  base: string,
-  file: string,
-  record: { repository?: unknown; root?: unknown; directory?: unknown; branch?: unknown },
-): boolean {
-  const name = file.slice(0, -PLANNING_RECORD_EXTENSION.length)
-  return (
-    (record.repository ?? record.root) === repository &&
-    record.directory === join(base, name) &&
-    record.branch === `${PLANNING_BRANCH_PREFIX}${name}`
-  )
-}
-
-/** The shape defect of one parsed plan brief in a record, if any. */
-function recordBriefIssue(raw: unknown, index: number): string | undefined {
-  if (!isPlainRecord(raw)) {
-    return `plan ${index + 1} is not an object`
-  }
-  const { slug, objective, dependsOn } = raw
-  if (typeof slug !== "string" || !planDirectoryPattern.test(slug)) {
-    return `plan ${index + 1} is not a numbered plan slug`
-  }
-  if (typeof objective !== "string") {
-    return `plan ${slug} has no objective`
-  }
-  if (!Array.isArray(dependsOn) || dependsOn.some((name) => typeof name !== "string")) {
-    return `plan ${slug} dependencies are not plan names`
-  }
-  return undefined
-}
-
-/** The shape defect of a parsed planning record, if any; location is checked separately. */
-function recordShapeIssue(record: Record<string, unknown>): string | undefined {
-  const required = ["branch", "root", "directory", "baseBranch", "baseOid"]
-  const missing = required.find((field) => typeof record[field] !== "string")
-  if (missing) {
-    return `${missing} is not a string`
-  }
-  const optional = ["repository", "readyOid", "approvedOid"]
-  const malformed = optional.find((field) => !isOptionalString(record[field]))
-  if (malformed) {
-    return `${malformed} is not a string`
-  }
-  if (!Array.isArray(record.plans)) {
-    return "plans is not an array"
-  }
-  return record.plans.map(recordBriefIssue).find((issue) => issue !== undefined)
-}
-
-/**
- * Read and validate one host-owned planning record from `file` in `base`. With a
- * `repository`, the record must name that identity; without one (a legacy
- * directory discovered through its planning worktree), the record's own
- * identity must be the one whose planning directory is `base`.
- * @throws {Error} `invalid planning record <file>: <cause>` for unreadable JSON, a
- * malformed shape, or a record that does not belong at its location.
- */
-async function readPlanningRecord(
-  repository: string | undefined,
-  base: string,
-  file: string,
-): Promise<PlanningRecord> {
-  const text = await readFile(join(base, file), "utf8")
-  try {
-    const parsed = parseJsonTextOrError(text)
-    if ("error" in parsed) {
-      throw parsed.error
-    }
-    if (!isPlainRecord(parsed.value)) {
-      throw new Error("record is not an object")
-    }
-    const record = parsed.value
-    const shape = recordShapeIssue(record)
-    if (shape) {
-      throw new Error(shape)
-    }
-    const expected = repository ?? String(record.repository ?? record.root)
-    if (repository === undefined && planningDirectory(expected) !== base) {
-      throw new Error("record does not belong to this planning directory")
-    }
-    if (!planningRecordAtLocation(expected, base, file, record)) {
-      throw new Error("record does not match its location, repository or branch")
-    }
-    return record as unknown as PlanningRecord
-  } catch (error) {
-    throw new Error(`invalid planning record ${file}: ${errorMessage(error)}`, { cause: error })
-  }
-}
-
 /** A directory that may hold this repository's planning records, with its expected identity. */
 interface PlanningRecordBase {
   base: string
   /** Identity every record there must name; undefined for a discovered legacy directory. */
   repository?: string
+}
+
+interface PlanningRecordFile extends PlanningRecordBase {
+  file: string
 }
 
 /**
@@ -206,11 +111,37 @@ async function planningRecordBases(
 }
 
 /** Record files directly inside `base`; an absent directory lists none. */
-async function planningRecordFiles(base: string): Promise<string[]> {
-  const entries = await unlessMissing(readdir(base), [])
+async function planningRecordFiles(location: PlanningRecordBase): Promise<PlanningRecordFile[]> {
+  const entries = await unlessMissing(readdir(location.base), [])
   return entries
     .filter((entry) => entry.endsWith(PLANNING_RECORD_EXTENSION))
     .toSorted(compareCodeUnits)
+    .map((file) => ({ ...location, file }))
+}
+
+/** Keep validated snapshots private: callers can and do mutate the records they receive. */
+async function readCachedPlanningRecord(
+  { repository, base, file }: PlanningRecordFile,
+  cache: BoundedCacheScan<CachedPlanningRecord>,
+  signal: AbortSignal,
+): Promise<PlanningRecord> {
+  const path = join(base, file)
+  const key = JSON.stringify([path, repository])
+  const signature = await cacheableSignature(path, "file", MAX_CACHED_PLANNING_RECORD_BYTES)
+  signal.throwIfAborted()
+  const cached = cache.get(key)
+  if (cached !== undefined && cached.signature === signature) {
+    cache.keep(key, cached)
+    return structuredClone(cached.record)
+  }
+  const record = await readPlanningRecord(repository, base, file, signal)
+  if (
+    signature !== undefined &&
+    signature === (await cacheableSignature(path, "file", MAX_CACHED_PLANNING_RECORD_BYTES))
+  ) {
+    cache.keep(key, { signature, record: structuredClone(record) })
+  }
+  return record
 }
 
 async function keepExistingBranchRecords(
@@ -227,28 +158,31 @@ async function keepExistingBranchRecords(
   if (branches !== undefined) {
     return records.filter((record) => branches.has(record.branch))
   }
-  const present = await Promise.all(records.map((record) => branchExists(root, record.branch)))
+  const present = await mapBounded(records, PLAN_DOCUMENT_READ_LIMIT, (record, _index, signal) =>
+    branchExists(root, record.branch, signal),
+  )
   return records.filter((_record, index) => present[index])
 }
 
 /**
  * Read only host-owned records at the expected paths of every checkout of this
- * repository, cross-checking Git ownership; any invalid record fails closed.
+ * repository, cross-checking Git ownership on every listing; any invalid record
+ * fails closed. Only validated snapshots unchanged since reading are reused.
  */
 async function listPlanningRecords(root: string): Promise<PlanningRecord[]> {
   const bases = await planningRecordBases(root)
-  const parsed = (
-    await Promise.all(
-      bases.map(async ({ base, repository }) =>
-        Promise.all(
-          (
-            await planningRecordFiles(base)
-          ).map((file) => readPlanningRecord(repository, base, file)),
-        ),
-      ),
-    )
-  ).flat()
+  const listings = await mapBounded(bases, PLAN_DOCUMENT_READ_LIMIT, planningRecordFiles)
+  const cache = boundedCacheScan<CachedPlanningRecord>(
+    PLANNING_RECORD_CACHE_NAME,
+    MAX_CACHED_PLANNING_RECORDS,
+  )
+  const parsed = await mapBounded(
+    listings.flat(),
+    PLAN_DOCUMENT_READ_LIMIT,
+    (file, _index, signal) => readCachedPlanningRecord(file, cache, signal),
+  )
   const records = await keepExistingBranchRecords(root, parsed)
+  cache.publish()
   const seen = new Set<string>()
   return records.filter((record) => {
     if (seen.has(record.directory)) {
@@ -308,13 +242,9 @@ function branchList(records: readonly PlanningRecord[]): string {
 export type { PlanningRecordBase }
 export {
   listPlanningRecords,
-  PLANNING_RECORD_EXTENSION,
+  MAX_CACHED_PLANNING_RECORD_BYTES,
   planningCheckouts,
-  planningDirectory,
-  planningHome,
-  planningRecordAtLocation,
   planningRecordBases,
-  readPlanningRecord,
   savePlanningRecord,
   selectPlanningRecord,
 }

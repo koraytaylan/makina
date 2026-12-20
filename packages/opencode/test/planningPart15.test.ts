@@ -14,11 +14,8 @@ import {
   approvePlanningBranch,
   selectApprovalBatches,
 } from "@makina/core/planningApproval.ts"
-import {
-  listPlanningRecords,
-  planningRecordAtLocation,
-  savePlanningRecord,
-} from "@makina/core/planningRecords.ts"
+import { planningRecordAtLocation } from "@makina/core/planningRecordRead.ts"
+import { listPlanningRecords, savePlanningRecord } from "@makina/core/planningRecords.ts"
 import type { PlanBrief } from "@makina/core/planningTypes.ts"
 import { assignEnv, captureEnv } from "@makina/core/test/env.ts"
 import { removeFixtures } from "@makina/core/test/execution.ts"

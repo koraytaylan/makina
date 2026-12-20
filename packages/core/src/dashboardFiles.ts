@@ -1,12 +1,12 @@
 import type { Dirent } from "node:fs"
-import { lstat, readdir, readFile } from "node:fs/promises"
+import { readdir, readFile } from "node:fs/promises"
 import { basename, join } from "node:path"
 import { CHECKPOINT_FILE, loadCheckpoint, slugDir } from "./checkpoint.ts"
 import type { Checkpoint } from "./checkpointTypes.ts"
 import type { DashboardFile } from "./dashboardTypes.ts"
 import { errorCode, plainFailureCause } from "./errorMessage.ts"
 import { OVER_BOUND_CODE, readBoundedStateFile } from "./fsBoundedRead.ts"
-import { isMissingFileError, statSignature } from "./fsPath.ts"
+import { cacheableSignature, isMissingFileError } from "./fsPath.ts"
 import {
   type BoundedCacheScan,
   boundedCacheScan,
@@ -30,7 +30,6 @@ const CHECKPOINT_CACHE_NAME = "dashboard.checkpoints"
 const MAX_CACHED_DOCUMENTS = 2048
 const MAX_CACHED_DOCUMENT_CHARACTERS = 32_768
 const MAX_CACHED_CHECKPOINTS = 512
-const RACY_CLEAN_WINDOW_MS = 50
 
 interface CachedDocument {
   readonly signature: string
@@ -245,22 +244,6 @@ async function readPlanFiles(
   return { files: files.flat(), ...(readError && { readError }) }
 }
 
-/** A fresh signature outside the racy timestamp window; the actual read reports file errors. */
-async function cacheableSignature(
-  path: string,
-  kind: "file" | "directory" = "file",
-): Promise<string | undefined> {
-  try {
-    const st = await lstat(path, { bigint: true })
-    const expected = (kind === "file" && st.isFile()) || (kind === "directory" && st.isDirectory())
-    if (expected && Date.now() - Number(st.mtimeMs) >= RACY_CLEAN_WINDOW_MS) {
-      return statSignature(st)
-    }
-  } catch {
-    // A failed probe never authorizes a cache hit or replaces the loader's outcome.
-  }
-}
-
 const CHECKPOINT_CACHE = boundedTtlCache<CachedCheckpoint>(
   CHECKPOINT_CACHE_NAME,
   MAX_CACHED_CHECKPOINTS,
@@ -294,10 +277,4 @@ async function readCachedCheckpoint(
 }
 
 export type { CheckpointPoll, DetailPoll, PlanFileSelection }
-export {
-  cacheableSignature,
-  MAX_CACHED_DOCUMENTS,
-  readCachedCheckpoint,
-  readPlanFiles,
-  startSummaryScan,
-}
+export { MAX_CACHED_DOCUMENTS, readCachedCheckpoint, readPlanFiles, startSummaryScan }

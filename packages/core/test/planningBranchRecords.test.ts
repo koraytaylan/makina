@@ -12,10 +12,12 @@ import { revParse } from "../src/gitRepository.ts"
 import { approvePlanningBranch } from "../src/planningApproval.ts"
 import { createPlanningBranch } from "../src/planningBranch.ts"
 import {
-  listPlanningRecords,
   PLANNING_RECORD_EXTENSION,
   planningDirectory,
   readPlanningRecord,
+} from "../src/planningRecordRead.ts"
+import {
+  listPlanningRecords,
   savePlanningRecord,
   selectPlanningRecord,
 } from "../src/planningRecords.ts"

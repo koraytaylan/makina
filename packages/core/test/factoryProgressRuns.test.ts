@@ -245,7 +245,7 @@ test("a lock created during the directory check is probed in the same poll", asy
   await writeCheckpoint(root, slug, { phase: "landed" })
   await utimes(dir, OLD_LOCK_TIME, OLD_LOCK_TIME)
   const lock = runLockPath(root, slug)
-  const files = await import("../src/dashboardFiles.ts")
+  const files = await import("../src/fsPath.ts")
   const signature = files.cacheableSignature
   let listed = false
   const probe = spyOn(files, "cacheableSignature").mockImplementation(async (path, kind) => {

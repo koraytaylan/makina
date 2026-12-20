@@ -4,7 +4,7 @@ import { draftRepairReference } from "./draftRepair.ts"
 import { errorMessage } from "./errorMessage.ts"
 import { shellQuote } from "./execution.ts"
 import type { PlanningQuestion } from "./planningQuestion.ts"
-import { PLANNING_RECORD_EXTENSION } from "./planningRecords.ts"
+import { PLANNING_RECORD_EXTENSION } from "./planningRecordRead.ts"
 import type { PlanningRecord } from "./planningTypes.ts"
 
 /**

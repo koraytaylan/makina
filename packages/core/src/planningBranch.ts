@@ -10,12 +10,8 @@ import { removeRegisteredWorktree, serializedWorktree } from "./gitWorktree.ts"
 import { planDirectoryPattern } from "./patterns.ts"
 import { formatPlanNumber, parsePlanNumber } from "./planNumbers.ts"
 import { numberPlanBriefs, reservedPlanNames, validatePlanningSlug } from "./planningBriefs.ts"
-import {
-  listPlanningRecords,
-  PLANNING_RECORD_EXTENSION,
-  planningDirectory,
-  savePlanningRecord,
-} from "./planningRecords.ts"
+import { PLANNING_RECORD_EXTENSION, planningDirectory } from "./planningRecordRead.ts"
+import { listPlanningRecords, savePlanningRecord } from "./planningRecords.ts"
 import type { PlanningRecord } from "./planningTypes.ts"
 import { PLAN_RECORDS_ROOT } from "./planPaths.ts"
 import { foldSequentially, REPEAT, repeatSequentially } from "./sequential.ts"

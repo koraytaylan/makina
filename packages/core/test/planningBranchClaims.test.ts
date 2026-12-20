@@ -11,11 +11,8 @@ import { gitOk } from "../src/git.ts"
 import { revParse } from "../src/gitRepository.ts"
 import { approvePlanningBranch } from "../src/planningApproval.ts"
 import { claimPlanningBranch, createPlanningBranch } from "../src/planningBranch.ts"
-import {
-  listPlanningRecords,
-  PLANNING_RECORD_EXTENSION,
-  planningDirectory,
-} from "../src/planningRecords.ts"
+import { PLANNING_RECORD_EXTENSION, planningDirectory } from "../src/planningRecordRead.ts"
+import { listPlanningRecords } from "../src/planningRecords.ts"
 import { assignEnv } from "./env.ts"
 import { scratchInto, sh } from "./execution.ts"
 import { reviewedBatch } from "./planFixture.ts"

@@ -214,7 +214,31 @@ function statSignature(st: BigIntStats): string {
   return `${st.dev}:${st.ino}:${st.size}:${st.mtimeNs}:${st.ctimeNs}`
 }
 
+const RACY_CLEAN_WINDOW_MS = 50
+
+/** A fresh signature outside the racy timestamp window; the actual read reports file errors. */
+async function cacheableSignature(
+  path: string,
+  kind: "file" | "directory" = "file",
+  maxBytes = Number.MAX_SAFE_INTEGER,
+): Promise<string | undefined> {
+  try {
+    const st = await lstat(path, { bigint: true })
+    const expected = (kind === "file" && st.isFile()) || (kind === "directory" && st.isDirectory())
+    if (
+      expected &&
+      st.size <= maxBytes &&
+      Date.now() - Number(st.mtimeMs) >= RACY_CLEAN_WINDOW_MS
+    ) {
+      return statSignature(st)
+    }
+  } catch {
+    // A failed probe never authorizes a cache hit or replaces the loader's outcome.
+  }
+}
+
 export {
+  cacheableSignature,
   isAbsentPathError,
   isMissingFileError,
   lstatIfPresent,

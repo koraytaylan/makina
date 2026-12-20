@@ -10,6 +10,7 @@ import { noop } from "./noop.ts"
 import { PLAN_NUMBER_WIDTH } from "./patterns.ts"
 import { existingPlans } from "./planNumbers.ts"
 import { assertApprovalPreconditions, withApprovalCheckout } from "./planningApprovalChecks.ts"
+import { dependencyOrder } from "./planningApprovalOrder.ts"
 import { approvalSubject, isRecordedLanding, unrecordedLanding } from "./planningLanding.ts"
 import { listPlanningRecords, savePlanningRecord, selectPlanningRecord } from "./planningRecords.ts"
 import type { PlanningRecord } from "./planningTypes.ts"
@@ -40,30 +41,6 @@ function selectApprovalBatches(records: PlanningRecord[], arg: string): Planning
     return dependencyOrder(records.filter((record) => !record.approvedOid))
   }
   return dependencyOrder([selectPlanningRecord(records, arg)])
-}
-
-/**
- * Orders batches so each follows the other batches that provide a plan it depends on. A dependency
- * cycle keeps listing order, and its refusal then names the dangling plan.
- */
-function dependencyOrder(batches: PlanningRecord[]): PlanningRecord[] {
-  const remaining = [...batches]
-  const ordered: PlanningRecord[] = []
-  while (remaining.length > 0) {
-    const ready = remaining.findIndex((record) => !dependsOnOther(record, remaining))
-    ordered.push(...remaining.splice(Math.max(ready, 0), 1))
-  }
-  return ordered
-}
-
-/** True when a plan of `record` depends on a plan that another of `batches` provides. */
-function dependsOnOther(record: PlanningRecord, batches: PlanningRecord[]): boolean {
-  const others = batches.filter((other) => other !== record)
-  return record.plans.some((plan) =>
-    plan.dependsOn.some((slug) =>
-      others.some((other) => other.plans.some((provided) => provided.slug === slug)),
-    ),
-  )
 }
 
 /**

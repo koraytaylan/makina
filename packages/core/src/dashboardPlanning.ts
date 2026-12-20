@@ -2,7 +2,6 @@ import { readdir, stat } from "node:fs/promises"
 import { join } from "node:path"
 import { PLANNING_BRANCH_PREFIX } from "./checkpoint.ts"
 import { compareCodeUnits } from "./compare.ts"
-import { cacheableSignature } from "./dashboardFiles.ts"
 import {
   invalidPlanningRecordPlan,
   UNREADABLE_PLANNING_DIRECTORY,
@@ -10,17 +9,16 @@ import {
 } from "./dashboardInvalid.ts"
 import type { DashboardPlan } from "./dashboardTypes.ts"
 import { errorMessage } from "./errorMessage.ts"
-import { isMissingFileError } from "./fsPath.ts"
+import { cacheableSignature, isMissingFileError } from "./fsPath.ts"
 import { branchExists, existingBranches, tryRepositoryRoot } from "./gitRepository.ts"
 import { type BoundedCacheScan, boundedCacheScan, reloadSafeRegistry } from "./hostRegistry.ts"
 import {
   PLANNING_RECORD_EXTENSION,
-  type PlanningRecordBase,
   planningDirectory,
   planningHome,
-  planningRecordBases,
   readPlanningRecord,
-} from "./planningRecords.ts"
+} from "./planningRecordRead.ts"
+import { type PlanningRecordBase, planningRecordBases } from "./planningRecords.ts"
 import type { PlanningRecord } from "./planningTypes.ts"
 import { PLAN_DOCUMENT_READ_LIMIT } from "./planPaths.ts"
 import { mapBounded } from "./sequential.ts"

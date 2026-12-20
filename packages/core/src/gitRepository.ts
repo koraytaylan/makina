@@ -307,9 +307,13 @@ const NO_SUCH_OBJECT_EXIT_CODE = 1
  * The object id `rev` names in `cwd`, or undefined when Git answers that it names no object.
  * @throws {Error} With Git's diagnostics when Git fails otherwise, such as on a corrupt object.
  */
-async function resolveRevision(cwd: string, rev: string): Promise<string | undefined> {
+async function resolveRevision(
+  cwd: string,
+  rev: string,
+  signal?: AbortSignal,
+): Promise<string | undefined> {
   const args = ["rev-parse", "--verify", "--quiet", rev]
-  const result = await git(cwd, args)
+  const result = await git(cwd, args, { signal })
   if (result.code === 0) {
     return result.stdout.trim()
   }
@@ -323,8 +327,8 @@ async function resolveRevision(cwd: string, rev: string): Promise<string | undef
  * Test a local branch reference, not a remote-tracking branch or tag.
  * @throws {Error} When Git cannot tell, as {@link resolveRevision} does.
  */
-async function branchExists(cwd: string, branch: string): Promise<boolean> {
-  return (await resolveRevision(cwd, `${BRANCH_REF_PREFIX}${branch}`)) !== undefined
+async function branchExists(cwd: string, branch: string, signal?: AbortSignal): Promise<boolean> {
+  return (await resolveRevision(cwd, `${BRANCH_REF_PREFIX}${branch}`, signal)) !== undefined
 }
 
 /**

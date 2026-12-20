@@ -24,6 +24,7 @@ import {
 registerPlanningBranchFixtures()
 
 const GITHUB = { repository: REPOSITORY, token: TOKEN }
+const { planningDirectory } = await import("../src/planningRecordRead.ts")
 const planningRecords = await import("../src/planningRecords.ts")
 const BACKED_OFF_ITEMS = 50
 
@@ -31,7 +32,7 @@ test("a poll of 50 ready items in approval backoff lists the planning records on
   await withFakeGithub(GITHUB, async (github) => {
     const { root, inputs, reader } = await intakeHarness(github)
     const baseOid = await revParse(root, "HEAD")
-    const base = planningRecords.planningDirectory(root)
+    const base = planningDirectory(root)
     const cause = "approval refused"
     const start = Date.now()
     const approvalRetry = { at: start + TRACKER_RETRY_MS, failures: 1, cause }

@@ -7,7 +7,7 @@ import { gitOk } from "../src/git.ts"
 import { branchExists, revParse } from "../src/gitRepository.ts"
 import { listWorktrees } from "../src/gitWorktree.ts"
 import { createPlanningBranch, discardPlanningBranch } from "../src/planningBranch.ts"
-import { PLANNING_RECORD_EXTENSION } from "../src/planningRecords.ts"
+import { PLANNING_RECORD_EXTENSION } from "../src/planningRecordRead.ts"
 import {
   fixture,
   mathCore,

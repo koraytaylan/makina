@@ -1,13 +1,9 @@
 import { readdir } from "node:fs/promises"
 import { join } from "node:path"
 import { factoryDir } from "./checkpoint.ts"
-import {
-  cacheableSignature,
-  MAX_CACHED_DOCUMENTS,
-  type startSummaryScan,
-} from "./dashboardFiles.ts"
+import { MAX_CACHED_DOCUMENTS, type startSummaryScan } from "./dashboardFiles.ts"
 import type { DashboardFile, DashboardPlan } from "./dashboardTypes.ts"
-import { unlessMissing } from "./fsPath.ts"
+import { cacheableSignature, unlessMissing } from "./fsPath.ts"
 import type { PlanDocument } from "./planDocument.ts"
 import { PLAN_SCOPE_DOCUMENT, PLAN_STATUS_DOCUMENT } from "./planPaths.ts"
 import type { PlanStatusRecord } from "./status.ts"

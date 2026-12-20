@@ -8,7 +8,7 @@ import { gitOk, shortOid } from "@makina/core/git.ts"
 import { noop } from "@makina/core/noop.ts"
 import { validatePlan } from "@makina/core/plan.ts"
 import { existingPlans } from "@makina/core/planNumbers.ts"
-import { planningDirectory } from "@makina/core/planningRecords.ts"
+import { planningDirectory } from "@makina/core/planningRecordRead.ts"
 import { initTestRepository, sh } from "@makina/core/test/execution.ts"
 import {
   ARCHITECTURE,
