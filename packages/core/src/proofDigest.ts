@@ -121,7 +121,14 @@ async function proofEnvironment(
     directory,
     env,
   )
-  if (!complete || (scripts.length > 0 && env.BASH_ENV)) {
+  if (env.BASH_ENV) {
+    return {
+      variables,
+      programs,
+      bypass: "Bash startup file can change the verification environment",
+    }
+  }
+  if (!complete) {
     return { variables, programs, bypass: "command or working directory is not static" }
   }
   if (scripts.length === 0) {

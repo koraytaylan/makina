@@ -2451,7 +2451,9 @@ and gates with other declared inputs. Fresh scratch directories do not affect re
 When Makina cannot identify a program, for example when a variable supplies
 its name or a command runs through `sh -c`, it skips reuse for that gate and
 for readiness proofs that run it. It runs such setup commands separately
-for each gate. A checkout script reached through a symlink, a possible
+for each gate. When `BASH_ENV` names a Bash startup file, gates, setup
+commands and readiness proofs run afresh because that file can change
+the commands or their environment. A checkout script reached through a symlink, a possible
 change of working directory or an unsupported interpreter also requires a
 fresh check. When a preflight or witness uses a checkout program, readiness
 runs fresh because the working tree cannot identify the script in a

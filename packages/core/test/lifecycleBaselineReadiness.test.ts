@@ -9,6 +9,7 @@ import { parseExecutionChecks } from "../src/executionParse.ts"
 import { runExecutionChecks } from "../src/executionWitness.ts"
 import { revParse } from "../src/gitRepository.ts"
 import { readinessKey } from "../src/readinessProof.ts"
+import { withEnv } from "./env.ts"
 import { EXECUTABLE_MODE, removeFixtures } from "./execution.ts"
 import {
   fixture,
@@ -30,14 +31,20 @@ async function readinessFixture() {
   return { root, plan, key: () => readinessKey({ root, plan, ref, approvalRef: ref, config }) }
 }
 
-test("a readiness witness cannot key a checkout script from the working tree", async () => {
+test("readiness cannot reuse proofs with a checkout script or a Bash startup file", async () => {
   const { root, plan, key } = await readinessFixture()
   const route = required(plan.executionChecks?.[0], "bootstrap route")
+  const { command } = route
   route.command = "./check.sh"
   const before = await key()
   expect(before.reusable).toBe(false)
   await writeFile(join(root, "check.sh"), "#!/bin/sh\nexit 0\n", { mode: EXECUTABLE_MODE })
   expect(await key()).toEqual(before)
+  route.command = command
+  const variable = "BASH_ENV"
+  await withEnv({ [variable]: "startup" }, async () => {
+    expect((await key()).reusable).toBe(false)
+  })
 })
 
 test("an acceptance-only command stays in the plan digest but its executable does not", async () => {

@@ -9,13 +9,14 @@ import { MAX_PROOF_SCRIPT_BYTES } from "../src/proofScripts.ts"
 import type { Gate } from "../src/types.ts"
 import { withEnv } from "./env.ts"
 import { EXECUTABLE_MODE, removeFixtures } from "./execution.ts"
-import { checkout, gatesDirectories } from "./gatesFixtures.ts"
+import { checkout, gatesDirectories, scratchDirectory } from "./gatesFixtures.ts"
 import { journalOfType, testJournal } from "./journalFixture.ts"
 import { withProgramStub } from "./programStub.ts"
 
 afterEach(() => removeFixtures(gatesDirectories.splice(0)))
 
 const PROOF_TOOL = "makina-test-gate-tool"
+const BASH_STARTUP_VARIABLE = "BASH_ENV"
 
 test.each([
   ["checkout", "./check.sh"],
@@ -74,11 +75,47 @@ test("a shell startup file can change the script directory, so each invocation r
   await writeFile(startup, "cd out\n")
   const gate = { name: "script", command: "./check.sh", inputs: ["input"] }
   const run = () => runGates([gate], root, noop, { rejectCheckoutChanges: true })
-  const variable = "BASH_ENV"
-  await withEnv({ [variable]: startup }, async () => {
+  await withEnv({ [BASH_STARTUP_VARIABLE]: startup }, async () => {
     expect((await run())[0]?.passed).toBe(true)
     await writeFile(startup, "true\n")
     expect((await run())[0]?.passed).toBe(false)
+  })
+})
+
+test.each(["checkout", "declared", "setup"])(
+  "a %s proof runs afresh when Bash reads an external startup file",
+  async (scope) => {
+    const root = await checkout()
+    const startup = join(await scratchDirectory(), "startup")
+    await writeFile(startup, "export EXPECT=yes\n")
+    const check = { name: "check", command: 'test "$EXPECT" = yes' }
+    let gate: Gate = check
+    if (scope === "declared") {
+      gate = { ...check, inputs: ["input"] }
+    }
+    if (scope === "setup") {
+      gate = { name: "check", command: "cat input", setup: [check] }
+    }
+    await withEnv({ [BASH_STARTUP_VARIABLE]: startup }, async () => {
+      const run = () => runGates([gate], root, noop, { rejectCheckoutChanges: true })
+      expect((await run())[0]?.passed).toBe(true)
+      expect((await run())[0]?.reused).toBeUndefined()
+      await writeFile(startup, "export EXPECT=no\n")
+      expect((await run())[0]?.passed).toBe(false)
+    })
+  },
+)
+
+test("two gates run setup separately when Bash reads a startup file", async () => {
+  const root = await checkout()
+  const startup = join(await scratchDirectory(), "startup")
+  await writeFile(startup, "true\n")
+  const setup = [{ name: "prepare", command: "mkdir -p out && printf x >> out/runs" }]
+  const gates = ["first", "second"].map((name) => ({ name, command: "cat out/runs", setup }))
+  await withEnv({ [BASH_STARTUP_VARIABLE]: startup }, async () => {
+    const results = await runGates(gates, root, noop, { rejectCheckoutChanges: true })
+    expect(results.map((result) => result.passed)).toEqual([true, true])
+    expect(await readFile(join(root, "out", "runs"), "utf8")).toBe("xx")
   })
 })
 
