@@ -107,22 +107,39 @@ async function linkEntry(file: string, path: string, info: Stats): Promise<Snaps
   return { path, kind: "symlink", mode: info.mode, digest: sha256Hex(target) }
 }
 
-/** Every path under `directory`, relative to it, without entering a link; a directory that vanished holds none. */
-async function treePaths(directory: string, signal?: AbortSignal, prefix = ""): Promise<string[]> {
-  const entries = await unlessAbsent(readdir(join(directory, prefix), { withFileTypes: true }), [])
-  const below = await mapBounded(
-    entries,
-    TREE_SCAN_CONCURRENCY,
-    async (entry, _, childSignal) => {
-      const path = join(prefix, entry.name)
-      if (entry.isDirectory()) {
-        return [path, ...(await treePaths(directory, childSignal, path))]
-      }
-      return [path]
-    },
-    { parent: signal },
-  )
-  return below.flat()
+/**
+ * Every relative path under `directory`, sharing one read bound across the tree without entering
+ * links. A directory that vanished holds none.
+ */
+function treePaths(directory: string, signal?: AbortSignal): Promise<string[]> {
+  const paths: string[] = []
+  let directories = [""]
+  return repeatSequentially<string[]>(async () => {
+    if (directories.length === 0) {
+      signal?.throwIfAborted()
+      return paths
+    }
+    const next: string[] = []
+    await mapBounded(
+      directories,
+      TREE_SCAN_CONCURRENCY,
+      async (prefix, _, childSignal) => {
+        const listing = readdir(join(directory, prefix), { withFileTypes: true })
+        const entries = await unlessAbsent(listing, [])
+        childSignal.throwIfAborted()
+        for (const entry of entries) {
+          const path = join(prefix, entry.name)
+          paths.push(path)
+          if (entry.isDirectory()) {
+            next.push(path)
+          }
+        }
+      },
+      { parent: signal },
+    )
+    directories = next
+    return REPEAT
+  })
 }
 
 /**
@@ -301,4 +318,5 @@ export {
   SNAPSHOT_FRAME_WINDOW,
   SNAPSHOT_HASH_CONCURRENCY,
   snapshotEntry,
+  TREE_SCAN_CONCURRENCY,
 }
