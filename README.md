@@ -1598,8 +1598,10 @@ or hard-linked to another name) is refused before anything changes, as is a
 snapshot home or checkout whose path holds the list separator, or a checkout `live`
 would name whose path begins or ends with whitespace, and a list your environment exports that the written settings now
 override is reported. Before the settings name a new snapshot, `claude plugin validate`
-must exit successfully for both plugin folders and report no load errors.
-A timeout or failed exit refuses the deploy even if the validator wrote a clean report. The
+must exit successfully for both plugin folders and report no load errors, and each
+folder's hooks modules must then load and register their hooks in a runtime without
+the `Bun` global, as Claude Code's mod runtime has none; the validator only analyzes
+a hooks module and never runs it. A timeout or failed exit refuses the deploy even if the validator wrote a clean report. The
 deploy is refused naming the folder and its errors, and the settings, entries and the sessions that start next keep the
 snapshot they had.
 A session already running keeps the snapshot it started from, so nothing

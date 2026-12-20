@@ -14,6 +14,7 @@ import { parseJsonTextOrError } from "@makina/core/jsonSpans.ts"
 import { isPlainRecord } from "@makina/core/record.ts"
 import { runShell } from "@makina/core/runShell.ts"
 import { GUARD_PLUGIN_FOLDER } from "./claudeSettings.ts"
+import { hooksRuntimeErrors } from "./hooksRuntime.ts"
 import { findProgram, type ProgramFinder } from "./hosts.ts"
 
 /** The load errors Claude Code reports for one plugin folder; none means it loads. */
@@ -125,13 +126,29 @@ async function claudePluginErrors(
 }
 
 /**
+ * The load errors of one plugin folder: Claude Code's own validator's, then those of running its hooks modules
+ * in a runtime without `Bun`, which the validator does not do. The second check waits for the first, since a
+ * folder the validator refuses may have no module worth building.
+ */
+async function pluginLoadErrors(
+  pluginDir: string,
+  validate: PluginValidator = claudePluginErrors,
+): Promise<readonly string[]> {
+  const errors = await validate(pluginDir)
+  if (errors.length > 0) {
+    return errors
+  }
+  return hooksRuntimeErrors(pluginDir)
+}
+
+/**
  * Refuses a snapshot that Claude Code would not load: every plugin folder it serves must validate with no
- * error. Nothing is named in the settings before this passes.
+ * error, and its hooks modules must load without `Bun`. Nothing is named in the settings before this passes.
  * @throws {Error} Naming the folder and its errors.
  */
 async function requireLoadablePlugins(
   snapshot: string,
-  validate: PluginValidator = (pluginDir) => claudePluginErrors(pluginDir),
+  validate: PluginValidator = (pluginDir) => pluginLoadErrors(pluginDir),
 ): Promise<void> {
   const folders = [snapshot, join(snapshot, GUARD_PLUGIN_FOLDER)]
   const allErrors = await Promise.all(folders.map((pluginDir) => validate(pluginDir)))
@@ -146,4 +163,10 @@ async function requireLoadablePlugins(
 }
 
 export type { PluginValidator }
-export { claudePluginErrors, reportErrors, requireClaudeProgram, requireLoadablePlugins }
+export {
+  claudePluginErrors,
+  pluginLoadErrors,
+  reportErrors,
+  requireClaudeProgram,
+  requireLoadablePlugins,
+}
