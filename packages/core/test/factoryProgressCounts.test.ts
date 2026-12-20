@@ -1,6 +1,12 @@
 import { describe, expect, spyOn, test } from "bun:test"
+import { mkdir, utimes } from "node:fs/promises"
+import { slugDir } from "../src/checkpoint.ts"
+import { MAX_LOCK_FREE_DIRECTORIES } from "../src/dashboardLocks.ts"
 import { loadFactoryProgress } from "../src/factoryProgress.ts"
+import { formatPlanNumber } from "../src/planNumbers.ts"
+import { mapBounded } from "../src/sequential.ts"
 import {
+  OLD_LOCK_TIME,
   scratch,
   tasksModule,
   writeCheckpoint,
@@ -43,5 +49,27 @@ test("retries a transient packet read failure even when packet identities do not
     expect(reads).toHaveBeenCalledTimes(2)
   } finally {
     reads.mockRestore()
+  }
+})
+
+test("a progress scan larger than the lock cache lists only the overflow on its next pass", async () => {
+  const root = await scratch()
+  const overflow = 128
+  const width = 16
+  const directories = Array.from({ length: MAX_LOCK_FREE_DIRECTORIES + overflow }, (_, index) =>
+    slugDir(root, `${formatPlanNumber(index + 1)}-history`),
+  )
+  await mapBounded(directories, width, async (dir) => {
+    await mkdir(dir, { recursive: true })
+    await utimes(dir, OLD_LOCK_TIME, OLD_LOCK_TIME)
+  })
+  expect(await loadFactoryProgress(root, "other")).toBeUndefined()
+  const listings = spyOn(await import("node:fs/promises"), "readdir")
+  try {
+    expect(await loadFactoryProgress(root, "other")).toBeUndefined()
+    const history = new Set(directories)
+    expect(listings.mock.calls.filter(([path]) => history.has(String(path)))).toHaveLength(overflow)
+  } finally {
+    listings.mockRestore()
   }
 })

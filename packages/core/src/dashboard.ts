@@ -16,6 +16,7 @@ import {
   UNREADABLE_LEGACY_DRAFTS,
   UNREADABLE_PUBLISHED_PLANS,
 } from "./dashboardInvalid.ts"
+import { startLockScan } from "./dashboardLocks.ts"
 import { readPendingPlanningRecords } from "./dashboardPlanning.ts"
 import {
   executionRunsTasks,
@@ -85,19 +86,6 @@ async function readPlanCheckpoint(
   } catch (error) {
     return { checkpointError: checkpointFailureText(error) }
   }
-}
-
-/** The observed run state of a published plan; a staged draft is never observed. */
-function observedRunOf(
-  root: string,
-  slug: string,
-  staged: boolean,
-  checkpoint: Checkpoint | undefined,
-): Promise<ObservedRunState | undefined> {
-  if (staged) {
-    return Promise.resolve(undefined)
-  }
-  return observeRunState(root, slug, checkpoint)
 }
 
 /**
@@ -229,7 +217,10 @@ async function readRun(root: string, slug: string, staged: boolean, options: Pla
     staged,
     options.checkpoints,
   )
-  const observed = await observedRunOf(root, slug, staged, checkpoint)
+  let observed: ObservedRunState | undefined
+  if (!staged) {
+    observed = await observeRunState(root, slug, checkpoint, options.locks)
+  }
   const execution = planExecution(observed?.state, checkpoint, checkpointError)
   if (prior && prior.execution === execution && prior.checkpoint === checkpoint) {
     return { prior }
@@ -238,6 +229,7 @@ async function readRun(root: string, slug: string, staged: boolean, options: Pla
 }
 
 interface PlanReadOptions {
+  locks?: ReturnType<typeof startLockScan>
   live?: LivePlanRead
   history?: Awaited<ReturnType<typeof bandScan>>
   checkpoints?: CheckpointPoll
@@ -430,6 +422,7 @@ async function scanPlans(
   }
   const statusRecords = new Map<string, Promise<PlanStatusRecord>>()
   const summaryScan = startSummaryScan()
+  const locks = startLockScan()
   const [published, staged, planning, history] = await Promise.all([
     listPlanDirectories(plansDirPath(root), UNREADABLE_PUBLISHED_PLANS, live?.schedule),
     listPlanDirectories(draftsDir(root), UNREADABLE_LEGACY_DRAFTS),
@@ -442,6 +435,7 @@ async function scanPlans(
         readPlan(root, slug, false, {
           live,
           checkpoints,
+          locks,
           history,
           summaryScan,
           getRollupBoard,
@@ -456,6 +450,7 @@ async function scanPlans(
     ),
   ]
   const plans = await mapBounded(reads, PLAN_READ_LIMIT, (read) => read())
+  locks.publish()
   summaryScan.publish()
   if (poll && checkpoints) {
     poll.checkpoints = checkpoints.current

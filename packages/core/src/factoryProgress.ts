@@ -4,6 +4,7 @@ import { factoryStateSlugs } from "./checkpoint.ts"
 import type { Checkpoint } from "./checkpointTypes.ts"
 import { compareCodeUnits } from "./compare.ts"
 import { type CheckpointPoll, readCachedCheckpoint } from "./dashboardFiles.ts"
+import { startLockScan } from "./dashboardLocks.ts"
 import {
   executionMayBeLive,
   LIVE_RUN_STATES,
@@ -124,6 +125,7 @@ async function selectRun(
   sessionId: string,
 ): Promise<{ run: ProgressRun; checkpointErrors?: string[] } | undefined> {
   const slugs = await factoryStateSlugs(root)
+  const locks = startLockScan()
   const poll: CheckpointPoll = { previous: CHECKPOINTS_BY_ROOT.get(root), current: new Map() }
   const results = await mapBounded(slugs, CHECKPOINT_READ_LIMIT, async (slug) => {
     let checkpoint: Checkpoint | undefined
@@ -132,7 +134,7 @@ async function selectRun(
     } catch (error) {
       return { failure: { slug, error } }
     }
-    const observed = await observeRunState(root, slug, checkpoint)
+    const observed = await observeRunState(root, slug, checkpoint, locks)
     const own = checkpoint?.invokingSessionID === sessionId
     const live = executionMayBeLive(RUN_STATE_LABELS[observed.state])
     if (!(live || own)) {
@@ -140,19 +142,17 @@ async function selectRun(
     }
     return { run: { slug, checkpoint, observed, live, own } }
   })
+  locks.publish()
   CHECKPOINTS_BY_ROOT.set(root, poll.current)
   const runs = results.map((result) => result?.run)
   const failures = results.flatMap((result) => result?.failure ?? [])
-  const [firstFailure] = failures
-  if (!firstFailure) {
+  if (failures.length === 0) {
     const run = bestRun(runs)
     return run && { run }
   }
-  const run = bestRun(
-    runs.filter((candidate) => candidate?.live && candidate.observed.state !== "unverified"),
-  )
+  const run = bestRun(runs.filter((item) => item?.live && item.observed.state !== "unverified"))
   if (!run) {
-    throw firstFailure.error
+    throw failures[0].error
   }
   const checkpointErrors = failures.map(
     ({ slug, error }) => `${printableText(slug)}: ${checkpointFailureText(error)}`,

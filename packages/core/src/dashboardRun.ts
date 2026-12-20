@@ -4,7 +4,7 @@ import { admissionIsLive, runLockIsLive, selfRepairIsLive } from "./checkpointLo
 import { stopRequested } from "./checkpointStop.ts"
 import type { Checkpoint, TaskCheckpoint } from "./checkpointTypes.ts"
 import { APPROVE_COMMAND_NAME, REPAIR_COMMAND_NAME } from "./commandText.ts"
-import { noLockEntries } from "./dashboardLocks.ts"
+import { noLockEntries, type startLockScan } from "./dashboardLocks.ts"
 import {
   type DashboardPlan,
   type ObservedRunState,
@@ -139,8 +139,9 @@ async function observeRunState(
   root: string,
   slug: string,
   checkpoint: Checkpoint | undefined,
+  locks?: ReturnType<typeof startLockScan>,
 ): Promise<ObservedRunState> {
-  if (await noLockEntries(root, slug)) {
+  if (await noLockEntries(root, slug, locks)) {
     return settledRunState(checkpoint)
   }
   try {

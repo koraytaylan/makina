@@ -761,7 +761,10 @@ before reusing a completed plan. One directory listing identifies plans
 with no local run state. New state triggers a fresh check on that refresh.
 The OpenCode footer and Claude Code progress band can reuse completed plan
 summaries for up to 30 seconds. They still check for new plans and run state
-on each look. If a task packet cannot be read, the next poll retries it even
+on each look. Progress scans keep the previous set of unchanged lock-free
+directories available throughout the scan, even for histories larger than
+the cache. Each poll still checks existing locks for live owners.
+If a task packet cannot be read, the next poll retries it even
 when the file appears unchanged. Opening the dashboard reads current records.
 Claude Code’s plan index uses the progress line in `STATUS.md` for completed
 plans and omits progress when that line is absent.
