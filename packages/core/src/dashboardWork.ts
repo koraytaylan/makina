@@ -16,7 +16,7 @@ import {
 } from "./dashboardTracker.ts"
 import { errorMessage, refusalReason } from "./errorMessage.ts"
 import { excerpt, printableText } from "./excerpt.ts"
-import { listDashboardIntake } from "./intakeRecord.ts"
+import { readDashboardIntake } from "./intakeRecord.ts"
 import type { IntakeRecord, IntakeState } from "./intakeRecordShape.ts"
 import { closeFailureText, completionWarning, intakeRetryTime } from "./intakeText.ts"
 import { MAX_NEXT_ITEMS } from "./nowViewBounds.ts"
@@ -63,6 +63,8 @@ interface DashboardWork {
   readonly refresh?: string
   /** Why the tracker or the records could not be read in full, which never quotes a token. */
   readonly error?: string
+  /** Availability is unknown because the intake queue could not be read in full. */
+  readonly intakeError?: string
 }
 
 /** The most items the dashboard lists; the rest are counted. */
@@ -87,21 +89,17 @@ const STATE_RANK: Readonly<Record<WorkState, number>> = {
 async function takenItems(
   root: string,
   target: TrackerTarget,
-  intakeRecords?: readonly IntakeRecord[],
-  repository?: string,
+  { intakeRecords, intakeError, repository }: DashboardWorkOptions,
 ): Promise<{ records: readonly IntakeRecord[]; error?: string }> {
   if (intakeRecords !== undefined) {
     return {
       records: intakeRecords.filter(
         (record) => record.tracker === target.tracker && record.source === target.source,
       ),
+      ...(intakeError !== undefined && { error: intakeError }),
     }
   }
-  try {
-    return { records: await listDashboardIntake(root, target, repository) }
-  } catch (error) {
-    return { records: [], error: refusalReason(errorMessage(error)) }
-  }
+  return await readDashboardIntake(root, target, repository)
 }
 
 /** One item of the dashboard from a tracker item and the record of it, when it was taken. */
@@ -151,16 +149,19 @@ function listedItem(
 /**
  * The tracker's items with where each stands, then the items taken that the tracker no longer lists
  * (closed, or no longer selected), sorted so what wants a person comes first. A stable tie keeps
- * available items in intake order, including the order a Jira query requests.
+ * available items in intake order, including the order a Jira query requests. An incomplete
+ * intake read withholds tracker-only items because their availability cannot be established.
  */
 function mergedItems(
   look: TrackerLook,
   records: readonly IntakeRecord[],
+  complete: boolean,
 ): readonly DashboardWorkItem[] {
   const taken = new Map(records.map((record) => [record.key, record]))
-  const listedKeys = new Set(look.items.map((item) => item.key))
+  const selected = look.items.filter((item) => complete || taken.has(item.key))
+  const listedKeys = new Set(selected.map((item) => item.key))
   const items = [
-    ...look.items.map((item) => listedItem(item, taken.get(item.key))),
+    ...selected.map((item) => listedItem(item, taken.get(item.key))),
     ...records
       .filter((record) => !listedKeys.has(record.key))
       .map((record) => listedItem(record, record)),
@@ -186,6 +187,7 @@ interface DashboardWorkOptions extends TrackerOptions {
   readonly repository?: string
   readonly tracker?: Promise<ResolvedTracker>
   readonly intakeRecords?: readonly IntakeRecord[]
+  readonly intakeError?: string
 }
 
 async function resolveWorkConfig(
@@ -233,9 +235,9 @@ async function loadDashboardWork(
   }
   const [look, taken] = await Promise.all([
     trackerLook({ root, config }, tracker, options),
-    takenItems(root, tracker.target, options.intakeRecords, options.repository),
+    takenItems(root, tracker.target, options),
   ])
-  const merged = mergedItems(look, taken.records)
+  const merged = mergedItems(look, taken.records, taken.error === undefined)
   const available = merged.filter((item) => item.state === "available")
   const errors = [look.error, taken.error].filter((error) => error !== undefined)
   return {
@@ -243,15 +245,17 @@ async function loadDashboardWork(
     service,
     selection,
     ...(look.refreshing && { refresh: `Refreshing ${service}.` }),
-    ...(merged.length > MAX_WORK_ITEMS && {
-      available: {
-        items: available.slice(0, MAX_NEXT_ITEMS),
-        more: Math.max(0, available.length - MAX_NEXT_ITEMS),
-      },
-    }),
+    ...(taken.error === undefined &&
+      merged.length > MAX_WORK_ITEMS && {
+        available: {
+          items: available.slice(0, MAX_NEXT_ITEMS),
+          more: Math.max(0, available.length - MAX_NEXT_ITEMS),
+        },
+      }),
     items: merged.slice(0, MAX_WORK_ITEMS),
     more: Math.max(0, merged.length - MAX_WORK_ITEMS),
     ...(errors.length > 0 && { error: errors.join("; ") }),
+    ...(taken.error !== undefined && { intakeError: taken.error }),
   }
 }
 

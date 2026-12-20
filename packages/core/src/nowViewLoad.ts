@@ -10,13 +10,12 @@ import { type DashboardPlanPoll, loadDashboardPlansIn } from "./dashboard.ts"
 import { executionMayBeLive } from "./dashboardRun.ts"
 import type { DashboardPlan } from "./dashboardTypes.ts"
 import { type DashboardWork, loadDashboardWork } from "./dashboardWork.ts"
-import { errorMessage } from "./errorMessage.ts"
-import { listDashboardIntake } from "./intakeRecord.ts"
-import type { IntakeRecord } from "./intakeRecordShape.ts"
+import { errorMessage, refusalReason } from "./errorMessage.ts"
+import { type DashboardIntakeRead, readDashboardIntake } from "./intakeRecord.ts"
 import { pidIsLive } from "./lockGuard.ts"
 import { liveAutoModes } from "./modeControl.ts"
 import { nowView } from "./nowView.ts"
-import type { NowRunInput, NowSettings, NowViewInputs } from "./nowViewInputs.ts"
+import type { NowIntake, NowRunInput, NowSettings, NowViewInputs } from "./nowViewInputs.ts"
 import type { NowView } from "./nowViewTypes.ts"
 import { readFactoryActivity } from "./progress.ts"
 import { mapBounded } from "./sequential.ts"
@@ -137,21 +136,18 @@ async function runInput(
 async function rawIntakeOf(
   root: string,
   tracker: Promise<ResolvedTracker> | undefined,
-  failures: string[],
   repositoryOf: () => Promise<string>,
-): Promise<readonly IntakeRecord[] | undefined> {
+): Promise<(DashboardIntakeRead & { intake: readonly NowIntake[] }) | undefined> {
   if (tracker === undefined) {
     return undefined
   }
-  return await guarded<readonly IntakeRecord[] | undefined>(
-    failures,
-    "the tracker's records",
-    undefined,
-    async () => {
-      const { target } = await tracker
-      return listDashboardIntake(root, target, await repositoryOf())
-    },
-  )
+  try {
+    const { target } = await tracker
+    const read = await readDashboardIntake(root, target, await repositoryOf())
+    return { ...read, intake: read.records.map((record) => ({ ...record, destination: target })) }
+  } catch (error) {
+    return { records: [], intake: [], error: refusalReason(errorMessage(error)) }
+  }
 }
 
 /** The work cards of readings and plannings, and a line for each file that could not be shown. */
@@ -178,7 +174,7 @@ async function workOf(
     readonly failures: string[]
     readonly repositoryOf: () => Promise<string>
     readonly tracker: Promise<ResolvedTracker> | undefined
-    readonly rawIntake: Promise<readonly IntakeRecord[] | undefined>
+    readonly rawIntake: Promise<DashboardIntakeRead | undefined>
   },
 ): Promise<DashboardWork | undefined> {
   if ("work" in sources) {
@@ -190,7 +186,7 @@ async function workOf(
   }
   const { now, workFreshMs: freshMs } = sources
   return await guarded(failures, "the tracker's work", undefined, async () => {
-    const [repository, intakeRecords] = await Promise.all([
+    const [repository, intakeRead] = await Promise.all([
       repositoryOf().catch(() => undefined),
       rawIntake,
     ])
@@ -201,7 +197,8 @@ async function workOf(
       ...(config !== undefined && { config }),
       ...(repository !== undefined && { repository }),
       ...(tracker !== undefined && { tracker }),
-      ...(intakeRecords !== undefined && { intakeRecords }),
+      ...(intakeRead !== undefined && { intakeRecords: intakeRead.records }),
+      ...(intakeRead?.error !== undefined && { intakeError: intakeRead.error }),
     })
   })
 }
@@ -241,6 +238,16 @@ async function approvingOf(
   return approvals.flatMap((approval) => approvalTargets(approval.label))
 }
 
+function reportIntakeIssue(
+  failures: string[],
+  error: string | undefined,
+  work: DashboardWork | undefined,
+) {
+  if (error !== undefined && work?.intakeError !== error && work?.error !== error) {
+    failures.push(`the tracker's records cannot be read: ${error}`)
+  }
+}
+
 /** Everything `nowView` is built from, read from `root`. */
 async function loadNowViewInputs(
   root: string,
@@ -264,33 +271,26 @@ async function loadNowViewInputs(
         bandAt: sources.bandAt,
       }),
     ))
-  let tracker: Promise<ResolvedTracker> | undefined
-  if (config?.source !== undefined) {
-    tracker = resolveTracker({ root, config }, config.source)
-  }
-  const rawIntake = rawIntakeOf(root, tracker, failures, repositoryOf)
+  const tracker = config?.source && resolveTracker({ root, config }, config.source)
+  const rawIntake = rawIntakeOf(root, tracker, repositoryOf)
   const sharedContext = { config, failures, repositoryOf, tracker, rawIntake }
-  const [runs, intake, workCards, watch, work, auto, approving] = await Promise.all([
+  const [runs, intakeRead, workCards, watch, work, auto, approving] = await Promise.all([
     mapBounded(plans.filter(hasRunRecords), RUN_READ_LIMIT, (plan) =>
       runInput(root, plan.slug, sources.stageRecord),
     ),
-    rawIntake.then(async (records) => {
-      if (records === undefined || tracker === undefined) {
-        return []
-      }
-      const { target } = await tracker
-      return records.map((record) => ({ ...record, destination: target }))
-    }),
+    rawIntake,
     cardsOf(root, failures, repositoryOf),
     watchView(root, repositoryOf()),
     workOf(root, sources, sharedContext),
     autoOf(root, failures, repositoryOf),
     approvingOf(root, failures, repositoryOf),
   ])
+  reportIntakeIssue(failures, intakeRead?.error, work)
   return {
     plans,
     runs,
-    intake,
+    intake: intakeRead?.intake ?? [],
+    ...(intakeRead?.error !== undefined && { intakeIncomplete: true }),
     workCards,
     watch,
     auto,

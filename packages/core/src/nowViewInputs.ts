@@ -64,6 +64,8 @@ interface NowViewInputs {
   readonly plans: readonly DashboardPlan[]
   readonly runs: readonly NowRunInput[]
   readonly intake: readonly NowIntake[]
+  /** The intake scan could not establish all of the queue's records. */
+  readonly intakeIncomplete?: true
   readonly workCards: readonly StoredWorkCard[]
   readonly watch: WatchView
   /** Whether auto mode is live in this checkout. */

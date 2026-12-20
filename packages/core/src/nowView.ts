@@ -70,7 +70,7 @@ function failureLines(ctx: NowContext): string[] {
     }
   }
   if (inputs.work?.error !== undefined) {
-    lines.push(`The tracker could not be read: ${inputs.work.error}`)
+    lines.push(`The tracker's work could not be read in full: ${inputs.work.error}`)
   }
   return lines.slice(0, MAX_NOW_FAILURES).map((line) => oneLine(line, NOW_FAILURE_CHARACTERS))
 }
@@ -88,13 +88,17 @@ function nowView(inputs: NowViewInputs, now: number): NowView {
   const state = stateOf(blocks, demoted.size > 0, watch, inputs.auto)
   const slugs = new Set(drafts.flatMap((draft) => draft.slugs))
   const items = inputs.work?.items.length
+  let hint = hintOf(state, blocks, watch)
+  if (ctx.intakeQueueBlocked && state === "watching") {
+    hint = "The watch's intake queue cannot be read in full."
+  }
   return {
     state,
     blocks,
     moreBlocks: kept.length - shown.length,
     quiet: quietSections(ctx, slugs, [...demoted]),
     ...(shown.length === 0 && { idle: idleOf(watch, inputs.auto) }),
-    hint: [inputs.work?.refresh, hintOf(state, blocks, watch)].filter(Boolean).join(" "),
+    hint: [inputs.work?.refresh, hint].filter(Boolean).join(" "),
     counts: {
       plans: inputs.plans.filter((plan) => plan.invalidRecord !== true).length,
       ...(items !== undefined && { items }),

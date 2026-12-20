@@ -140,6 +140,41 @@ test("the watch queues an item between steps, and auto mode leaves it to a stop"
   expect(auto[0]?.actions).toEqual([])
 })
 
+test("an incomplete intake queue leaves known work visible but withholds unscoped watch predictions", () => {
+  const context = { intakeIncomplete: true, watch: WATCH_ON } as const
+  const pending = nowView(inputs({ ...context, intake: BETWEEN, plans: COMPLETE }), NOW)
+  expect(rowsOf(pending, "for-watch").map((row) => row.detail)).toEqual(
+    Array.from({ length: BETWEEN_STEPS }, () => "the watch's intake queue cannot be read in full"),
+  )
+  expect(rowsOf(pending, "for-watch").flatMap((row) => row.actions)).toEqual([])
+  const blocked = only(nowView(inputs({ ...context, intake: [BLOCKED_ITEM] }), NOW))
+  expect(blocked.sentence).toContain("intake queue cannot be read in full")
+  expect(cardsOf(blocked, "needs-you")[0]?.actions).toEqual([])
+  const approval = only(
+    nowView(inputs({ ...context, plans: [staged()], intake: [OWNER], settings: AUTOMATIC }), NOW),
+  )
+  expect(approval.headline).toBe("Awaiting readable intake records")
+  const review = only(
+    nowView(
+      inputs({
+        ...context,
+        plans: [inReview("0001-a")],
+        intake: [record("3", { plans: ["0001-a"] })],
+      }),
+      NOW,
+    ),
+  )
+  const waiting = section(review, "waiting")
+  expect(waiting?.kind === "rows" && waiting.rows[0]?.detail).toBe(
+    "once it is merged into main, the watch lands the plan",
+  )
+  const named = nowView(
+    inputs({ ...context, watch: { kind: "on", item: "1" }, intake: BETWEEN, plans: COMPLETE }),
+    NOW,
+  )
+  expect(rowsOf(named, "for-watch")[0]?.detail).toBe("in the watch queue")
+})
+
 test("an item with a live reading card, or a ready one a staged batch holds, is not waiting", () => {
   const items = [
     record("1", { state: "planning" }),

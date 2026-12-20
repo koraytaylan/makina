@@ -61,6 +61,9 @@ function approvalWay(ctx: NowContext, target: string, owner: NowIntake | undefin
   if (owner === undefined || ctx.inputs.settings.approves !== "automatic") {
     return "you"
   }
+  if (ctx.intakeQueueBlocked) {
+    return "intake-unreadable"
+  }
   if (ctx.watchCovers(owner.key)) {
     return "automatic"
   }
@@ -92,6 +95,11 @@ const APPROVAL_BLOCKS: Readonly<
 > = {
   you: NEEDS_YOU,
   unwatched: NEEDS_YOU,
+  "intake-unreadable": {
+    ...NEEDS_YOU,
+    headline: "Awaiting readable intake records",
+    sentence: "The watch's intake queue cannot be read in full.",
+  },
   automatic: {
     headline: "Awaiting automatic approval",
     sentence: "The watch will check the plan before approving it.",

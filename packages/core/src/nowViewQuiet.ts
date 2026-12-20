@@ -157,13 +157,12 @@ function nextSections(ctx: NowContext, shown: ReadonlySet<string>): NowSection[]
         plan.execution === "not started" && !shown.has(plan.slug) && !selected.has(plan.slug),
     )
     .map((plan) => startRow(ctx, plan))
+  let more = ctx.inputs.work?.available?.more
+  if (ctx.inputs.intakeIncomplete) {
+    more = undefined
+  }
   return [
-    ...rowsSection(
-      "next",
-      [...next, ...untakenRows(ctx)],
-      MAX_NEXT_ITEMS,
-      ctx.inputs.work?.available?.more,
-    ),
+    ...rowsSection("next", [...next, ...untakenRows(ctx)], MAX_NEXT_ITEMS, more),
     ...rowsSection("manual-start", manual),
   ]
 }

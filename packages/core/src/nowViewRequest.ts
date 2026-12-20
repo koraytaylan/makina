@@ -40,6 +40,7 @@ function mergeDetail(ctx: NowContext, plan: DashboardPlan, owner: NowIntake | un
   if (
     owner !== undefined &&
     ctx.watchCovers(owner.key) &&
+    !ctx.intakeQueueBlocked &&
     !ctx.inputs.settings.skipsTrackerCompletion
   ) {
     lands = WATCH_LANDS_ITEM
@@ -60,7 +61,7 @@ function requestDetail(ctx: NowContext, plan: DashboardPlan, owner: NowIntake | 
     return oneLine(mergeDetail(ctx, plan, owner), NOW_NOTE_CHARACTERS)
   }
   let then = "the plan lands"
-  if (owner !== undefined && closesItem && ctx.watchCovers(owner.key)) {
+  if (owner !== undefined && closesItem && ctx.watchCovers(owner.key) && !ctx.intakeQueueBlocked) {
     then = "the item closes by itself"
   }
   return oneLine(`merges into ${mergeBase(plan)}, then ${then}`, NOW_NOTE_CHARACTERS)

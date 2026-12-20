@@ -748,6 +748,9 @@ The dashboard and watch share validated records of completed tracker
 items. Each scan checks file identities, sizes and timestamps again.
 The watch reads active records afresh before taking action. Naming one
 item directly still reads just that item’s record.
+If an intake record is unreadable, the dashboard names the problem and
+keeps verified records visible. It withholds items whose availability is
+unknown from the queue and Up next until the records can be read again.
 
 The Now view reads scope and status for quiet plans. It also reads task
 packets for proposals, unfinished runs and open task tabs. A refresh reports

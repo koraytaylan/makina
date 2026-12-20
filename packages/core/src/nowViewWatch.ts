@@ -20,6 +20,7 @@ const UNCLOSED_NOTE = "implemented, not closed yet"
 const WATCH_QUEUE = "in the watch queue"
 const NOTHING_TAKES = "nothing takes it while the watch is off"
 const WAITS_FOR_STOP = "it waits for the watch or auto mode to stop"
+const INTAKE_QUEUE_BLOCKED = "the watch's intake queue cannot be read in full"
 
 /** `#128 Title`, bounded, as the rows of items name them. */
 function itemRowLabel(key: string, title: string): string {
@@ -76,6 +77,9 @@ function betweenStepsHow(
   ctx: NowContext,
   { key, destination, approvalRetry, closeRetry, partsRetry }: NowIntake,
 ): { detail: string; actions: NowAction[] } {
+  if (ctx.intakeQueueBlocked) {
+    return { detail: INTAKE_QUEUE_BLOCKED, actions: [] }
+  }
   if (ctx.watchCovers(key)) {
     const retry = partsRetry ?? closeRetry ?? approvalRetry
     if (retry !== undefined) {
@@ -140,6 +144,9 @@ function untakenHow(ctx: NowContext, key: string): { note: string; actions: NowA
 /** The tracker's open items nobody took yet, each with what happens to it. */
 function untakenRows(ctx: NowContext): NowRow[] {
   const { work } = ctx.inputs
+  if (ctx.inputs.intakeIncomplete || work?.intakeError !== undefined) {
+    return []
+  }
   const items =
     work?.available?.items ?? work?.items.filter((item) => item.state === "available") ?? []
   return items.map((item) => {
@@ -155,4 +162,4 @@ function untakenRows(ctx: NowContext): NowRow[] {
   })
 }
 
-export { forWatchRows, itemAction, untakenRows }
+export { forWatchRows, INTAKE_QUEUE_BLOCKED, itemAction, untakenRows }

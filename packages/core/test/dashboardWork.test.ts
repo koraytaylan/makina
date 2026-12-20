@@ -284,7 +284,7 @@ test("preloaded config and intakeRecords skip duplicate reads", async () => {
     const preloadedConfig = await loadFactoryConfig(root, { apply: false })
     const preloadedIntake = [record(jira.url, "ABC-1", "planning")]
     const loadConfigSpy = spyOn(configModule, "loadFactoryConfig")
-    const listIntakeSpy = spyOn(intakeModule, "listDashboardIntake")
+    const listIntakeSpy = spyOn(intakeModule, "readDashboardIntake")
     try {
       const work = await withEnv(VARIABLES, () =>
         loadDashboardWork(root, {

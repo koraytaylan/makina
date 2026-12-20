@@ -21,6 +21,8 @@ interface NowContext {
   readonly approving: ReadonlySet<string>
   /** Whether the watch is on and takes the item `key`: it is unscoped, or scoped to that item. */
   readonly watchCovers: (key: string) => boolean
+  /** An unscoped watch cannot process its intake queue while any of its records are unreadable. */
+  readonly intakeQueueBlocked: boolean
   /** Whether `/makina-implement <item>` would not be refused for a reason the view can see ({@link itemCommandAllowed}). */
   readonly itemCommandAllowed: boolean
 }
@@ -81,6 +83,8 @@ function nowContext(inputs: NowViewInputs, now: number): NowContext {
     branches,
     approving: new Set(inputs.approving),
     watchCovers: (key) => watch.kind === "on" && (watch.item === undefined || watch.item === key),
+    intakeQueueBlocked:
+      inputs.intakeIncomplete === true && watch.kind === "on" && watch.item === undefined,
     itemCommandAllowed: itemCommandAllowed(inputs),
   }
 }

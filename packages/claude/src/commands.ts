@@ -28,7 +28,6 @@ import {
 } from "@makina/core/commandText.ts"
 import { ConfigEditError } from "@makina/core/configEditValues.ts"
 import { loadDashboardPlansIn } from "@makina/core/dashboard.ts"
-import { loadDashboardWork } from "@makina/core/dashboardWork.ts"
 import { appendDiagnostic } from "@makina/core/diagnostics.ts"
 import { asRefusal, errorMessage, isRefusal } from "@makina/core/errorMessage.ts"
 import { excerpt, printableExcerpt, printableLines, printableText } from "@makina/core/excerpt.ts"
@@ -38,7 +37,8 @@ import {
   journalPointer,
   reportedFailure,
 } from "@makina/core/journal.ts"
-import { loadNowView } from "@makina/core/nowViewLoad.ts"
+import { nowView } from "@makina/core/nowView.ts"
+import { loadNowViewInputs } from "@makina/core/nowViewLoad.ts"
 import { resolvePlanDir } from "@makina/core/resolvePlanDir.ts"
 import { stopFailureCause } from "@makina/core/stopControl.ts"
 import {
@@ -189,18 +189,14 @@ async function runSummary(args: string, context: CommandContext): Promise<string
     requireNoArguments(raw, commandUsage(SUMMARY_COMMAND_NAME))
   }
   const root = await cachedCheckoutRoot(context.projectDir)
-  const [plans, work] = await Promise.all([
-    loadDashboardPlansIn(root, undefined, { landedTaskCounts: true }),
-    loadDashboardWork(root),
-  ])
+  const plans = await loadDashboardPlansIn(root, undefined, { landedTaskCounts: true })
   const now = Date.now()
-  const view = await loadNowView(root, {
+  const inputs = await loadNowViewInputs(root, {
     plans,
-    work,
     now,
     stageRecord: (slug) => boardStageRecord(slug, now),
   })
-  const pages = dashboardSummaryPages(plans, work, view)
+  const pages = dashboardSummaryPages(plans, inputs.work, nowView(inputs, now))
   if (raw === "") {
     return pages[0]
   }

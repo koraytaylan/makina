@@ -6,7 +6,8 @@
 import { lstat, mkdir, readdir } from "node:fs/promises"
 import { join } from "node:path"
 import { compareCodeUnits } from "./compare.ts"
-import { asRefusal, errorMessage } from "./errorMessage.ts"
+import { countOf } from "./countText.ts"
+import { asRefusal, errorMessage, refusalReason } from "./errorMessage.ts"
 import { readBoundedStateFile } from "./fsBoundedRead.ts"
 import {
   PRIVATE_DIRECTORY_MODE,
@@ -161,7 +162,10 @@ async function scanIntake(
   root: string,
   target: TrackerTarget,
   repository: string | undefined,
-  purpose: ScanPurpose,
+  {
+    purpose,
+    onFailure,
+  }: { purpose: ScanPurpose; onFailure?: (file: string, error: unknown) => void },
 ) {
   const directory = await intakeDirectory(root, target, repository)
   const entries = await unlessMissing(readdir(directory), [])
@@ -171,17 +175,24 @@ async function scanIntake(
   const history = intakeHistory(purpose)
   const records = await mapBounded(files, INTAKE_READ_WIDTH, async (file) => {
     const path = join(directory, file)
-    const info = await unlessMissing(lstat(path, { bigint: true }))
-    if (info === undefined) {
-      return
-    }
-    const cached = history.get(path, info)
-    if (cached !== undefined) {
-      return cached
-    }
-    const record = await readRecordFile(directory, file, target)
-    if (record !== undefined) {
-      return history.remember(path, info, record)
+    try {
+      const info = await unlessMissing(lstat(path, { bigint: true }))
+      if (info === undefined) {
+        return
+      }
+      const cached = history.get(path, info)
+      if (cached !== undefined) {
+        return cached
+      }
+      const record = await readRecordFile(directory, file, target)
+      if (record !== undefined) {
+        return history.remember(path, info, record)
+      }
+    } catch (error) {
+      if (onFailure === undefined) {
+        throw error
+      }
+      onFailure(file, error)
     }
   })
   history.publish()
@@ -197,13 +208,15 @@ async function listIntakeRecords(
   target: TrackerTarget,
   repository?: string,
 ): Promise<IntakeRecord[]> {
-  return (await scanIntake(root, target, repository, "records")).map(({ record }) => record)
+  return (await scanIntake(root, target, repository, { purpose: "records" })).map(
+    ({ record }) => record,
+  )
 }
 
 /** Named work always reads just its own record, even when it is settled. */
 async function stepQueue(root: string, target: TrackerTarget, only: string | undefined) {
   if (only === undefined) {
-    const snapshots = await scanIntake(root, target, undefined, "step")
+    const snapshots = await scanIntake(root, target, undefined, { purpose: "step" })
     return intakeQueue(snapshots.map((snapshot) => snapshot.record))
   }
   const record = await readIntakeRecord(root, target, only)
@@ -219,7 +232,48 @@ async function listDashboardIntake(
   target: TrackerTarget,
   repository?: string,
 ): Promise<DashboardRecord[]> {
-  return (await scanIntake(root, target, repository, "display")).map(({ display }) => display)
+  return (await scanIntake(root, target, repository, { purpose: "display" })).map(
+    ({ display }) => display,
+  )
+}
+
+interface DashboardIntakeRead {
+  readonly records: readonly DashboardRecord[]
+  readonly error?: string
+}
+
+/** Display only. Keep independently validated records and name any failure of the queue scan. */
+async function readDashboardIntake(
+  root: string,
+  target: TrackerTarget,
+  repository?: string,
+): Promise<DashboardIntakeRead> {
+  let first: { file: string; error: unknown } | undefined
+  let failed = 0
+  try {
+    const snapshots = await scanIntake(root, target, repository, {
+      purpose: "display",
+      onFailure(file, error) {
+        failed += 1
+        if (first === undefined || compareCodeUnits(file, first.file) < 0) {
+          first = { file, error }
+        }
+      },
+    })
+    let failure: string | undefined
+    if (first !== undefined) {
+      failure = refusalReason(errorMessage(first.error))
+      if (failed > 1) {
+        failure += `; ${countOf(failed - 1, "other intake record")} could not be read`
+      }
+    }
+    return {
+      records: snapshots.map(({ display }) => display),
+      ...(failure !== undefined && { error: failure }),
+    }
+  } catch (error) {
+    return { records: [], error: refusalReason(errorMessage(error)) }
+  }
 }
 
 /** The writes of {@link rememberPostedComment} in this process, one queue per record file. */
@@ -249,12 +303,14 @@ async function rememberPostedComment(
   })
 }
 
+export type { DashboardIntakeRead }
 export {
   intakeDirectory,
   intakeFileName,
   listDashboardIntake,
   listIntakeRecords,
   MAX_INTAKE_RECORD_BYTES,
+  readDashboardIntake,
   readIntakeRecord,
   rememberPostedComment,
   saveIntakeRecord,

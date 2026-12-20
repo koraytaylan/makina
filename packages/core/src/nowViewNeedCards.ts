@@ -41,10 +41,11 @@ const NEEDS_TITLES: Readonly<Record<string, string>> = {
 
 /**
  * Who approves a batch: `you`, a person, as the settings say; `unwatched`, the settings approve an
- * item's plan by themselves but no watch looks at it; `automatic`, the watch queues it for
- * approval; `proving`, an approval is under way in the background.
+ * item's plan by themselves but no watch looks at it; `intake-unreadable`, the watch's intake
+ * queue is unreadable; `automatic`, the watch queues it for approval; `proving`, an approval
+ * is under way in the background.
  */
-type ApprovalWay = "you" | "unwatched" | "automatic" | "proving"
+type ApprovalWay = "you" | "unwatched" | "intake-unreadable" | "automatic" | "proving"
 
 /** The title of a card for a run whose automatic repair spent its limit. */
 const GAVE_UP_TITLE = "Run failed · repair gave up"
@@ -67,6 +68,12 @@ const APPROVAL_WORDS: Readonly<
 > = {
   you: { title: "Approve the plan", tone: "wait" },
   unwatched: { title: "Approve the plan", tone: "wait", cause: APPROVAL_CAUSE_UNWATCHED },
+  "intake-unreadable": {
+    title: "Automatic approval waiting",
+    tone: "wait",
+    cause:
+      "The watch cannot approve this item until its intake queue can be read. You can approve the plan here.",
+  },
   automatic: {
     title: "Automatic approval enabled",
     tone: "wait",
@@ -80,7 +87,7 @@ function approvalActions(batch: ApprovalBatch): NowAction[] {
   const [first] = batch.plans
   const named = { ...(first !== undefined && { plan: first.slug }) }
   const actions: NowAction[] = []
-  if (batch.way === "you" || batch.way === "unwatched") {
+  if (batch.way === "you" || batch.way === "unwatched" || batch.way === "intake-unreadable") {
     actions.push({
       kind: "approve",
       label: "approve",

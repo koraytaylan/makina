@@ -12,7 +12,7 @@ import { itemSubject, railOf } from "./nowViewRail.ts"
 import { cardsSection, leftEntries, leftRows, rowsSection } from "./nowViewSections.ts"
 import { clockText, itemLabel, oneLine } from "./nowViewText.ts"
 import type { NowAction, NowCard, NowSubject, NowTone } from "./nowViewTypes.ts"
-import { itemAction } from "./nowViewWatch.ts"
+import { INTAKE_QUEUE_BLOCKED, itemAction } from "./nowViewWatch.ts"
 import { planningCard, readingCard, readingSentence } from "./nowViewWorkCards.ts"
 import { WAITING_FOR_CHAT_NOTE } from "./planningCard.ts"
 import type { StoredWorkCard } from "./workCards.ts"
@@ -88,6 +88,9 @@ function planningDraft(ctx: NowContext, card: StoredWorkCard): NowDraft {
 
 /** What a blocked item's block says it may do next: be read again by a person, by the watch, or later. */
 function blockedSentence(ctx: NowContext, key: string): string {
+  if (ctx.intakeQueueBlocked) {
+    return `It waits: ${INTAKE_QUEUE_BLOCKED}.`
+  }
   if (ctx.itemCommandAllowed) {
     return BLOCKED_AGAIN_SENTENCE
   }

@@ -56,8 +56,9 @@ import {
   RETRY_TASK_COMMAND_NAME,
   STOP_PLAN_COMMAND_TEXT,
 } from "@makina/core/commandText.ts"
-import { readFactoryConfigText } from "@makina/core/config.ts"
+import { parseFactoryConfig, readFactoryConfigText } from "@makina/core/config.ts"
 import { MODEL_ROLES, RETIRED_MODEL_ROLE } from "@makina/core/configModels.ts"
+import { loadDashboardWork } from "@makina/core/dashboardWork.ts"
 import { BASH_PROGRAM } from "@makina/core/execution.ts"
 import { PARENT_ID_KEY, SESSION_ID_FIELD } from "@makina/core/externalKeys.ts"
 import { loadFactoryProgress } from "@makina/core/factoryProgress.ts"
@@ -79,6 +80,7 @@ import {
   scratchDirectories,
 } from "@makina/core/test/execution.ts"
 import { writeCheckpoint, writeProgressFixture } from "@makina/core/test/factoryProgressFixtures.ts"
+import { scriptedSource } from "@makina/core/test/intakeFixture.ts"
 import { inputs, NOW } from "@makina/core/test/nowViewFixture.ts"
 import { mathRepository } from "@makina/core/test/planFixture.ts"
 import { bySandbox } from "@makina/core/test/sandboxMechanism.ts"
@@ -548,6 +550,46 @@ test("OpenCode's work page and Claude's Queue tab and text summary show a refuse
   expect(workMarkdown(work)).toContain(cause)
   expect(queueOf(inputs({ work })).items[0]?.cause).toBe(cause)
   expect(workRows(work).join("\n")).toContain(cause)
+})
+
+test("OpenCode and both Claude queue views keep approved work and report unknown availability", async () => {
+  const root = await planningRoot()
+  const approved = { key: "1", title: "Approved work", url: "https://example.org/1" }
+  const source = scriptedSource([
+    { ...approved, body: "" },
+    { key: "2", title: "Unverified work", url: "https://example.org/2", body: "" },
+  ])
+  const intakeError = "Unreadable intake record"
+  const work = await loadDashboardWork(root, {
+    config: {
+      ...parseFactoryConfig(""),
+      source: { kind: "github", approve: "manual", labels: ["work"] },
+    },
+    tracker: Promise.resolve({
+      target: { ...source.target, location: "GitHub" },
+      connect: async () => source,
+    }),
+    intakeRecords: [
+      {
+        ...source.target,
+        ...approved,
+        digest: source.target.tracker,
+        attempts: 1,
+        state: "approved",
+        plans: [PLAN_SLUG],
+        branch: "plans/work",
+      },
+    ],
+    intakeError,
+  })
+  const queue = queueOf(inputs({ work }))
+  expect(queue.head.note).toContain(intakeError)
+  expect(queue.items.map(({ key, state }) => [key, state])).toEqual([["1", "approved"]])
+  for (const text of [workMarkdown(work), workRows(work).join("\n")]) {
+    expect(text).toContain(intakeError)
+    expect(text).toContain("approved")
+    expect(text).not.toContain("Unverified work")
+  }
 })
 
 test("a first admission shows in both prompt surfaces even while the OpenCode title stalls", () =>
