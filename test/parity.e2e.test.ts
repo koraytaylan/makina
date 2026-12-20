@@ -46,7 +46,7 @@ import { gateSlot, holdGateSlotLimit } from "@makina/core/gateSlots.ts"
 import { gitOk } from "@makina/core/git.ts"
 import { revParse } from "@makina/core/gitRepository.ts"
 import { commitAll } from "@makina/core/gitTree.ts"
-import { readWatchRecord } from "@makina/core/modeControl.ts"
+import { readWatchRecord, startWatchControl } from "@makina/core/modeControl.ts"
 import { noop } from "@makina/core/noop.ts"
 import { loadPlan } from "@makina/core/plan.ts"
 import { existingPlans } from "@makina/core/planNumbers.ts"
@@ -302,6 +302,12 @@ function itemScenario(hostName: string): void {
             expect(item.other).toBe(item.key)
             expect(item.question).toContain(REPOSITORY)
             expect(item.question).toContain(first.url)
+            const watch = await startWatchControl(root, new AbortController().signal)
+            try {
+              expect(await item.run()).toContain("a watch already runs")
+            } finally {
+              await watch.dispose()
+            }
             expect(await item.run()).toContain("tracker changed")
             expect(await item.run(item.malformed)).toContain("tracker cannot be verified")
             expect(second.requests).toEqual([])

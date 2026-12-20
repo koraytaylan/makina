@@ -3495,6 +3495,11 @@ such combinations until the process exits.
   already tried, never runs beside a second watch or auto mode, and never
   resumes after you stopped it.
 
+Before contacting the tracker for a named item, Makina checks whether a
+watch or auto mode already runs in this repository. A live mode or a lock
+it cannot verify stops the command there. It checks again when registering
+the watch in case another mode started during the lookup.
+
 A watch started for one item follows every request in review. It only closes
 its own item. For another item, the Now view shows which command to run
 after that watch ends.

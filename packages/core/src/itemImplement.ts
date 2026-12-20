@@ -204,13 +204,13 @@ async function startItemImplement(
 ): Promise<MakinaToolResult> {
   const { sessionId, root, item } = request
   try {
-    const tracker = await admitItem(workflows, request, config)
-    if (typeof tracker === "string") {
-      return refused(tracker)
-    }
     const cannot = await modeRefusal(root)
     if (cannot !== undefined) {
       return refused(cannot)
+    }
+    const tracker = await admitItem(workflows, request, config)
+    if (typeof tracker === "string") {
+      return refused(tracker)
     }
     await beginWatch(
       {

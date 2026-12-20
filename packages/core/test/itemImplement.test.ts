@@ -164,7 +164,7 @@ test.each([
   ["a watch", "watch", startWatchControl],
   ["auto mode", "auto", startAutoModeControl],
 ] as const)(
-  "an item start while %s runs for the repository is refused and starts nothing",
+  "an item start while %s runs for the repository is refused before any tracker request and starts nothing",
   (named, kind, startControl) =>
     withFakeGithub(GITHUB, async (github) => {
       const issue = admittedIssue(github, "Add math")
@@ -183,6 +183,7 @@ test.each([
           content: `Makina implementation refused: ${named} already runs for this repository and would start the same plans; let it finish or end it with /makina-stop, then run the command again`,
           failed: true,
         })
+        expect(github.requests).toEqual([])
         expect(await readWatchRecord(harness.root)).toBeUndefined()
         expect((await liveModes(harness.root)).map((mode) => mode.kind)).toEqual([kind])
       } finally {
@@ -195,7 +196,7 @@ test.each([
   ["a watch", plantUnverifiableWatch],
   ["auto mode", plantUnverifiableAutoMode],
 ] as const)(
-  "an item start while %s may run under a lock that cannot be verified is refused with the cause and starts nothing",
+  "an item start while %s may run under a lock that cannot be verified is refused with the cause before any tracker request and starts nothing",
   (_named, plant) =>
     withFakeGithub(GITHUB, async (github) => {
       const issue = admittedIssue(github, "Add math")
@@ -213,6 +214,7 @@ test.each([
         content: `Makina implementation refused: ${unverified}`,
         failed: true,
       })
+      expect(github.requests).toEqual([])
       expect(await readWatchRecord(harness.root)).toBeUndefined()
     }),
 )
