@@ -130,15 +130,17 @@ function planParts(plan: DashboardPlan, view?: PlanDependencyView): string[] {
 
 /** Most characters one block's summary line keeps, so the header of a page stays far under the reply bound. */
 const MAX_BLOCK_LINE_CHARACTERS = 200
+/** Leave space for all six failures beside eight blocks, commands, a work heading and a whole row. */
+const COMPACT_LINE_CHARACTERS = 120
 
 /** One block of work under way as a line: its subject, its current step and its sentence. */
-function blockLine(block: NowBlock): string {
+function blockLine(block: NowBlock, limit: number): string {
   const { label, title } = block.subject
   const subject = [label, title].filter((part) => part !== undefined).join(" ")
   const step = block.rail.steps[block.rail.current] ?? ""
   return printableExcerpt(
     [subject, step, block.sentence].filter((part) => part !== "").join(" · "),
-    MAX_BLOCK_LINE_CHARACTERS,
+    limit,
   )
 }
 
@@ -155,12 +157,22 @@ function summaryHeader(plans: readonly DashboardPlan[], view: NowView): string {
       ...[headline, ...more].map((line) => printableExcerpt(line, MAX_BLOCK_LINE_CHARACTERS)),
     )
   }
+  let limit = MAX_BLOCK_LINE_CHARACTERS
+  if (view.failures.length > 0) {
+    limit = COMPACT_LINE_CHARACTERS
+  }
+  for (const failure of view.failures) {
+    lines.push(printableExcerpt(failure, limit))
+  }
   const budget = summaryBudget()
   for (const block of view.blocks) {
-    lines.push(blockLine(block), ...blockCommandLines(block, budget))
+    lines.push(blockLine(block, limit), ...blockCommandLines(block, budget))
   }
   if (view.moreBlocks > 0) {
     lines.push(`+${view.moreBlocks} more under way`)
+  }
+  if (view.idle === undefined && view.watch.kind !== "off") {
+    lines.push(printableExcerpt(view.watch.text, MAX_BLOCK_LINE_CHARACTERS))
   }
   lines.push(...quietCommandLines(view, budget))
   return lines.join("\n")
@@ -219,7 +231,14 @@ function dashboardSummaryPages(
   view: NowView = emptyNowView,
 ): string[] {
   const workBlock = workRows(work)
-  if (plans.length === 0 && workBlock.length === 0 && view.blocks.length === 0) {
+  if (
+    plans.length === 0 &&
+    workBlock.length === 0 &&
+    view.blocks.length === 0 &&
+    view.failures.length === 0 &&
+    view.watch.kind === "off" &&
+    view.state === "idle"
+  ) {
     return [NO_PLANS_TEXT]
   }
   const header = summaryHeader(plans, view)
@@ -238,7 +257,8 @@ function dashboardSummaryPages(
     return [whole.join("\n")]
   }
   const planRanges = pageRanges(header, lines)
-  const workRanges = pageRanges(workTitle, workLines)
+  const workOpening = [header, workTitle].join("\n")
+  const workRanges = pageRanges(workOpening, workLines)
   const pages = planRanges.length + workRanges.length
   return [
     ...planRanges.map(([first, end], index) =>
@@ -250,7 +270,7 @@ function dashboardSummaryPages(
     ),
     ...workRanges.map(([first, end], index) =>
       [
-        workTitle,
+        workOpening,
         ...workLines.slice(first, end),
         pageFooter("Work", [first + 1, end], {
           total: workLines.length,

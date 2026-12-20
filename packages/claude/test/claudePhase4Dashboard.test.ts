@@ -109,11 +109,14 @@ test(`/${SUMMARY_COMMAND_NAME} summarizes an unreadable plan with a warning and 
     const planDocument = join(root, "docs", "plans", PLAN_SLUG, "PLAN.md")
     await chmod(planDocument, NO_ACCESS_MODE)
     try {
-      const [header, nothing, watch, plan, extra] = textOf(
+      const [header, nothing, watch, warning, plan, extra] = textOf(
         await command(root, SUMMARY_COMMAND_NAME),
       ).split("\n")
       expect(header).toBe("idle; 1 plan.")
       expect([nothing, watch]).toEqual(IDLE_BLOCK_LINES)
+      expect(warning).toContain(PLAN_SLUG)
+      expect(warning).toContain("permission denied")
+      expect(warning).not.toContain("PLAN.md")
       expect(plan?.startsWith(PLAN_LINE_PREFIX)).toBe(true)
       expect(plan).toContain("; run not started; progress 0/1 tasks; unreadable: ")
       expect(plan).toContain("unreadable: could not read the plan files (permission denied)")

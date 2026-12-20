@@ -13,6 +13,7 @@ import {
   invalidateCheckoutRootCache,
 } from "@makina/claude/checkoutRootCache.ts"
 import { runHostCommand } from "@makina/claude/commands.ts"
+import { dashboardSummaryPages } from "@makina/claude/dashboardSummary.ts"
 import { bindDirectWorkflows } from "@makina/claude/directBinding.ts"
 import { queueOf } from "@makina/claude/paneNow.ts"
 import { nowBandEnvelope } from "@makina/claude/progressBand.ts"
@@ -704,4 +705,11 @@ test("OpenCode polling retries unresolved checkout roots on the next look; Claud
   await writeFile(config, original)
   expect(await open.resolve(nested)).toBe(root)
   invalidateCheckoutRootCache(nested)
+})
+
+test("a failed read survives an empty checkout in the Now view and the Claude text summary", () => {
+  const cause = "the approvals under way cannot be read"
+  const view = nowView(inputs({ failures: [cause] }), NOW)
+  expect(view.failures).toContain(cause)
+  expect(dashboardSummaryPages([], undefined, view)[0]).toContain(cause)
 })

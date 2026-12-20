@@ -1,7 +1,7 @@
 /** The commands behind the Now view's buttons, as the headless summary lines them. */
 import { expect, test } from "bun:test"
 import type { DashboardPlan } from "@makina/core/dashboardTypes.ts"
-import { MAX_NOW_BLOCKS } from "@makina/core/nowViewBounds.ts"
+import { MAX_NOW_BLOCKS, MAX_NOW_FAILURES } from "@makina/core/nowViewBounds.ts"
 import type { NowAction, NowBlock, NowView } from "@makina/core/nowViewTypes.ts"
 import { inputs, NOW, record } from "@makina/core/test/nowViewFixture.ts"
 import { MAX_COMMAND_TEXT_CHARS } from "../src/bridgeProtocol.ts"
@@ -14,6 +14,7 @@ import {
   implementingView,
   readingView,
   waitingView,
+  watchingView,
 } from "./claudePaneNowScenes.ts"
 
 /** Plans in the paged checkout: enough that their summary lines need more than one reply. */
@@ -127,6 +128,7 @@ test("the commands under the blocks and rows stay within a line and a count boun
   const blocks = Array.from({ length: MAX_NOW_BLOCKS }, (_, index) => ({
     ...(first as NowBlock),
     id: `block-${index}`,
+    sentence: long,
     actions,
   }))
   const plans = Array.from({ length: PAGED_PLAN_COUNT }, (_, index) =>
@@ -134,6 +136,21 @@ test("the commands under the blocks and rows stay within a line and a count boun
   )
   const pages = dashboardSummaryPages(plans, undefined, { ...failedView(), blocks })
   expect(pagesFit(pages)).toBe(true)
+  const failures = Array.from(
+    { length: MAX_NOW_FAILURES },
+    (_, index) => `failure ${index} ${long}`,
+  )
+  const crowded = dashboardSummaryPages(plans, undefined, {
+    ...failedView(),
+    blocks,
+    failures,
+    watch: watchingView().watch,
+  })
+  expect(pagesFit(crowded)).toBe(true)
+  for (const page of crowded) {
+    expect(page).toContain("next look in 42s")
+    expect(page.match(/failure \d/gu)).toHaveLength(MAX_NOW_FAILURES)
+  }
   const arrows = (pages[0] ?? "").split("\n").filter((line) => line.includes("→"))
   expect(arrows.length).toBeGreaterThan(0)
   expect(arrows.length).toBeLessThanOrEqual(MAX_SUMMARY_ACTION_LINES)

@@ -173,7 +173,7 @@ test("a tracker's work too long for one reply is paged under its own heading aft
   expect(pages.length).toBeGreaterThan(1)
   expect(pagesFit(pages)).toBe(true)
   const last = pages.at(-1) ?? ""
-  expect(last).toStartWith("Work from Jira")
+  expect(last).toStartWith("idle; 1 plan.\nNothing is running.\nWork from Jira")
   expect(last).toMatch(WORK_FOOTER)
   expect(linesOfPages(pages).filter((line) => line.startsWith("ABC-"))).toHaveLength(WORK_ITEMS)
 })
@@ -214,4 +214,19 @@ test("nothing running under a watch says what the watch does, and a reading with
   ])
   const [bare] = dashboardSummaryPages([], undefined, readingView())
   expect(bare).toStartWith("working; 0 plans.\n#128 Usage chart")
+})
+
+test("every tracker-only page keeps the watch and failed reads even without a plan", () => {
+  const cause = "the approvals under way cannot be read"
+  const view = { ...watchingView(), failures: [cause] }
+  const pages = dashboardSummaryPages([], jiraWork(WORK_ITEMS, WORK_TITLE_WIDTH), view)
+  expect(pages.length).toBeGreaterThan(1)
+  expect(pagesFit(pages)).toBe(true)
+  for (const page of pages) {
+    expect(page).toStartWith("watching; 0 plans.")
+    expect(page).toContain("next look in 42s")
+    expect(page).toContain(cause)
+  }
+  expect(linesOfPages(pages).filter((line) => line.startsWith("ABC-"))).toHaveLength(WORK_ITEMS)
+  expect(dashboardSummaryPages([], undefined, watchingView())[0]).toContain("next look in 42s")
 })
