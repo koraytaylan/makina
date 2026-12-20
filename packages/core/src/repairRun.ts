@@ -3,6 +3,7 @@ import type { TrackedSessionDeps } from "./factoryRoleSessions.ts"
 import type { PlanningRecord } from "./planningTypes.ts"
 import type { RepairDriver } from "./repairDriver.ts"
 import type { RepairModels } from "./repairRoles.ts"
+import type { RepairStopHold } from "./repairStopHold.ts"
 import type { CommandRequest } from "./sessions.ts"
 import type { FactoryConfig } from "./types.ts"
 
@@ -26,6 +27,10 @@ interface RepairRun {
   /** The toolchains every repair role's shell keeps: the targets' declared ones, fixed at admission. */
   toolchains?: string[]
   driver?: RepairDriver
+  /** The locks and stop watch a repair a person started holds over its published targets, from admission. */
+  hold?: RepairStopHold
+  /** What the owner does when a person's stop reaches the repair's plans; set before admission. */
+  whenStopped?: (reason: string) => void
   cardSettled?: boolean
 }
 

@@ -87,7 +87,7 @@ test("a direct repair is refused while the plan's automatic repair is live, befo
   const release = await acquireSelfRepairLock(root, RESULT_SLUG)
   try {
     expect(await direct.startRepair({ sessionId: "parent", target: RESULT_SLUG })).toEqual({
-      content: `Makina repair refused: ${RESULT_SLUG} has a live run or automatic repair; stop it with /${STOP_PLAN_COMMAND_TEXT.name} ${RESULT_SLUG} before repairing it`,
+      content: `Makina repair refused: ${RESULT_SLUG} has a live run or repair; stop it with /${STOP_PLAN_COMMAND_TEXT.name} ${RESULT_SLUG} before repairing it`,
       failed: true,
     })
   } finally {

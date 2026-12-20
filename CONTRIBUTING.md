@@ -1305,8 +1305,9 @@ reviewers must check these manually:
   through the entry `/makina-implement <plan>` uses.
 - The dashboard and interactive `/makina-stop` kill switch confirm the relevant
   named running sessions (current family plus live run families, read after the
-  dialog), write their stop markers (a run is live while its run lock or its
-  automatic repair's self-repair lock is) (`/makina-stop` also writes the stop markers
+  dialog), write their stop markers (a run is live while its run lock, its
+  automatic repair's self-repair lock or the repair lock of a repair a person
+  started on it is) (`/makina-stop` also writes the stop markers
   of every plan approval running in the background, `requestApprovalStop`, and
   of the watch and every auto mode of the repository, `requestModeStop`), then
   interrupt every session immediately through the host cancellation API. A
@@ -1320,8 +1321,11 @@ reviewers must check these manually:
   that run already has one, waits for that run to settle and removes its
   record; an unload writes no run marker and keeps the record, so the next
   load resumes the watch in its conversation.
-- `/makina-stop-plan` targets only one run, or the automatic repair of its
-  failure; it never stops auto mode or the watch. `/makina-watch stop` stops
+- `/makina-stop-plan` targets only one run, the automatic repair of its
+  failure, or a repair a person started on it, which holds a repair lock on each
+  published plan it repairs and watches their stop markers, and which consumes
+  the marker it was stopped through when it ends (`packages/core/src/repairStopHold.ts`);
+  it never stops auto mode or the watch. `/makina-watch stop` stops
   only the watch and the run it started.
 - A mode never loops on a plan: auto mode and the watch attempt a plan once,
   a run the watch started from a look at a request counts as that attempt

@@ -4,6 +4,7 @@ import { liveApprovals, requestApprovalStop } from "./approvalControl.ts"
 import { factoryStateSlugs, loadCheckpoint } from "./checkpoint.ts"
 import {
   admissionIsLive,
+  repairIsLive,
   runIsStoppable,
   runLockIsLive,
   selfRepairIsLive,
@@ -187,7 +188,7 @@ interface StopPlan {
 }
 
 /**
- * Runs whose lock, or whose automatic repair's lock, is live or cannot be judged. Each lock is probed on its own,
+ * Runs whose lock, or whose automatic repair's or person-started repair's lock, is live or cannot be judged. Each lock is probed on its own,
  * and a probe failure (corrupt, ownerless or unreadable lock) fails toward
  * stopping, so one bad lock can never keep the kill switch from interrupting
  * the remaining sessions and runs. A missing state directory means no runs; a
@@ -213,7 +214,8 @@ async function liveFactoryPlans(
         const live =
           (await runLockIsLive(root, slug)) ||
           (await selfRepairIsLive(root, slug)) ||
-          (await admissionIsLive(root, slug))
+          (await admissionIsLive(root, slug)) ||
+          (await repairIsLive(root, slug))
         if (live) {
           return { slug }
         }

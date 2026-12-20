@@ -1,16 +1,18 @@
 /** Repairs a chat or a failed run starts: admission, the host's stage drive, failure recording and run cleanup. */
 
-import { settleAll } from "./dispose.ts"
+import { aggregateFailures, settleAll } from "./dispose.ts"
 import { errorMessage } from "./errorMessage.ts"
 import { SESSION_ID_FIELD } from "./externalKeys.ts"
 import { holdGateSlotLimit } from "./gateSlots.ts"
+import { ignoreRejection } from "./noop.ts"
 import { admitRepairRun } from "./repairAdmission.ts"
 import { bindRepairDriver, type RepairHostDeps, repairStartNotice } from "./repairBinding.ts"
 import { repairStageReport, reportedRepairDrive, reportRepairTerminal } from "./repairCard.ts"
 import { RepairNeedsAnswersError } from "./repairNeedsAnswersError.ts"
 import { NEEDS_ANSWERS_PHASE, outcomePhase, recordOutcome, withNote } from "./repairRecord.ts"
 import { admitted, type RepairRun, type RepairTracking } from "./repairRun.ts"
-import { admitSessionPrompt } from "./sessionActivity.ts"
+import { forEachSequentially } from "./sequential.ts"
+import { admitSessionPrompt, roleMilestone } from "./sessionActivity.ts"
 import type { CommandRequest } from "./sessions.ts"
 import type { TaskDriveResult } from "./taskDriveTypes.ts"
 import { driveHostStages } from "./taskStages.ts"
@@ -57,6 +59,7 @@ class RepairAgents {
     }
     // Claim the slot before any await so a racing feedback call cannot claim the superseded run.
     this.runs.set(input.sessionID, run)
+    run.whenStopped = this.stopRun(input.sessionID, run)
     try {
       if (previous) {
         await this.cancelRun(input.sessionID, previous)
@@ -118,6 +121,7 @@ class RepairAgents {
       scope,
     }
     this.runs.set(parentId, run)
+    run.whenStopped = this.stopRun(parentId, run)
     const cancel = (): void => run.cancellation.abort()
     signal.addEventListener("abort", cancel, { once: true })
     try {
@@ -227,20 +231,63 @@ class RepairAgents {
   }
 
   /**
-   * Abort one run and finish all its worker sessions, retaining transcripts. Only that run's
-   * own map entry is released, and always, so a cleanup failure never blocks the conversation
-   * from a later repair, and cleaning up a superseded run never discards its replacement.
-   * @throws {AggregateError} When any worker could not be finished.
+   * What a person's stop of `run` does: abort it for that reason, then cancel it as any other stop
+   * does, so a repair no conversation is awaiting is finished and releases its plans too, and tell
+   * the conversation, since it may be awaiting nothing.
    */
-  private async cancelRun(parentId: string, run: RepairRun): Promise<void> {
+  private stopRun(parentId: string, run: RepairRun): (reason: string) => void {
+    return (reason) => {
+      run.cancellation.abort(new Error(reason))
+      ignoreRejection(
+        roleMilestone(this.deps.api, parentId, `Repair stopped: ${reason}.`, { stage: "repair" }),
+      )
+      this.cancelRun(parentId, run, `repair stopped: ${reason}`).catch((error: unknown) => {
+        ignoreRejection(
+          roleMilestone(
+            this.deps.api,
+            parentId,
+            `Repair session cleanup could not be confirmed: ${errorMessage(error)}`,
+            { stage: "repair" },
+          ),
+        )
+      })
+    }
+  }
+
+  /**
+   * Abort one run, finish all its worker sessions (retaining transcripts) and release its hold on
+   * the plans, in that order. Only that run's own map entry is released, and always, so a cleanup
+   * failure never blocks the conversation from a later repair, and cleaning up a superseded run
+   * never discards its replacement.
+   * @throws {Error} The failure when one step failed, or an AggregateError of both, after every step ran.
+   */
+  private async cancelRun(
+    parentId: string,
+    run: RepairRun,
+    detail = "repair stopped",
+  ): Promise<void> {
     run.cancellation.abort()
-    reportRepairTerminal(this.deps, run, "stopped", "repair stopped")
-    try {
-      await run.driver?.dispose()
-    } finally {
-      if (this.runs.get(parentId) === run) {
-        this.runs.delete(parentId)
-      }
+    reportRepairTerminal(this.deps, run, "stopped", detail)
+    const failures: unknown[] = []
+    await forEachSequentially(
+      [() => run.driver?.dispose(), () => run.hold?.release()],
+      async (step) => {
+        try {
+          await step()
+        } catch (error) {
+          failures.push(error)
+        }
+      },
+    )
+    if (this.runs.get(parentId) === run) {
+      this.runs.delete(parentId)
+    }
+    if (failures.length === 1) {
+      throw failures[0]
+    }
+    const failure = aggregateFailures(failures, "repair cleanup failed")
+    if (failure) {
+      throw failure
     }
   }
 

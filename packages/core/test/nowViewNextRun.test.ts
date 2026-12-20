@@ -145,7 +145,7 @@ test("a repair that waits for its next attempt says so", () => {
   expect(waiting().sentence).toBe("The next repair attempt starts by itself.")
 })
 
-test("a repair a person started on a failed run is repairing, with no resume or retry", () => {
+test("a repair a person started on a failed run is repairing, with a stop and no resume or retry", () => {
   const runs = [run("0001-a", { repair: stage("repairing", { note: "pass 1" }) })]
   const view = nowView(inputs({ plans: [failedPlan("0001-a")], runs }), NOW)
   const block = only(view)
@@ -154,7 +154,7 @@ test("a repair a person started on a failed run is repairing, with no resume or 
     "A repair you started is under way; its outcome arrives in the conversation.",
   )
   expect(cardsOf(block, "working")[0]?.actions.map((action) => action.kind)).not.toContain("resume")
-  expect(block.actions).toEqual([])
+  expect(block.actions).toEqual([{ kind: "stop", label: "stop", primary: false, plan: "0001-a" }])
 })
 
 test("a leftover waiting repair card on a failed run does not hide resume or retry actions", () => {

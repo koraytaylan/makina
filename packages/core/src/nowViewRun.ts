@@ -17,6 +17,7 @@ import {
   draftOf,
   hasRequest,
   leftSections,
+  repairStopActions,
   runStep,
   stopActions,
   verificationSection,
@@ -215,7 +216,7 @@ function ownRepairDraft(
       ...rowsSection("done", doneRows(scope, { past: step === "gates", gatesPassed: false })),
       ...leftSections(ctx, owner),
     ],
-    actions: [],
+    actions: repairStopActions(plan),
   })
 }
 

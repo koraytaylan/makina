@@ -112,6 +112,14 @@ function selfRepairLockPath(root: string, slug: string): string {
 }
 
 /**
+ * Lock a repair a person started holds over each plan it repairs while it works, so a stop can
+ * reach it though no run lock exists; the repair removes the marker it consumed when it ends.
+ */
+function repairLockPath(root: string, slug: string): string {
+  return join(slugDir(root, slug), "repair.lock")
+}
+
+/**
  * Kill-switch marker for one run. The run-control stop monitor polls it and
  * immediately interrupts every role session through the host cancellation API;
  * scheduler checks of the same marker are only a secondary backstop, never the
@@ -218,6 +226,7 @@ export {
   PLANNING_BRANCH_PREFIX,
   planBranchName,
   registeredTask,
+  repairLockPath,
   runLockPath,
   saveCheckpoint,
   selfRepairLockPath,

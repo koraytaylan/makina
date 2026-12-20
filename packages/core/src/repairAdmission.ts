@@ -14,6 +14,7 @@ import { commandArgument, repairCommandPrefixPattern } from "./patterns.ts"
 import { repairAdmissionReport } from "./repairCard.ts"
 import { refusedRepairWithRecord } from "./repairRecord.ts"
 import { checkoutOf, type RepairRun } from "./repairRun.ts"
+import { holdRepairPlans } from "./repairStopHold.ts"
 import {
   publishedRepairTargets,
   refuseTargetsInReview,
@@ -31,8 +32,9 @@ const ROLES = ["architect"] as const
 /**
  * Settle `run`'s settings, model and scope; the host then drives the repair's stages itself. A
  * repair a person started first settles what each target plan's saved run left in its checkouts
- * ({@link refuseUnsettledCheckouts}); one the host scopes (`run.scope`, the automatic repair of a
- * failed run) was settled by its supervisor before it started.
+ * ({@link refuseUnsettledCheckouts}) and holds the targets (`run.hold`, {@link holdRepairPlans}) so a
+ * stop can reach it; one the host scopes (`run.scope`, the automatic repair of a failed run) was
+ * settled and is held by its supervisor before it started. The owner releases the hold when it ends.
  * @returns The resolved scope named in the command acknowledgement.
  * @throws {Error} When the scope is refused (recorded durably), or the run was cancelled.
  */
@@ -76,6 +78,9 @@ async function admitRepairRun(
       await refuseTargetsInReview(run.root, run.targets)
       if (run.scope === undefined) {
         await refuseLiveRuns(run.root, run.targets)
+        run.hold = await holdRepairPlans(run.root, run.targets, (reason) =>
+          run.whenStopped?.(reason),
+        )
         await report("is settling what the plans' saved runs left")
         await refuseUnsettledCheckouts(
           { api: deps.api, [INVOKING_SESSION_ID_KEY]: parentId, log: noop, root: run.root },
@@ -100,7 +105,7 @@ async function admitRepairRun(
 }
 
 /**
- * Refuse a repair whose published target plans have a live run or automatic repair; a lock whose
+ * Refuse a repair whose published target plans have a live run or repair; a lock whose
  * liveness is indeterminate counts as live. A planning-batch repair has no run to race.
  * @throws {Error} A refusal naming the live plan, or a lock lookup failure.
  */
@@ -109,7 +114,7 @@ async function refuseLiveRuns(root: string, targets: readonly string[]): Promise
     if (await runIsStoppable(root, slug)) {
       throw new Error(
         asRefusal(
-          `${slug} has a live run or automatic repair; stop it with /${STOP_PLAN_COMMAND_TEXT.name} ${slug} before repairing it`,
+          `${slug} has a live run or repair; stop it with /${STOP_PLAN_COMMAND_TEXT.name} ${slug} before repairing it`,
         ),
       )
     }

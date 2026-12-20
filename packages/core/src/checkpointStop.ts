@@ -5,6 +5,7 @@ import {
   clearStopRequest,
   planGuardPath,
   runIsStoppable,
+  runWorkIsLive,
   underLockGuard,
 } from "./checkpointLock.ts"
 import {
@@ -13,7 +14,13 @@ import {
   WATCH_COMMAND_TEXT,
   WATCH_STOP_ARGUMENT,
 } from "./commandText.ts"
-import { isMissingFileError, lstatIfPresent, PRIVATE_FILE_MODE, writeFileAtomic } from "./fsPath.ts"
+import {
+  isMissingFileError,
+  lstatIfPresent,
+  PRIVATE_FILE_MODE,
+  unlessMissing,
+  writeFileAtomic,
+} from "./fsPath.ts"
 import { parseJsonText } from "./jsonSpans.ts"
 import type { RunLocks } from "./lockOwner.ts"
 import { isPlainRecord } from "./record.ts"
@@ -42,8 +49,8 @@ const UNATTRIBUTED_STOP_SOURCE = "an unidentified source"
 const STOP_REASON_PREFIX = "stop requested from "
 
 /**
- * Write the kill-switch marker for a live run, or a failed run under automatic
- * repair, so its stop monitor interrupts every session at once; the marker
+ * Write the kill-switch marker for a live run, a failed run under automatic
+ * repair, or a plan a person's repair holds, so its stop monitor interrupts every session at once; the marker
  * records which route requested the stop.
  * It is replaced atomically through a sibling temporary file, so a concurrent
  * poll sees either no marker or a complete one and never credits a stop to an
@@ -52,7 +59,7 @@ const STOP_REASON_PREFIX = "stop requested from "
  * stopping: the marker is still written, which is safe because a fresh run
  * clears any leftover marker when it acquires the lock. A watch passing `runLocks` must first
  * prove that this is still its invocation, and preserves any existing stop under the same guard.
- * @throws {Error} When no live run or automatic repair owns the plan, including a crashed run's stale lock.
+ * @throws {Error} When no live run or repair owns the plan, including a crashed run's stale lock.
  */
 async function requestStop(
   root: string,
@@ -99,7 +106,8 @@ async function requestStop(
  * @returns Whether a marker was removed.
  */
 async function liftAutomaticRepairStop(root: string, slug: string): Promise<boolean> {
-  if (await runIsStoppable(root, slug)) {
+  // The repair a person started calls this when its own repair is accepted, so its lock is no bar.
+  if (await runWorkIsLive(root, slug)) {
     return false
   }
   let text: string
@@ -116,6 +124,60 @@ async function liftAutomaticRepairStop(root: string, slug: string): Promise<bool
   }
   await clearStopRequest(root, slug)
   return true
+}
+
+/** The kill-switch marker's text, or undefined when there is none; any other read failure throws. */
+function readStopMarker(root: string, slug: string): Promise<string | undefined> {
+  return unlessMissing(readFile(stopRequestPath(root, slug), "utf8"))
+}
+
+/**
+ * Whether the marker holds a stop requested after a repair began holding the plan: it exists and
+ * is not the text (`baseline`, undefined for none) it had then. A marker that cannot be read still
+ * counts, as everywhere else.
+ */
+async function stopRequestedSince(
+  root: string,
+  slug: string,
+  baseline: string | undefined,
+): Promise<boolean> {
+  try {
+    const text = await readStopMarker(root, slug)
+    return text !== undefined && text !== baseline
+  } catch {
+    return true
+  }
+}
+
+/**
+ * Consume the stop requested at a repair a person started: when the marker is not the text it had
+ * when the repair began holding the plan (`baseline`, undefined for none), put it back as it was,
+ * so a stop of the repair leaves neither a stop for the next run nor a lost stop of an earlier one.
+ * A marker that is gone (the repair's own acceptance lifts an automatic repair's) stays gone. A
+ * marker is left alone while other work is live or a lock cannot be judged, since a marker then
+ * targets that work. Call it after the repair's lock is released.
+ * @throws {Error} When the marker cannot be read, replaced or removed.
+ */
+async function restoreStopMarker(
+  root: string,
+  slug: string,
+  baseline: string | undefined,
+): Promise<void> {
+  await underLockGuard(planGuardPath(root, slug), `stop marker of '${slug}'`, async () => {
+    if (await runIsStoppable(root, slug)) {
+      return
+    }
+    // A marker gone was lifted or cleared on purpose meanwhile, and one unchanged was never ours.
+    const current = await readStopMarker(root, slug)
+    if (current === undefined || current === baseline) {
+      return
+    }
+    if (baseline === undefined) {
+      await clearStopRequest(root, slug)
+      return
+    }
+    await writeFileAtomic(stopRequestPath(root, slug), baseline, { mode: PRIVATE_FILE_MODE })
+  })
 }
 
 /**
@@ -213,9 +275,12 @@ export {
   isPersonStopReason,
   isStopRequestReason,
   liftAutomaticRepairStop,
+  readStopMarker,
   requestStop,
+  restoreStopMarker,
   STOP_SOURCES,
   stopRequested,
+  stopRequestedSince,
   stopRequestReason,
   stopRequestReasonSync,
 }

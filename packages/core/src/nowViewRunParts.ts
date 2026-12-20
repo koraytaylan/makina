@@ -27,6 +27,14 @@ function stopActions(plan: DashboardPlan): NowAction[] {
   if (!canRequestStop(plan)) {
     return []
   }
+  return repairStopActions(plan)
+}
+
+/**
+ * The stop button of a repair a person started, whose plan rests: the repair holds a lock on the
+ * plan, which is what a stop reaches, so the button is offered for as long as the repair is live.
+ */
+function repairStopActions(plan: DashboardPlan): NowAction[] {
   return [{ kind: "stop", label: "stop", primary: false, plan: plan.slug }]
 }
 
@@ -85,4 +93,12 @@ function draftOf(
   return { block: { id: plan.slug, ...block }, group, at, slugs: [plan.slug] }
 }
 
-export { draftOf, hasRequest, leftSections, runStep, stopActions, verificationSection }
+export {
+  draftOf,
+  hasRequest,
+  leftSections,
+  repairStopActions,
+  runStep,
+  stopActions,
+  verificationSection,
+}

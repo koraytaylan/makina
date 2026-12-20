@@ -1,6 +1,8 @@
 /** Shared fixtures of the repair command suites: the role rules repairs must spawn with, and the harness. */
 import { expect } from "bun:test"
+import type { TaskCardEvent } from "@makina/core/factoryTypes.ts"
 import { RepairAgents } from "@makina/core/repairAgent.ts"
+import type { ToolCalling } from "@makina/core/types.ts"
 import { ACTIONS_PAST_THE_ROLE_SESSION } from "@makina/core/verification.ts"
 import { repairHarness } from "./repairHarness.ts"
 
@@ -90,17 +92,21 @@ async function fixture(options: Parameters<typeof repairHarness>[0] = {}) {
   return h
 }
 
-/** Repair agents of a direct-calling host, over the fixture's sessions. */
+/** Repair agents of a direct-calling host (or of `toolCalling`'s), over the fixture's sessions; `onTaskStage` hears the repair's card. */
 function hostDrivenRepairs(
   h: Awaited<ReturnType<typeof fixture>>,
   modelExists: (model: string) => Promise<boolean> = () => Promise.resolve(true),
+  host: { toolCalling?: ToolCalling; onTaskStage?: (event: TaskCardEvent) => void } = {},
 ) {
   const api = {
     ...h.api,
     environment: () => Promise.resolve(),
     clearEnvironment: () => Promise.resolve(),
   }
-  return new RepairAgents({ api, modelExists, toolCalling: "direct" }, {})
+  return new RepairAgents(
+    { api, modelExists, toolCalling: host.toolCalling ?? "direct", onTaskStage: host.onTaskStage },
+    {},
+  )
 }
 
 /** The invoking chat's latest local notice, where a refused repair handoff is reported. */

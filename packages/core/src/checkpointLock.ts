@@ -2,6 +2,7 @@ import { rm } from "node:fs/promises"
 import { join } from "node:path"
 import {
   admissionLockPath,
+  repairLockPath,
   runLockPath,
   selfRepairLockPath,
   slugDir,
@@ -20,6 +21,7 @@ import {
   refuseLiveLock,
 } from "./lockOwner.ts"
 import { isPlainRecord, isPositiveSafeInteger } from "./record.ts"
+import { forEachSequentially } from "./sequential.ts"
 
 const LOCK_STALE_MINUTES = 30
 
@@ -194,11 +196,17 @@ function selfRepairIsLive(
   return lockIsLive(path, LIVENESS_RULES)
 }
 
-/** Whether a stop marker may target a live automatic repair or admission rather than be a leftover. */
+/** Whether a repair a person started holds the plan, judged as {@link runLockIsLive} judges a run lock. */
+function repairIsLive(root: string, slug: string): Promise<boolean> {
+  return lockIsLive(repairLockPath(root, slug), LIVENESS_RULES)
+}
+
+/** Whether a stop marker may target a live repair, automatic repair or admission rather than be a leftover. */
 async function markerHasLiveTarget(root: string, slug: string): Promise<boolean> {
   const live = await Promise.all([
     selfRepairIsLive(root, slug).catch(() => true),
     admissionIsLive(root, slug).catch(() => true),
+    repairIsLive(root, slug).catch(() => true),
   ])
   return live.includes(true)
 }
@@ -233,12 +241,27 @@ async function runLockActivity(
   }
 }
 
-/** Whether a stop can reach the plan, including when a lock's liveness cannot be determined. */
-function runIsStoppable(root: string, slug: string): Promise<boolean> {
+/**
+ * Whether a run, an admission or an automatic repair holds the plan, including when a lock's
+ * liveness cannot be determined; a repair a person started is the work this leaves out.
+ */
+function runWorkIsLive(root: string, slug: string): Promise<boolean> {
   return runLockActivity(root, slug).then(
     (activity) => activity !== undefined,
     () => true,
   )
+}
+
+/**
+ * Whether a stop can reach the plan: its run work ({@link runWorkIsLive}) or a repair a person
+ * started, including when a lock's liveness cannot be determined.
+ */
+async function runIsStoppable(root: string, slug: string): Promise<boolean> {
+  const [work, repair] = await Promise.all([
+    runWorkIsLive(root, slug),
+    repairIsLive(root, slug).catch(() => true),
+  ])
+  return work || repair
 }
 
 /** Whether a live process owns or an unreadable lock blocks the run or admission lock for `slug`. */
@@ -310,9 +333,53 @@ async function acquireSelfRepairLock(root: string, slug: string, runLocks?: RunL
   })
 }
 
+/**
+ * Acquire the lock of a repair a person starts over `slug`, refusing a live run, admission,
+ * automatic repair or other repair of it. `whileGuarded` runs under the plan guard before the lock
+ * exists, so no stop request that this lock lets through can precede what it reads.
+ * @throws {LockHeldError} When the plan is held, or its lock cannot be judged.
+ */
+async function acquireRepairLock(
+  root: string,
+  slug: string,
+  whileGuarded?: () => Promise<void>,
+): Promise<() => Promise<void>> {
+  const policy = lockPolicy(root, slug, {
+    message: `a repair appears active for plan '${slug}'`,
+    isLive: () => repairIsLive(root, slug),
+  })
+  const held: [string, () => Promise<boolean>, string][] = [
+    [
+      runLockPath(root, slug),
+      () => runLockIsLive(root, slug),
+      `a makina run appears active for plan '${slug}'`,
+    ],
+    [
+      admissionLockPath(root, slug),
+      () => admissionIsLive(root, slug),
+      `a start of plan '${slug}' is already being admitted`,
+    ],
+    [
+      selfRepairLockPath(root, slug),
+      () => selfRepairIsLive(root, slug),
+      `an automatic repair appears active for plan '${slug}'`,
+    ],
+  ]
+  return await acquireOwnedLock(repairLockPath(root, slug), {
+    ...policy,
+    beforeCheck: async () => {
+      await forEachSequentially(held, ([path, isLive, message]) =>
+        refuseLiveLock(path, isLive(), { ...policy, message }),
+      )
+    },
+    afterChecks: whileGuarded,
+  })
+}
+
 export {
   acquireAdmissionLock,
   acquireLock,
+  acquireRepairLock,
   acquireSelfRepairLock,
   admissionIsLive,
   clearStopRequest,
@@ -322,9 +389,11 @@ export {
   ownerlessLockCause,
   parseLockOwner,
   planGuardPath,
+  repairIsLive,
   runIsStoppable,
   runLockActivity,
   runLockIsLive,
+  runWorkIsLive,
   selfRepairIsLive,
   underLockGuard,
 }
