@@ -2580,7 +2580,9 @@ bounded store under the state home (`proofs/`), so a plugin reload or restart
 reuses them; the cache is shared across developer and architect `makina_verify`
 requests (which run checked, like host sweeps), host verification, and reviews of
 the same checkout. Failures, cancellations, and runs whose inputs change during
-execution are never cached. A check marked for intermediate landings can
+execution are never cached. A stop during a cache lookup leaves the saved
+proof intact. A stop during the final input check prevents the new proof
+from being saved. A check marked for intermediate landings can
 satisfy the same named final check when the inputs and execution settings
 match. An omitted scope means integration. Proofs saved before this change
 run again on first use. Retries and resumes rerun only the

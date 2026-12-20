@@ -1,4 +1,4 @@
-import { expect, test } from "bun:test"
+import { expect, spyOn, test } from "bun:test"
 import { symlink, writeFile } from "node:fs/promises"
 import { join } from "node:path"
 import { reusableProof, verifiedGate } from "../src/verifiedGate.ts"
@@ -12,6 +12,60 @@ import {
 } from "./verificationFixtures.ts"
 
 const scratch = scratchDirectories("makina-proof-")
+
+test("a stop during the final input read leaves no reusable proof", async () => {
+  const { gate, root } = await fixture(scratch)
+  const controller = new AbortController()
+  const reason = new Error("stopped during input revalidation")
+  const digests = await import("../src/proofDigest.ts")
+  const read = digests.proofDigest
+  const finalRead = spyOn(digests, "proofDigest").mockImplementationOnce(async (...args) => {
+    const digest = await read(...args)
+    controller.abort(reason)
+    return digest
+  })
+  try {
+    await expect(
+      verifiedGate(gate, root, async () => execution({ passed: true, output: "passed" }), {
+        signal: controller.signal,
+      }),
+    ).rejects.toBe(reason)
+    expect((await reusableProof(gate, root)).proof).toBeUndefined()
+  } finally {
+    finalRead.mockRestore()
+  }
+})
+
+test.each(["lookup", "verify"] as const)(
+  "a stop during a cache hit cancels %s without changing the saved proof",
+  async (mode) => {
+    const { gate, root, run, count } = await fixture(scratch)
+    await run()
+    const controller = new AbortController()
+    const reason = new Error("stopped during proof lookup")
+    const cache = await import("../src/proofCache.ts")
+    const read = cache.cachedProof
+    const hit = spyOn(cache, "cachedProof").mockImplementationOnce(async (keys) => {
+      const proof = await read(keys)
+      controller.abort(reason)
+      return proof
+    })
+    try {
+      const options = { signal: controller.signal }
+      let pending: Promise<unknown>
+      if (mode === "lookup") {
+        pending = reusableProof(gate, root, options)
+      } else {
+        pending = verifiedGate(gate, root, () => Promise.reject(new Error("gate ran")), options)
+      }
+      await expect(pending).rejects.toBe(reason)
+      expect((await reusableProof(gate, root)).proof?.reused).toBe(true)
+      expect(await count()).toBe("x")
+    } finally {
+      hit.mockRestore()
+    }
+  },
+)
 
 test("a failed queue notice cannot prevent cancellation of one waiter or end the owner's proof", async () => {
   const h = await fixture(scratch)

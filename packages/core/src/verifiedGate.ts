@@ -128,6 +128,7 @@ async function reusableProof(
   }
   const { digest, snapshot } = read
   const cached = await cachedProof(acceptableKeys(digest, checked, proofPrefix(gate, directory)))
+  signal?.throwIfAborted()
   if (cached) {
     return { proof: reusedProof(cached), digest, snapshot }
   }
@@ -188,6 +189,7 @@ async function verifiedGate(
   }
   const prefix = proofPrefix(gate, directory)
   const cached = await cachedProof(acceptableKeys(digest, checked, prefix))
+  signal?.throwIfAborted()
   if (cached) {
     return reusedProof(cached)
   }
@@ -289,11 +291,9 @@ async function executeVerified(
       change = INPUTS_CHANGED_MESSAGE
     }
   } catch (error) {
-    if (signal?.aborted) {
-      throw error
-    }
     change = `Declared verification inputs changed during execution: ${errorMessage(error)}; this proof cannot accept the checkout.`
   }
+  signal?.throwIfAborted()
   if (change !== undefined) {
     if (gate.inputs) {
       return failedExecution(execution, change).result
