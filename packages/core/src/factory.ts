@@ -128,13 +128,14 @@ async function acquireStartLocks(deps: FactoryDeps, options: { allowSelfRepair?:
 
 /**
  * Hold admission through preflight so the dashboard can show the start and a stop can reach it.
+ * Check a background caller's stop marker before handing off to a run or automatic repair.
  * After admission, the background run owns the run lock until settlement.
  * @throws {LockHeldError} When the plan's locks or the delivery guard are contested.
  * @throws {Error} When model resolution or post-lock setup fails.
  */
 async function startFactory(
   deps: FactoryDeps,
-  options: { allowSelfRepair?: boolean } = {},
+  options: { allowSelfRepair?: boolean; checkCallerStop?: () => Promise<boolean> } = {},
 ): Promise<FactoryStart> {
   if (deps.signal?.aborted) {
     return unrepairable(INTERRUPTED_BEFORE_START)
@@ -161,9 +162,15 @@ async function startFactory(
     const admission = await admitRun(deps, monitor.controller.signal)
     if (admission.kind === "refused") {
       await abandonAdmission(deps, monitor, release)
-      return { ...admission, message: await recordedAdmissionRefusal(deps, admission.message) }
+      const message = await recordedAdmissionRefusal(deps, admission.message)
+      await options.checkCallerStop?.()
+      return { ...admission, message }
     }
     runDeps = await admitLockedRun(deps, admission.roleDeps, monitor, sessions)
+    if (await options.checkCallerStop?.()) {
+      await abandonAdmission(deps, monitor, release)
+      return unrepairable(INTERRUPTED_BEFORE_START)
+    }
   } catch (error) {
     journalFailure("run setup", error, { plan: deps.plan.slug })
     await abandonAdmission(deps, monitor, release)

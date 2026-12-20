@@ -196,6 +196,7 @@ async function startImplementationRun(
     modelExists,
     dependencies: deps,
     caller: execution.signal,
+    checkCallerStop: execution.checkCallerStop,
     auto,
   })
   return startAdmittedRun(admission, deps, { ...dependencies, ...autoModeField(auto) }, framed)

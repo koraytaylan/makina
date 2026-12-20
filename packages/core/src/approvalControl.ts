@@ -2,8 +2,8 @@
  * Kill-switch control for plan approvals running as host-owned background work: the approval kind
  * of {@link startControl}. Each approval registers a lock keyed by repository identity, so every
  * checkout of one repository sees the same approvals; the kill switch finds live approvals there
- * and writes a stop marker that the approval's watcher turns into an aborted signal, so the proof
- * run unwinds and nothing lands.
+ * and writes a stop marker that aborts the approval. Landed plans stay approved. The control
+ * also covers admission of the run requested by `--start`.
  */
 import {
   type BackgroundControl,

@@ -28,6 +28,12 @@ import {
   stageDraft,
   TAKEN_NAME,
 } from "@makina/claude/test/parityFixtures.ts"
+import {
+  APPROVAL_STOP_REASON,
+  liveApprovals,
+  requestApprovalStop,
+} from "@makina/core/approvalControl.ts"
+import { LEGACY_APPROVAL_PREFIX } from "@makina/core/approvalWording.ts"
 import { approvePlan, startPlanAuthor } from "@makina/core/author.ts"
 import { loadCheckpoint } from "@makina/core/checkpoint.ts"
 import { APPROVE_COMMAND_NAME } from "@makina/core/commandText.ts"
@@ -45,6 +51,9 @@ import { noop } from "@makina/core/noop.ts"
 import { loadPlan } from "@makina/core/plan.ts"
 import { existingPlans } from "@makina/core/planNumbers.ts"
 import { planningCoordinator } from "@makina/core/planningPrompts.ts"
+import { approvalCommandDefinition } from "@makina/core/pluginApprovalCommand.ts"
+import { implementingLine } from "@makina/core/pluginImplementStart.ts"
+import { PluginLifetime } from "@makina/core/pluginLifetime.ts"
 import { selectedSessionModel } from "@makina/core/roleModels.ts"
 import { freshBudget, repairUntilResumed } from "@makina/core/selfRepair.ts"
 import { PROVIDER_TRANSPORT_ERROR_TYPE } from "@makina/core/sessionFailure.ts"
@@ -56,7 +65,8 @@ import { sh } from "@makina/core/test/execution.ts"
 import { REPOSITORY, TOKEN, TOKEN_VARIABLE } from "@makina/core/test/factoryDeliveryFixture.ts"
 import { withFakeGithub } from "@makina/core/test/fakeGithub.ts"
 import { MATH_ARCHITECTURE } from "@makina/core/test/planFixture.ts"
-import { pollUntil, within } from "@makina/core/test/timing.ts"
+import { supervisionOf } from "@makina/core/test/pluginSelfRepairFixture.ts"
+import { pollUntil, STEP_WAIT_MS, within } from "@makina/core/test/timing.ts"
 import { writeSettings } from "@makina/core/test/watchToolFixture.ts"
 import { TransientError } from "@makina/core/transientError.ts"
 import { waitForTurn } from "@makina/core/turnObserveWait.ts"
@@ -154,6 +164,64 @@ function selectScenarios(): void {
       const message = await refusalOf(approvePlan({ root, arg: "", log: noop }))
       expect(message).toStartWith("nothing to approve")
       expect(await revParse(root, "HEAD")).toBe(before)
+    },
+    PARITY_TEST_TIMEOUT_MS,
+  )
+}
+
+/** Observe the approval handoff without spending a role if admission reaches model lookup. */
+async function approvalHandoff(hostName: string, onOutcome: (root: string) => Promise<void>) {
+  const { root, api, calls } = await hostFor(hostName, true)
+  await stageDraft(root, DRAFT_NAME)
+  const notices: string[] = []
+  const lifetime = new PluginLifetime()
+  const command = approvalCommandDefinition({
+    ...supervisionOf(lifetime, () => Promise.reject(new Error("unexpected repair"))),
+    modelExists: () => Promise.resolve(false),
+    api: {
+      ...api,
+      synthetic: async (input) => {
+        const text = String(input.description)
+        notices.push(text)
+        if (text.startsWith(`approved: plan ${DRAFT_NAME}`)) {
+          await onOutcome(root)
+        }
+        await api.synthetic?.(input)
+      },
+    },
+    log: noop,
+    onTaskStage: undefined,
+    toolCalling: "code-mode",
+  })
+  try {
+    await command.execute({
+      [SESSION_ID_FIELD]: MAIN_CHAT,
+      prompt: { text: `/${APPROVE_COMMAND_NAME} ${LEGACY_APPROVAL_PREFIX}0004 --start` },
+      delivery: "steer",
+    })
+    await within(lifetime.settled(), "approval handoff", STEP_WAIT_MS)
+  } finally {
+    lifetime.end()
+  }
+  return { root, calls, notices }
+}
+
+function approvalHandoffScenarios(hostName: string): void {
+  test(
+    "a stop while the approval outcome is being delivered keeps the commit and cancels --start",
+    async () => {
+      const { notices, calls, root } = await approvalHandoff(hostName, async (checkout) => {
+        const [approval] = await liveApprovals(checkout)
+        if (approval) {
+          await requestApprovalStop(checkout, approval.token)
+        }
+      })
+      expect(await existingPlans(root)).toContain(DRAFT_NAME)
+      expect(await liveApprovals(root)).toEqual([])
+      expect(await loadCheckpoint(root, DRAFT_NAME)).toBeUndefined()
+      expect(calls.creates).toBe(0)
+      expect(notices).not.toContain(implementingLine(DRAFT_NAME))
+      expect(notices.at(-1)).toContain(APPROVAL_STOP_REASON)
     },
     PARITY_TEST_TIMEOUT_MS,
   )
@@ -391,6 +459,7 @@ describe("host-independent legacy plan approval scenarios", () => {
 
 for (const hostName of [OPENCODE, SECOND_HOST]) {
   describe(`shared lifecycle outcomes on the ${hostName} host`, () => {
+    approvalHandoffScenarios(hostName)
     handoffScenarios(hostName)
     itemScenario(hostName)
     refusalScenarios(hostName)

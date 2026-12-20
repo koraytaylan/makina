@@ -45,6 +45,8 @@ interface MakinaTool {
 /** The calling session, its cancellation, and optional host progress for one tool call. */
 type ToolExecution = Pick<CommandRequest, "sessionID"> & {
   readonly signal: AbortSignal
+  /** Refresh the caller signal from its stop marker before admission hands over control. */
+  readonly checkCallerStop?: () => Promise<boolean>
   readonly progress?: ProgressUpdate
 }
 

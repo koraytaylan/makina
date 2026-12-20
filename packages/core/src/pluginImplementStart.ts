@@ -3,6 +3,7 @@
  * <plan>`, a resumed retry and an approval's `--start` all start through {@link startPlanRun}, so a
  * person reads the same notices from each.
  */
+import type { BackgroundControl } from "./backgroundControl.ts"
 import { STOP_PLAN_COMMAND_TEXT } from "./commandText.ts"
 import { errorMessage, refusalReason } from "./errorMessage.ts"
 import { SESSION_ID_FIELD } from "./externalKeys.ts"
@@ -20,6 +21,8 @@ interface PlanRunStart {
   /** The plan as the person named it: a directory, slug or number. */
   readonly plan: string
   readonly expected?: RunTargetIdentity
+  /** Keep the approval stoppable until admission hands the run to its own stop monitor. */
+  readonly control?: BackgroundControl
   /** What the person is told at once instead of {@link implementingLine}, such as a retry's resume. */
   readonly line?: string
 }
@@ -37,14 +40,15 @@ function implementingLine(slug: string): string {
  * without a run (refused, cancelled, a delivered plan's request looked at, the plan handed to
  * automatic repair), its own text is told; a run it started reports as any run does. A start that
  * throws is logged and told as a refusal, never rejected to the caller. Resolves once the person has
- * been told what is starting; an unloading plugin starts nothing and says so.
+ * been told what is starting and, for an approval, admission has settled. An unloading plugin
+ * starts nothing and says so.
  */
 async function startPlanRun(
   dependencies: ImplementDependencies,
   start: PlanRunStart,
 ): Promise<void> {
   const { api, log, lifetime } = dependencies
-  const { sessionId, root, plan } = start
+  const { sessionId, root, plan, control } = start
   const notify = notifier(api, sessionId)
   if (lifetime.signal.aborted) {
     await notify.notice(UNLOADING_REFUSAL)
@@ -64,7 +68,11 @@ async function startPlanRun(
   const settled = implementTool(
     dependencies,
     { plan },
-    { [SESSION_ID_FIELD]: sessionId, signal: lifetime.signal },
+    {
+      [SESSION_ID_FIELD]: sessionId,
+      signal: control?.signal ?? lifetime.signal,
+      checkCallerStop: control?.checkStop,
+    },
     { root, directory: target.plan.dir },
   ).then(
     async (result) => {
@@ -79,13 +87,16 @@ async function startPlanRun(
       await notify.outcome(`Makina implementation refused: ${refusalReason(errorMessage(error))}`)
     },
   )
-  ignoreRejection(
-    lifetime.hold(
-      settled.catch((error: unknown) =>
-        log(`implementation notice of ${slug} was not delivered: ${errorMessage(error)}`),
-      ),
+  const admission = lifetime.hold(
+    settled.catch((error: unknown) =>
+      log(`implementation notice of ${slug} was not delivered: ${errorMessage(error)}`),
     ),
   )
+  if (control) {
+    await admission
+  } else {
+    ignoreRejection(admission)
+  }
   await told
 }
 

@@ -2,11 +2,14 @@
 import { afterEach, expect, setDefaultTimeout, test } from "bun:test"
 import { writeFile } from "node:fs/promises"
 import { join } from "node:path"
+import { liveApprovals, requestApprovalStop } from "@makina/core/approvalControl.ts"
 import {
   APPROVAL_NOT_STARTED_CLAUSE,
   APPROVAL_START_MANY_TEXT,
 } from "@makina/core/approvalWording.ts"
+import { loadCheckpoint } from "@makina/core/checkpoint.ts"
 import { APPROVE_COMMAND_NAME, STOP_PLAN_COMMAND_TEXT } from "@makina/core/commandText.ts"
+import { INTERRUPTED_BEFORE_START } from "@makina/core/factoryAdmission.ts"
 import { gitOk } from "@makina/core/git.ts"
 import { revParse } from "@makina/core/gitRepository.ts"
 import { createPlanningBranch } from "@makina/core/planningBranch.ts"
@@ -70,6 +73,26 @@ test("an approval that landed one plan starts its run after the outcome, as a ty
     expect(api.parentPrompts.filter((text) => !text.startsWith("[makina final report"))).toEqual([])
     // The plan's run is the host's own, and its report arrives as any run's does.
     expect(await api.waitForReportContaining(FIRST_PLAN)).toContain(FIRST_PLAN)
+  })
+})
+
+test("a stop at the last admission notice of --start keeps the approval without starting a role", async () => {
+  await repository()
+  await withStateHome(COMMAND_STATE_PREFIX, async () => {
+    await reviewedPlanningBranch()
+    const api = new CommandSessions(() => root)
+    const deliver = api.synthetic.bind(api)
+    api.synthetic = async (input) => {
+      if (String(input.description).startsWith("Models: developer")) {
+        const [approval] = await liveApprovals(root)
+        await requestApprovalStop(root, approval.token)
+      }
+      return deliver(input)
+    }
+    expect(await approve(api, `${BRANCH} --start`, INTERRUPTED_BEFORE_START)).toBe(true)
+    expect(told(api).some((text) => text.includes("squash-merged"))).toBe(true)
+    expect(api.children).toEqual([])
+    expect(await loadCheckpoint(root, FIRST_PLAN)).toBeUndefined()
   })
 })
 

@@ -91,9 +91,11 @@ async function approvalCommand(
         root,
         start,
         landed,
-      }).catch((error: unknown) =>
-        log(`plan approval report delivery failed: ${errorMessage(error)}`),
-      ),
+      })
+        .finally(control.dispose)
+        .catch((error: unknown) =>
+          log(`plan approval report delivery failed: ${errorMessage(error)}`),
+        ),
     ),
   )
   await started
@@ -146,7 +148,7 @@ interface ApprovalRequest {
   [SESSION_ID_FIELD]: string
   /** The "started" notice; milestones and the outcome are delivered only after it settles, so they never precede it. */
   started: Promise<void>
-  /** Registered before the started notice; {@link settleApproval} owns and disposes it. */
+  /** Registered before the started notice and held through the optional run's admission. */
   control: ApprovalControl
   root: string
   /** Whether the approval asked for the run of the one plan it published to start. */
@@ -181,21 +183,20 @@ async function settleApproval(
   }
   let report: string
   try {
-    try {
-      report = await approve(control.signal, progress)
-    } finally {
-      await control.dispose()
-    }
+    report = await approve(control.signal, progress)
   } catch (error) {
     await shown
     await reportApprovalFailure(dependencies, sessionID, error)
     return
   }
-  log(`plan approval finished: ${report.split("\n")[0]}`)
-  await shown
   const several = start && landed.slugs.length > 1
   const [only] = landed.slugs
   const starts = start && only !== undefined && landed.slugs.length === 1 && !landed.halted
+  if (!starts) {
+    await control.dispose()
+  }
+  log(`plan approval finished: ${report.split("\n")[0]}`)
+  await shown
   let outcome = report
   if (several) {
     outcome = `${report}\n${APPROVAL_START_MANY_TEXT}`
@@ -204,7 +205,13 @@ async function settleApproval(
   }
   await notifier(api, sessionID).outcome(outcome)
   if (starts) {
-    await startPlanRun(dependencies, { sessionId: sessionID, root, plan: only })
+    if (await control.checkStop()) {
+      await notifier(api, sessionID).outcome(
+        `Implementation of ${only} did not start: ${errorMessage(control.signal.reason)}. The approval stands.`,
+      )
+      return
+    }
+    await startPlanRun(dependencies, { sessionId: sessionID, root, plan: only, control })
   }
 }
 

@@ -72,6 +72,8 @@ interface ControlTarget {
 interface BackgroundControl {
   /** Aborted by the stop marker or by the parent signal. */
   signal: AbortSignal
+  /** Probe the marker now and report cancellation without waiting for the next poll. */
+  checkStop: () => Promise<boolean>
   /** Stop watching and remove this work's lock and marker; idempotent. */
   dispose: () => Promise<void>
 }
@@ -136,24 +138,25 @@ async function startControl(
     parent.addEventListener("abort", onParentAbort, { once: true })
   }
   // Only a provably absent marker means "no stop"; an unreadable one fails toward stopping.
-  const poll = setInterval(() => {
-    pathPresent(controlStopPath(kind, repository, token)).then(
-      (present) => {
-        if (present) {
-          controller.abort(new Error(kind.stopReason))
-        }
-      },
-      (error: unknown) =>
-        controller.abort(
-          new Error(`${kind.stopReason} (stop request unverifiable: ${plainFailureCause(error)})`, {
-            cause: error,
-          }),
-        ),
-    )
-  }, pollIntervalMs)
+  const checkStop = async (): Promise<boolean> => {
+    try {
+      if (await pathPresent(controlStopPath(kind, repository, token))) {
+        controller.abort(new Error(kind.stopReason))
+      }
+    } catch (error) {
+      controller.abort(
+        new Error(`${kind.stopReason} (stop request unverifiable: ${plainFailureCause(error)})`, {
+          cause: error,
+        }),
+      )
+    }
+    return controller.signal.aborted
+  }
+  const poll = setInterval(checkStop, pollIntervalMs)
   let disposed = false
   return {
     signal: controller.signal,
+    checkStop,
     dispose: async () => {
       if (disposed) {
         return

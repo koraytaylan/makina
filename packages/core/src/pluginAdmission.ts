@@ -15,7 +15,13 @@ import type { ReadinessModelLookup } from "./feasibilityModels.ts"
 import { journalFailure } from "./journal.ts"
 import { loadPlan } from "./plan.ts"
 import { planRecordRelPath, requirePublishedPlan } from "./planPaths.ts"
-import type { CancelCause, RunDependencies, RunEnding, RunSupervision } from "./pluginContract.ts"
+import type {
+  CancelCause,
+  RunDependencies,
+  RunEnding,
+  RunSupervision,
+  ToolExecution,
+} from "./pluginContract.ts"
 import type { ImplementationStart } from "./pluginImplementTool.ts"
 import type { PluginLifetime } from "./pluginLifetime.ts"
 import { resolvePlanDir } from "./resolvePlanDir.ts"
@@ -65,7 +71,9 @@ type Admission =
  * admitted while unloading is tracked and aborted at once with a resume marker,
  * so its lock releases through the factory's own settlement and drain awaits it.
  */
-interface AdmitBackgroundRunOptions extends Pick<RunSupervision, "auto" | "repairBudget"> {
+interface AdmitBackgroundRunOptions
+  extends Pick<RunSupervision, "auto" | "repairBudget">,
+    Pick<ToolExecution, "checkCallerStop"> {
   lifetime: PluginLifetime
   modelExists: ReadinessModelLookup
   dependencies: RunDependencies
@@ -110,7 +118,7 @@ async function runAdmissionAttempt(options: AdmitBackgroundRunOptions): Promise<
     }
     start = await startFactory(
       { ...dependencies, signal: controller.signal, modelExists },
-      { allowSelfRepair },
+      { allowSelfRepair, checkCallerStop: options.checkCallerStop },
     )
   } catch (error) {
     if (cause) {
