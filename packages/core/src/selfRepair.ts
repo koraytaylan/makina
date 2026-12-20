@@ -186,13 +186,16 @@ function attemptHistory(attempts: readonly RepairAttempt[]): string {
 async function resumeWithoutRepair(
   options: SelfRepairOptions,
   attempts: RepairAttempt[],
-): Promise<ResumedRun | RepairsExhausted | typeof REPEAT> {
+): Promise<ResumedRun | RepairsExhausted | undefined | typeof REPEAT> {
   const { planPath, cause, log } = options
   await options
     .notice(
       `Makina is resuming the run of ${planPath} directly: it failed because a role session's turn failed, which no plan repair addresses. Failure: ${excerpt(cause, MAX_ROLE_SUMMARY_CHARACTERS)}`,
     )
     .catch((error: unknown) => log(`makina self-repair notice failed: ${errorMessage(error)}`))
+  if (options.signal.aborted) {
+    return
+  }
   const admission = await options.resume()
   if ("outcome" in admission) {
     log(`makina resumed ${planPath} directly after a role session failure`)
@@ -225,6 +228,9 @@ async function repairAndResume(
       `Makina is repairing the run of ${planPath} automatically (attempt ${attempt + 1}) and resumes it once an independent review accepts the repair. Blocker: ${excerpt(cause, MAX_ROLE_SUMMARY_CHARACTERS)}`,
     )
     .catch((error: unknown) => log(`makina self-repair notice failed: ${errorMessage(error)}`))
+  if (signal.aborted) {
+    return
+  }
   const instructions = selfRepairInstructions({ planPath, cause, attempts })
   let repaired: string
   try {
@@ -556,11 +562,11 @@ export function repairUntilResumed(
   const loop: RepairLoop = { attempts: [], cause: options.cause, budget }
   let repairCount = 0
   return repeatSequentially(async (attempt) => {
-    if (attempt === 0 && options.resumeFirst) {
-      return resumeWithoutRepair(options, loop.attempts)
-    }
     if (signal.aborted) {
       return
+    }
+    if (attempt === 0 && options.resumeFirst) {
+      return resumeWithoutRepair(options, loop.attempts)
     }
     if (budget.judged >= MAX_JUDGED_SELF_REPAIRS) {
       return exhaustedReport(options, loop)

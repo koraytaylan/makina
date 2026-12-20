@@ -71,6 +71,36 @@ test("a failed resume marker removal reports the cause and releases the lock bef
   await release()
 })
 
+test("a person's stop cancels a pending recovery notice and releases the repair lock", async () => {
+  const root = await scratch()
+  const deps = dependencies(root)
+  const pending = Promise.withResolvers<void>()
+  const stopping = supervisionOf(new PluginLifetime(), () =>
+    Promise.reject(new Error("unexpected repair")),
+  )
+  const repair = spyOn(stopping.repairs, "repairAutomatically")
+  try {
+    deps.api.synthetic = async () => {
+      await requestStop(root, SLUG, "chat")
+      return pending.promise
+    }
+    const end = await within(
+      repairFailedRun(deps, BLOCKER, stopping, { prior: 0 }),
+      "the stalled notice to be cancelled",
+    )
+    expect(end).toEqual({
+      kind: "stopped",
+      reason: required(await stopRequestReason(root, SLUG), "stop reason"),
+    })
+    expect(repair).not.toHaveBeenCalled()
+    const release = await acquireSelfRepairLock(root, SLUG)
+    await release()
+  } finally {
+    pending.resolve()
+    repair.mockRestore()
+  }
+})
+
 test("a person's stop during the repair that would spend the budget ends it as that stop, their marker kept", async () => {
   const root = await scratch()
   const stopping = supervisionOf(new PluginLifetime(), async (signal) => {
@@ -163,6 +193,35 @@ test.each([true, false])(
     }
   },
 )
+
+test("a stop reaches the admission of a direct resume before a run starts", async () => {
+  const root = await scratch()
+  await writePlan(root, { done: [], failed: CHAIN[0] })
+  const supervision = supervisionOf(new PluginLifetime(), () =>
+    Promise.reject(new Error("unexpected repair")),
+  )
+  const admission = spyOn(pluginAdmission, "admitBackgroundRun").mockImplementation(
+    async ({ caller }) => {
+      const signal = required(caller, "the recovery stop signal")
+      await requestStop(root, SLUG, "chat")
+      await cancelled(signal).catch((reason: unknown) => expect(reason).toBe(signal.reason))
+      return { kind: "cancelled", cause: "interrupted" } as const
+    },
+  )
+  try {
+    const end = await within(
+      repairFailedRun(dependencies(root), BLOCKER, supervision, { prior: 0, resumeFirst: true }),
+      "admission cancellation",
+    )
+    expect(admission).toHaveBeenCalledTimes(1)
+    expect(end).toEqual({
+      kind: "stopped",
+      reason: required(await stopRequestReason(root, SLUG), "stop reason"),
+    })
+  } finally {
+    admission.mockRestore()
+  }
+})
 
 test("a spent budget leaves a stop marker a person already wrote as it is", async () => {
   const root = await scratch()

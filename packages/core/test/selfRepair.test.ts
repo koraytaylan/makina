@@ -175,6 +175,28 @@ test("a stop during the reported wait ends the loop without another repair, as b
   expect(loop.steps.filter((step) => step.startsWith("report "))).toHaveLength(1)
 })
 
+test.each([true, false])(
+  "a stop in the recovery notice starts no work (direct %p)",
+  async (resumeFirst) => {
+    const controller = new AbortController()
+    const loop = scripted({ repairs: [], admissions: [], signal: controller.signal })
+    const budget = { judged: 0, remaining: 1 }
+    loop.options.notice = () => {
+      controller.abort()
+      return Promise.resolve()
+    }
+    expect(await repairUntilResumed({ ...loop.options, resumeFirst, budget })).toBeUndefined()
+    expect(loop.requests).toEqual([])
+    expect(budget.judged).toBe(0)
+  },
+)
+
+test("a pre-existing stop prevents even the direct resume announcement", async () => {
+  const loop = scripted({ repairs: [], admissions: [], signal: AbortSignal.abort() })
+  expect(await repairUntilResumed({ ...loop.options, resumeFirst: true })).toBeUndefined()
+  expect(loop.notices).toEqual([])
+})
+
 test("an aborted signal ends the loop without another repair", async () => {
   const controller = new AbortController()
   const loop = scripted({

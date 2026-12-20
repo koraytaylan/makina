@@ -283,7 +283,8 @@ async function repairUnderLock(
     parentSignal: lifetime.signal,
     log,
   })
-  const stopCause = () => parentAbortCause(monitor.controller.signal.reason)
+  const { signal: stop } = monitor.controller
+  const stopCause = () => parentAbortCause(stop.reason)
   try {
     const resumed = await repairUntilResumed({
       planPath,
@@ -297,10 +298,10 @@ async function repairUnderLock(
         })
       },
       resume: () =>
-        resumeRepairedRun(deps, { ...supervision, repairBudget: budget }, priorAttempts),
-      notice: (text) => notifier(api, invokingSessionId).notice(text),
+        resumeRepairedRun(deps, { ...supervision, repairBudget: budget }, priorAttempts, stop),
+      notice: (text) => notifier(api, invokingSessionId).notice(text, stop),
       log,
-      signal: monitor.controller.signal,
+      signal: stop,
       delay: abortableDelay,
       reportWait: (note) => waitTracker.wait(note),
       resumeFirst,
@@ -333,6 +334,7 @@ async function resumeRepairedRun(
   deps: RunDependencies,
   supervision: RunSupervision,
   priorAttempts: number | undefined,
+  caller: AbortSignal,
 ): Promise<SelfRepairAdmission> {
   try {
     const dependencies = await runDependencies(deps, deps.plan.relPath)
@@ -340,6 +342,7 @@ async function resumeRepairedRun(
       ...supervision,
       priorAttempts,
       dependencies,
+      caller,
       allowSelfRepair: true,
     })
     switch (admission.kind) {

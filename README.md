@@ -887,7 +887,8 @@ from saved work. A fatal fault during repair or readmission
 also stops recovery immediately. The report names the system error and the
 command to run after you resolve it. `/makina-stop-plan`, the dashboard stop and the
 `/makina-stop` kill switch reach a run under repair through its self-repair lock
-and end the repair, reporting the failure and the stop. An automatic repair steps
+and end the repair, reporting the failure and the stop. Stopping also cancels
+pending recovery notices and admission checks for a resumed run. An automatic repair steps
 aside only for a live process its lock names; a repair lock that names no owner
 stops the repair with `the lock <path> holds no owner; remove it if no makina
 process is at work on it`. If a named start cannot verify the automatic
