@@ -757,6 +757,11 @@ approval waiting for the watch use the idle refresh interval when nothing
 else is running. They open the panel and switch to active refresh when
 work begins.
 
+The Now view determines its status from all work before limiting the
+display to eight blocks. It shows items needing your attention first,
+then repairs, active work, requests in review and waiting work. Queued
+approvals leave room for a running plan and its stop action.
+
 The Now view reads scope and status for quiet plans. It also reads task
 packets for proposals, unfinished runs and open task tabs. A refresh reports
 read errors for the documents it uses. Open the full plan to see its remaining

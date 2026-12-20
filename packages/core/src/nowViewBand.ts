@@ -3,6 +3,7 @@
 import { WATCH_COMMAND_TEXT, WATCH_STATUS_ARGUMENT } from "./commandText.ts"
 import { NOW_NOTE_CHARACTERS } from "./nowViewBounds.ts"
 import type { NowDraft } from "./nowViewContext.ts"
+import { isActiveWork } from "./nowViewOpen.ts"
 import { ageOfMs, dotted, itemLabel, lowerFirst, oneLine } from "./nowViewText.ts"
 import type { NowBand, NowBlock, NowIdle, NowState, NowWatch } from "./nowViewTypes.ts"
 import type { WatchView } from "./watchView.ts"
@@ -77,20 +78,15 @@ function idleOf(watch: NowWatch, auto: boolean): NowIdle {
   return { headline: "Nothing is running.", lines }
 }
 
-/** The header word: what a person most needs to know about the blocks held, else the watch, else auto mode. */
-function stateOf(
-  blocks: readonly NowBlock[],
-  overflowing: boolean,
-  watch: NowWatch,
-  auto: boolean,
-): NowState {
-  if (overflowing || blocks.some((block) => block.state === "needs you")) {
+/** The header word: what a person most needs to know about all blocks, else the watch, else auto mode. */
+function stateOf(blocks: readonly NowBlock[], watch: NowWatch, auto: boolean): NowState {
+  if (blocks.some((block) => block.state === "needs you")) {
     return "needs you"
   }
   for (const state of ["repairing", "working", "in review"] as const) {
     if (
       blocks.some(
-        (block) => block.state === state && (state !== "working" || block.waits === undefined),
+        (block) => block.state === state && (state === "in review" || isActiveWork(block)),
       )
     ) {
       return state

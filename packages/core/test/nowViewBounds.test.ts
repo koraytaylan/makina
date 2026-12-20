@@ -16,6 +16,7 @@ import {
   NOW,
   only,
   plan,
+  record,
   run,
   saved,
   section,
@@ -42,6 +43,44 @@ test("past the bound the blocks are counted, never listed", () => {
   const view = nowView(inputs({ plans }), NOW)
   expect(view.blocks).toHaveLength(MAX_NOW_BLOCKS)
   expect(view.moreBlocks).toBe(MORE_PLANS)
+})
+
+test("queued automatic approvals cannot hide running work or its stop action", () => {
+  const queued = Array.from({ length: MAX_NOW_BLOCKS }, (_, index) => {
+    const slug = `queued${index}`
+    const branch = `plans/${slug}`
+    return {
+      plan: plan(slug, { staged: true, planningBranch: branch }),
+      record: record(String(index), { state: "ready", branch, plans: [slug], savedAt: NOW }),
+    }
+  })
+  const running = plan("live", {
+    execution: "running",
+    checkpoint: saved("live", { phase: "running" }),
+    tasks: [task("t1", { status: "in_progress" })],
+  })
+  const view = nowView(
+    inputs({
+      plans: [...queued.map((entry) => entry.plan), running],
+      intake: queued.map((entry) => entry.record),
+      settings: { delivers: false, selection: "the items", approves: "automatic" },
+      watch: { kind: "on" },
+    }),
+    NOW,
+  )
+  expect(view.state).toBe("working")
+  expect(view.blocks[0]?.subject.plan?.slug).toBe("live")
+  expect(view.blocks[0]?.actions).toContainEqual({
+    kind: "stop",
+    label: "stop",
+    primary: false,
+    plan: "live",
+  })
+  expect(view.band?.text).toBe("1 working")
+  expect(view.hint).toBe("Press a task to open its log.")
+  expect(view.opens).toContain("live|work")
+  expect(view.blocks).toHaveLength(MAX_NOW_BLOCKS)
+  expect(view.moreBlocks).toBe(1)
 })
 
 test("a long list of rows holds its bound and says how many it cut", () => {

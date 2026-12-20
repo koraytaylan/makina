@@ -15,14 +15,20 @@ import {
 import { type NowContext, type NowDraft, type NowGroup, nowContext } from "./nowViewContext.ts"
 import type { NowViewInputs } from "./nowViewInputs.ts"
 import { itemDrafts } from "./nowViewItem.ts"
-import { openReasons } from "./nowViewOpen.ts"
+import { isActiveWork, openReasons } from "./nowViewOpen.ts"
 import { quietSections } from "./nowViewQuiet.ts"
 import { runDraft } from "./nowViewRun.ts"
 import { oneLine } from "./nowViewText.ts"
 import type { NowView } from "./nowViewTypes.ts"
 
-/** The groups in the order the view lists them: what needs a person first. */
-const GROUP_ORDER: readonly NowGroup[] = ["needs", "repairing", "working", "review"]
+/** Queued work shares the working rail but follows all live work and reviews. */
+const GROUP_ORDER: readonly (NowGroup | "waiting")[] = [
+  "needs",
+  "repairing",
+  "working",
+  "review",
+  "waiting",
+]
 
 /** Every draft the inputs make: the work before a run, then each plan's run. */
 function allDrafts(ctx: NowContext): NowDraft[] {
@@ -36,11 +42,17 @@ function allDrafts(ctx: NowContext): NowDraft[] {
   return drafts
 }
 
-/** The drafts in the view's order; those that need a person are newest first. */
+function displayGroup(draft: NowDraft): NowGroup | "waiting" {
+  if (draft.group === "working" && !isActiveWork(draft.block)) {
+    return "waiting"
+  }
+  return draft.group
+}
+
+/** Keep the newest drafts first within each group. */
 function ordered(drafts: readonly NowDraft[]): NowDraft[] {
-  return GROUP_ORDER.flatMap((group) =>
-    drafts.filter((draft) => draft.group === group).toSorted((a, b) => b.at - a.at),
-  )
+  const groups = Map.groupBy(drafts, displayGroup)
+  return GROUP_ORDER.flatMap((group) => groups.get(group)?.sort((a, b) => b.at - a.at) ?? [])
 }
 
 /** The line of a plan whose record cannot be read, with the cause when there is one. */
@@ -79,13 +91,17 @@ function failureLines(ctx: NowContext): string[] {
 function nowView(inputs: NowViewInputs, now: number): NowView {
   const ctx = nowContext(inputs, now)
   const drafts = ordered(allDrafts(ctx))
+  const watch = watchOf(inputs.watch, inputs.settings.selection, now)
+  const state = stateOf(
+    drafts.map((draft) => draft.block),
+    watch,
+    inputs.auto,
+  )
   const needs = drafts.filter((draft) => draft.group === "needs")
   const demoted = new Set(needs.slice(MAX_NEEDS_BLOCKS))
   const kept = drafts.filter((draft) => !demoted.has(draft))
   const shown = kept.slice(0, MAX_NOW_BLOCKS)
-  const watch = watchOf(inputs.watch, inputs.settings.selection, now)
   const blocks = shown.map((draft) => draft.block)
-  const state = stateOf(blocks, demoted.size > 0, watch, inputs.auto)
   const slugs = new Set(drafts.flatMap((draft) => draft.slugs))
   const items = inputs.work?.items.length
   let hint = hintOf(state, blocks, watch)
