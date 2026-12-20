@@ -46,7 +46,6 @@ bounded_command() {
   bun --no-install --env-file=/dev/null --config=/dev/null -e '
     import { spawn } from "node:child_process"
     const [seconds, command, ...args] = process.argv.slice(1)
-    const child = spawn(command, args, { detached: true, stdio: ["ignore", "inherit", "inherit"] })
     const reapGraceMs = 1000
     let stopped
     function killGroup() {
@@ -72,6 +71,8 @@ bounded_command() {
     for (const [signal, code] of [["SIGHUP", 129], ["SIGINT", 130], ["SIGTERM", 143]]) {
       process.on(signal, () => stop(code, `${command} interrupted by ${signal}`))
     }
+    // An interrupt can arrive as soon as the detached command starts. Register cleanup before spawning it.
+    const child = spawn(command, args, { detached: true, stdio: ["ignore", "inherit", "inherit"] })
     child.once("error", error => {
       console.error(`${command}: ${error.message}`)
       process.exit(1)
@@ -130,9 +131,12 @@ console.log(hash.digest("hex"))') || fail "could not check the download; nothing
 # a snapshot: Bun reads the release's workspace manifest, which the lockfile was made from, in place of the release's
 # own manifest, which goes back once the install is done.
 install_dependencies() {
+  # Wait in the shell that owns the cleanup trap. A subshell can exit on Ctrl-C before Bun finishes cleanup.
   mv "$1/package.json" "$1/release-package.json" &&
     cp "$1/makina-workspace.json" "$1/package.json" &&
-    (cd "$1" && bounded_command "$dependency_install_seconds" bun install --frozen-lockfile --production --ignore-scripts --backend copyfile) &&
+    cd "$1" &&
+    bounded_command "$dependency_install_seconds" bun install --frozen-lockfile --production --ignore-scripts --backend copyfile &&
+    cd "$work/run" &&
     printf 'ok\n' > "$1/node_modules/.makina-installed" &&
     mv "$1/release-package.json" "$1/package.json" ||
     fail "could not install makina's dependencies from the release's lockfile; nothing was changed."
