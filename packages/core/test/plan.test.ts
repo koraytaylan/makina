@@ -1,10 +1,12 @@
 import { expect, spyOn, test } from "bun:test"
-import { chmod, mkdir, writeFile } from "node:fs/promises"
+import { chmod, mkdir, readFile, writeFile } from "node:fs/promises"
 import { join } from "node:path"
 import { compareCodeUnits } from "../src/compare.ts"
 import { DEPENDS_ON_KEY } from "../src/externalKeys.ts"
 import { loadPlan, validatePlan } from "../src/plan.ts"
+import { planStatusPath } from "../src/planPaths.ts"
 import { normalizePlanStatus } from "../src/planStatus.ts"
+import { MAX_PLAN_RECORD_BYTES } from "../src/status.ts"
 import type { PlanStatus } from "../src/types.ts"
 import { scratchDirectories } from "./execution.ts"
 import {
@@ -49,6 +51,17 @@ async function makePlan(
 const LIST_ONLY_MODE = 0o600
 
 const DIRECTORY_MODE = 0o755
+
+test("validation and admission reject a status beyond the completion writer's byte limit", async () => {
+  const dir = await makePlan([TASK("0101-a.md", "a")])
+  const path = planStatusPath(dir)
+  const oversized = "x".repeat(MAX_PLAN_RECORD_BYTES + 1)
+  await writeFile(path, oversized)
+  const issue = `STATUS.md exceeds ${MAX_PLAN_RECORD_BYTES} bytes`
+  expect((await validatePlan(dir)).issues).toEqual([issue])
+  await expect(loadPlan(dir)).rejects.toThrow(issue)
+  expect(await readFile(path, "utf8")).toBe(oversized)
+})
 
 test("a plan child that cannot be inspected is named with its error code", async () => {
   const planDir = await makePlan([TASK("0101-a.md", "a")])

@@ -26,7 +26,11 @@ import {
 import { mapBounded } from "../src/sequential.ts"
 import { sha256Hex } from "../src/sha256.ts"
 import { baseCheckpoint } from "./checkpointFixtures.ts"
-import { useDashboardFixtures, withDashboardState } from "./dashboardFixtures.ts"
+import {
+  recordMarkdownReads,
+  useDashboardFixtures,
+  withDashboardState,
+} from "./dashboardFixtures.ts"
 import { scratchDirectories } from "./execution.ts"
 import { JIRA } from "./intakeFixture.ts"
 
@@ -73,43 +77,37 @@ test("an unchanged live poll reads no Markdown on a 150-plan checkout and loads 
   withDashboardState(scratch, "history", async ({ root }) => {
     const poll = () => loadNowViewInputs(root, { work: undefined })
     await writeHistory(root)
-    const reads = spyOn(fs, "readFile")
-    const markdownReads = () =>
-      reads.mock.calls.map(([file]) => String(file)).filter((path) => path.endsWith(".md"))
-    try {
-      const first = await poll()
-      expect(first.plans).toHaveLength(PLAN_COUNT)
-      const cold = markdownReads()
-      reads.mockClear()
-      await poll()
-      expect(markdownReads().length).toBe(0)
-      expect(cold).toHaveLength(PLAN_COUNT * 2)
-      await autoImplementTargets(root)
-      expect(markdownReads().length).toBe(0)
-      const snapshot = await loadDashboardPlans(root, { previous: [] })
-      expect(snapshot).toHaveLength(PLAN_COUNT)
-      reads.mockClear()
-      await loadDashboardPlans(root, { previous: snapshot })
-      expect(markdownReads().length).toBe(0)
-      await poll()
-      expect(markdownReads().length).toBe(0)
-      const dir = planDirPath(root, SLUG)
-      const packet = join(TASK_PACKETS_DIRECTORY, "0.md")
-      await writeFile(join(dir, packet), "# Revised packet")
-      const changed = await loadDashboardPlans(root, { previous: snapshot })
-      expect(
-        changed.find((plan) => plan.slug === SLUG)?.files.find((file) => file.path === packet)
-          ?.content,
-      ).toBe("# Revised packet")
-      expect(markdownReads()).toEqual([join(dir, packet)])
-      await writeFile(join(dir, PLAN_STATUS_DOCUMENT), "# Plan 0001 — New title\n")
-      expect((await poll()).plans.find(({ slug }) => slug === SLUG)?.title).toBe("New title")
-      const open = await loadNowViewInputs(root, { work: undefined, taskDetails: new Set([SLUG]) })
-      expect(open.plans.find(({ slug }) => slug === SLUG)?.tasks).toHaveLength(PACKETS_PER_PLAN)
-      expect((await loadDashboardPlan(root, SLUG))?.files).toHaveLength(PACKETS_PER_PLAN + 2)
-    } finally {
-      reads.mockRestore()
-    }
+    using reads = recordMarkdownReads(fs)
+    const first = await poll()
+    expect(first.plans).toHaveLength(PLAN_COUNT)
+    const cold = reads.paths()
+    reads.clear()
+    await poll()
+    expect(reads.paths().length).toBe(0)
+    expect(cold).toHaveLength(PLAN_COUNT * 2)
+    await autoImplementTargets(root)
+    expect(reads.paths().length).toBe(0)
+    const snapshot = await loadDashboardPlans(root, { previous: [] })
+    expect(snapshot).toHaveLength(PLAN_COUNT)
+    reads.clear()
+    await loadDashboardPlans(root, { previous: snapshot })
+    expect(reads.paths().length).toBe(0)
+    await poll()
+    expect(reads.paths().length).toBe(0)
+    const dir = planDirPath(root, SLUG)
+    const packet = join(TASK_PACKETS_DIRECTORY, "0.md")
+    await writeFile(join(dir, packet), "# Revised packet")
+    const changed = await loadDashboardPlans(root, { previous: snapshot })
+    expect(
+      changed.find((plan) => plan.slug === SLUG)?.files.find((file) => file.path === packet)
+        ?.content,
+    ).toBe("# Revised packet")
+    expect(reads.paths()).toEqual([join(dir, packet)])
+    await writeFile(join(dir, PLAN_STATUS_DOCUMENT), "# Plan 0001 — New title\n")
+    expect((await poll()).plans.find(({ slug }) => slug === SLUG)?.title).toBe("New title")
+    const open = await loadNowViewInputs(root, { work: undefined, taskDetails: new Set([SLUG]) })
+    expect(open.plans.find(({ slug }) => slug === SLUG)?.tasks).toHaveLength(PACKETS_PER_PLAN)
+    expect((await loadDashboardPlan(root, SLUG))?.files).toHaveLength(PACKETS_PER_PLAN + 2)
   }))
 
 test("ordered dashboard scans beyond the summary cache reuse most unchanged documents", () =>
@@ -130,21 +128,16 @@ test("ordered dashboard scans beyond the summary cache reuse most unchanged docu
       )
     })
     const poll = () => loadDashboardPlans(root, "schedule")
-    const reads = spyOn(fs, "readFile")
-    try {
-      expect(await poll()).toHaveLength(SUMMARY_PLAN_COUNT)
-      const slug = slugs[0] ?? SLUG
-      const path = join(planDirPath(root, slug), PLAN_SCOPE_DOCUMENT)
-      await writeFile(path, "# Revision")
-      await utimes(path, SETTLED, SETTLED)
-      reads.mockClear()
-      const warm = await poll()
-      expect(warm.find((plan) => plan.slug === slug)?.scope).toBe("# Revision")
-      const summaryReads = reads.mock.calls.filter(([file]) => String(file).endsWith(".md"))
-      expect(summaryReads.length).toBeLessThanOrEqual(MAX_WARM_SUMMARY_READS)
-    } finally {
-      reads.mockRestore()
-    }
+    using reads = recordMarkdownReads(fs)
+    expect(await poll()).toHaveLength(SUMMARY_PLAN_COUNT)
+    const revised = slugs[0] ?? SLUG
+    const path = join(planDirPath(root, revised), PLAN_SCOPE_DOCUMENT)
+    await writeFile(path, "# Revision")
+    await utimes(path, SETTLED, SETTLED)
+    reads.clear()
+    const warm = await poll()
+    expect(warm.find((plan) => plan.slug === revised)?.scope).toBe("# Revision")
+    expect(reads.paths().length).toBeLessThanOrEqual(MAX_WARM_SUMMARY_READS)
   }))
 
 test("a settled history shares its snapshots with the scheduler without evicting active items", () =>

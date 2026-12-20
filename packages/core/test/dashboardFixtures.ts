@@ -1,3 +1,4 @@
+import { spyOn } from "bun:test"
 import { chmod, mkdir, writeFile } from "node:fs/promises"
 import { dirname, join } from "node:path"
 import { registeredTask } from "../src/checkpoint.ts"
@@ -164,6 +165,26 @@ const STALE_LOCK_TIME = new Date(0)
 
 /** Exceeds every valid pid, so the probe deterministically reports a dead owner. */
 const DEAD_PID = 2_147_483_647
+
+/** Status records use bounded opens, other Markdown documents use readFile. */
+export function recordMarkdownReads(fs: typeof import("node:fs/promises")) {
+  const reads = spyOn(fs, "readFile")
+  const opens = spyOn(fs, "open")
+  return {
+    paths: () =>
+      [...reads.mock.calls, ...opens.mock.calls]
+        .map(([file]) => String(file))
+        .filter((path) => path.endsWith(".md")),
+    clear() {
+      reads.mockClear()
+      opens.mockClear()
+    },
+    [Symbol.dispose]() {
+      opens.mockRestore()
+      reads.mockRestore()
+    },
+  }
+}
 
 export type { DashboardContext }
 export {

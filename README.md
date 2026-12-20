@@ -4008,7 +4008,9 @@ and may not even be callable).
   plans are not completed in both their own `STATUS.md` and the
   `docs/plans/STATUS.md` roll-up row; disagreement
   between the two records blocks admission. The plan's own status file can
-  hold up to 1 MiB and the shared board up to 8 MiB. A symbolic link, FIFO or
+  hold up to 1 MiB and the shared board up to 8 MiB. Validation and admission
+  reject an oversized `STATUS.md`. The dashboard shows the size limit and
+  automatic scheduling skips the plan until the file fits. A symbolic link, FIFO or
   oversized record is unreadable and completes nothing. If a completion
   update would exceed the limit, makina leaves that file unchanged and
   reports the proposed size. Shorten descriptive text while preserving

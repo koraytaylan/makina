@@ -20,6 +20,7 @@ import type { PlanStatus, TaskStatus } from "./types.ts"
 
 /** Byte limit for an individual plan document. */
 const MAX_PLAN_RECORD_BYTES = 1_048_576
+const STATUS_TOO_LARGE = `${PLAN_STATUS_DOCUMENT} exceeds ${MAX_PLAN_RECORD_BYTES} bytes`
 
 function stamp(): string {
   return new Date().toISOString().replace("T", " ").replace(timestampMillisecondsPattern, "Z")
@@ -314,6 +315,7 @@ export {
   readRecordOr,
   readRecordText,
   recordPlanRun,
+  STATUS_TOO_LARGE,
   writeRecord,
   writeStatusMarker,
 }

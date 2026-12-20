@@ -1,10 +1,13 @@
 import { afterEach, expect, mock, test } from "bun:test"
-import { mkdir, rm, writeFile } from "node:fs/promises"
+import { mkdir, readFile, rm, writeFile } from "node:fs/promises"
 import { join } from "node:path"
 import process from "node:process"
 import { loadDashboardPlans } from "../src/dashboard.ts"
+import { offeredForImplementation } from "../src/dashboardRun.ts"
 import type { DashboardTask, RunStateLabel } from "../src/dashboardTypes.ts"
+import { planDirPath, planStatusPath } from "../src/planPaths.ts"
 import { repoKey } from "../src/stateHome.ts"
+import { MAX_PLAN_RECORD_BYTES } from "../src/status.ts"
 import {
   editRunCheckpoint,
   useDashboardFixtures,
@@ -19,6 +22,30 @@ const scratch = scratchDirectories("makina-dashboard-")
 afterEach(() => {
   mock.restore()
 })
+
+test("an oversized status cannot be scheduled or shown as readable, and shortening it releases the plan", () =>
+  withDashboardState(scratch, "large-status", async ({ root }) => {
+    const dir = planDirPath(root, "0001-example")
+    await mkdir(dir, { recursive: true })
+    const path = planStatusPath(dir)
+    const exact = "---\nstatus: todo\n---\n".padEnd(MAX_PLAN_RECORD_BYTES)
+    const oversized = `${exact}x`
+    await writeFile(path, oversized)
+    const views = await Promise.all([
+      loadDashboardPlans(root, "schedule"),
+      loadDashboardPlans(root),
+    ])
+    for (const [plan] of views) {
+      expect(plan.readError).toBe(`STATUS.md exceeds ${MAX_PLAN_RECORD_BYTES} bytes`)
+      expect(offeredForImplementation(plan)).toBe(false)
+      expect(plan.files[0]?.content).toBe("")
+    }
+    expect(await readFile(path, "utf8")).toBe(oversized)
+    await writeFile(path, exact)
+    const [plan] = await loadDashboardPlans(root, "schedule")
+    expect(plan.status).toBe("todo")
+    expect(offeredForImplementation(plan)).toBe(true)
+  }))
 
 test("plan status follows the frontmatter the dependency gate reads, not a stale bullet", () =>
   withDashboardState(scratch, "status", async ({ root }) => {

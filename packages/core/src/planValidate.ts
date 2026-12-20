@@ -5,8 +5,14 @@ import { errorCode } from "./errorMessage.ts"
 import { markdownFileCandidatePattern } from "./patterns.ts"
 import type { PlanDocument } from "./planDocument.ts"
 import { emptyPlanDocument, parsePlanText } from "./planDocument.ts"
-import { PLAN_DOCUMENTS, PLAN_SCOPE_DOCUMENT, TASK_PACKETS_DIRECTORY } from "./planPaths.ts"
+import {
+  PLAN_DOCUMENTS,
+  PLAN_SCOPE_DOCUMENT,
+  PLAN_STATUS_DOCUMENT,
+  TASK_PACKETS_DIRECTORY,
+} from "./planPaths.ts"
 import { parseTask } from "./planTask.ts"
+import { MAX_PLAN_RECORD_BYTES, STATUS_TOO_LARGE } from "./status.ts"
 import type { Plan, Task } from "./types.ts"
 
 /** A markdown link from PLAN.md to a packet under `tasks/`, capturing the packet file name. */
@@ -124,6 +130,9 @@ async function entryLayoutIssues(
     return [`plan contains a symlink or special file: ${path}`]
   }
   if (!info.isDirectory()) {
+    if (basename(path) === PLAN_STATUS_DOCUMENT && info.size > MAX_PLAN_RECORD_BYTES) {
+      return [STATUS_TOO_LARGE]
+    }
     return []
   }
   const children = await readdir(path).catch((error: unknown) => {

@@ -55,21 +55,27 @@ test("interactive polls check both documents per completed plan with one state l
         )
     const fs = await import("node:fs/promises")
     const stats = spyOn(fs, "stat")
+    const signatures = spyOn(fs, "lstat")
     const listings = spyOn(fs, "readdir")
     const reads = spyOn(fs, "readFile")
+    const opens = spyOn(fs, "open")
     try {
       const next = await loadDashboardPlansIn(root, root, { poll })
       const documents = slugs.flatMap((slug) =>
         SUMMARY_DOCUMENTS.map((name) => join(planDirPath(root, slug), name)),
       )
-      expect(historyPaths(stats.mock.calls).sort(compareCodeUnits)).toEqual(documents)
+      expect(historyPaths(signatures.mock.calls).sort(compareCodeUnits)).toEqual(documents)
+      expect(historyPaths(stats.mock.calls)).toEqual([])
       expect(historyPaths(listings.mock.calls)).toEqual([state])
       expect(historyPaths(reads.mock.calls)).toEqual([])
+      expect(historyPaths(opens.mock.calls)).toEqual([])
       expect(next).toHaveLength(slugs.length)
       expect(next.every((plan, index) => plan === first[index])).toBe(true)
     } finally {
+      opens.mockRestore()
       reads.mockRestore()
       listings.mockRestore()
+      signatures.mockRestore()
       stats.mockRestore()
     }
   }))

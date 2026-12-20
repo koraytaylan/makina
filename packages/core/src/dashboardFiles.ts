@@ -1,10 +1,11 @@
 import type { Dirent } from "node:fs"
-import { readdir, readFile, stat } from "node:fs/promises"
-import { join } from "node:path"
+import { lstat, readdir, readFile } from "node:fs/promises"
+import { basename, join } from "node:path"
 import { CHECKPOINT_FILE, loadCheckpoint, slugDir } from "./checkpoint.ts"
 import type { Checkpoint } from "./checkpointTypes.ts"
 import type { DashboardFile } from "./dashboardTypes.ts"
-import { plainFailureCause } from "./errorMessage.ts"
+import { errorCode, plainFailureCause } from "./errorMessage.ts"
+import { OVER_BOUND_CODE, readBoundedStateFile } from "./fsBoundedRead.ts"
 import { isMissingFileError, statSignature } from "./fsPath.ts"
 import {
   type BoundedCacheScan,
@@ -21,6 +22,7 @@ import {
   TASK_PACKETS_DIRECTORY,
 } from "./planPaths.ts"
 import { forEachSequentially, mapBounded } from "./sequential.ts"
+import { MAX_PLAN_RECORD_BYTES, STATUS_TOO_LARGE } from "./status.ts"
 
 const DOCUMENT_CACHE_NAME = "dashboard.planFileDocuments"
 const DOCUMENT_SCAN_CACHE_NAME = "dashboard.summaryDocumentScan"
@@ -92,22 +94,17 @@ function rememberDocument(
   cache.set(path, entry)
 }
 
-/**
- * The kind of a plan read failure, named in plain words. The raw message is
- * never shown: it carries the errno code and an absolute path.
- */
-type PlanReadFailure = "permission" | "missing" | "other"
+type PlanReadFailure = "permission" | "missing" | "oversized" | "other"
 
-/** The plain-words sentence for each kind of plan read failure. */
 const PLAN_READ_FAILURE_TEXT: Readonly<Record<PlanReadFailure, string>> = {
   permission: "could not read the plan files (permission denied)",
   missing: "a plan file is missing",
+  oversized: STATUS_TOO_LARGE,
   other: "could not read the plan files",
 }
 
-/** The kind of a plan read failure, from its errno code. */
 function planReadFailureOf(error: unknown): PlanReadFailure {
-  const code = (error as NodeJS.ErrnoException | null | undefined)?.code
+  const code = errorCode(error)
   if (code === "EACCES" || code === "EPERM") {
     return "permission"
   }
@@ -135,7 +132,15 @@ async function readDocument(
     return { content: cached.content }
   }
   try {
-    const content = await readFile(path, "utf8")
+    let content: string | undefined
+    if (basename(path) === PLAN_STATUS_DOCUMENT) {
+      content = await readBoundedStateFile(path, MAX_PLAN_RECORD_BYTES)
+      if (content === undefined) {
+        return undefined
+      }
+    } else {
+      content = await readFile(path, "utf8")
+    }
     if (signature !== undefined) {
       rememberDocument(path, { signature, content }, detail, scan)
     }
@@ -145,6 +150,9 @@ async function readDocument(
     if (isMissingFileError(error)) {
       return undefined
     }
+    if (errorCode(error) === OVER_BOUND_CODE) {
+      return { content: "", unreadable: { cause: STATUS_TOO_LARGE, failure: "oversized" } }
+    }
     return {
       content: "",
       unreadable: { cause: plainFailureCause(error), failure: planReadFailureOf(error) },
@@ -152,24 +160,21 @@ async function readDocument(
   }
 }
 
-/**
- * The plan-level summary of read failures in plain words, or undefined when
- * everything was read. The most specific cause present is named: permission
- * first, then any other read failure, then a missing file.
- */
+/** Report the most specific failure first. */
 function planReadError(failures: ReadonlySet<PlanReadFailure>): string | undefined {
-  for (const failure of ["permission", "other", "missing"] as const) {
-    if (failures.has(failure)) {
-      return PLAN_READ_FAILURE_TEXT[failure]
-    }
-  }
-  return undefined
+  const order = ["permission", "oversized", "other", "missing"] as const
+  const failure = order.find((kind) => failures.has(kind))
+  return failure && PLAN_READ_FAILURE_TEXT[failure]
 }
 
 type PlanFileSelection = "all" | "summary" | "summary-tasks" | typeof TASK_PACKETS_DIRECTORY
 
 /** Detail browsing includes nested documents. Live summaries need only status, dependencies and, for some plans, direct packets. */
-function selectedDocument(selection: PlanFileSelection, prefix: string, name: string): boolean {
+function selectedDocument(selection: PlanFileSelection, prefix: string, entry: Dirent): boolean {
+  const { name } = entry
+  if (!entry.isFile()) {
+    return prefix === "" && name === PLAN_STATUS_DOCUMENT
+  }
   if (selection === "all" || prefix === TASK_PACKETS_DIRECTORY) {
     return markdownFileCandidatePattern.test(name)
   }
@@ -206,7 +211,7 @@ async function readPlanFiles(
     const directories: string[] = []
     for (const entry of entries) {
       const path = join(prefix, entry.name)
-      if (entry.isFile() && selectedDocument(selection, prefix, entry.name)) {
+      if (selectedDocument(selection, prefix, entry)) {
         paths.push(path)
       } else if (entry.isDirectory() && selectedDirectory(selection, path)) {
         directories.push(path)
@@ -214,24 +219,18 @@ async function readPlanFiles(
     }
     await forEachSequentially(directories, walk)
   }
-  if (selection === TASK_PACKETS_DIRECTORY) {
-    await walk(selection)
-  } else {
-    await walk("")
-  }
+  await walk((selection === TASK_PACKETS_DIRECTORY && selection) || "")
   const files = await mapBounded(
     planDocOrder(paths),
     PLAN_DOCUMENT_READ_LIMIT,
     async (path): Promise<DashboardFile[]> => {
       const summary = path === PLAN_SCOPE_DOCUMENT || path === PLAN_STATUS_DOCUMENT
-      let poll = detail
-      let summaryScan = scan
+      let read: Awaited<ReturnType<typeof readDocument>>
       if (summary) {
-        poll = undefined
+        read = await readDocument(join(dir, path), undefined, scan)
       } else {
-        summaryScan = undefined
+        read = await readDocument(join(dir, path), detail)
       }
-      const read = await readDocument(join(dir, path), poll, summaryScan)
       if (read === undefined) {
         return []
       }
@@ -252,7 +251,7 @@ async function cacheableSignature(
   kind: "file" | "directory" = "file",
 ): Promise<string | undefined> {
   try {
-    const st = await stat(path, { bigint: true })
+    const st = await lstat(path, { bigint: true })
     const expected = (kind === "file" && st.isFile()) || (kind === "directory" && st.isDirectory())
     if (expected && Date.now() - Number(st.mtimeMs) >= RACY_CLEAN_WINDOW_MS) {
       return statSignature(st)
