@@ -30,8 +30,12 @@ import {
 import type { ModHookContext, Register } from "./modTypes.js"
 import { registerProgressBand } from "./progressBandHook.ts"
 
-/** The session end `/clear` raises: the conversation starts over, but the session, its engine and its agents go on. */
-const CLEAR_END_REASON = "clear"
+/**
+ * The session ends after which the process, its engine and its agents go on: `/clear` starts the
+ * conversation over, and a resume ends the starter session another takes the place of (a resumed
+ * launch begins in one first), so neither unloads the mod nor ends its attach.
+ */
+const PROCESS_CONTINUES_END_REASONS: ReadonlySet<string> = new Set(["clear", "resume"])
 
 const MOD_MAIN_SESSION_REGISTRY_NAME = "claudeModMainSession"
 
@@ -141,7 +145,7 @@ function registerMainHooks(on: Parameters<Register>[0], session: ModMainSessionS
     return next(e)
   })
   on("session.end", (_$, e, next) => {
-    if (e.reason === CLEAR_END_REASON) {
+    if (PROCESS_CONTINUES_END_REASONS.has(e.reason)) {
       return next(e)
     }
     unload.abort()

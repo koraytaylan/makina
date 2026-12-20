@@ -117,7 +117,7 @@ test("a check that fails refuses the call, and one that fails after it went on k
   expect(await handler?.(undefined, {}, ran)).toEqual({ result: "ran" })
 })
 
-test("/clear ends no session: the attachment to the engine stays, since the host raises no new start after it, and any other end leaves it", async () => {
+test("/clear and a resume end no process: the attachment to the engine stays, since the host raises no new start after them, and any other end leaves it", async () => {
   const { hooks } = toolCallHook()
   const { $, engine } = deliveryHarness()
   const ended: unknown[] = []
@@ -130,6 +130,9 @@ test("/clear ends no session: the attachment to the engine stays, since the host
   const e = { reason: "clear" }
   await hooks.get("session.end")?.($, e, next)
   expect(ended).toEqual([e])
+  expect(engine.attaches[0]?.left()).toBe(false)
+  // A resume ends the starter session the same way: the process, its engine and its attach go on under the resumed one.
+  await hooks.get("session.end")?.($, { reason: "resume" }, next)
   expect(engine.attaches[0]?.left()).toBe(false)
   await hooks.get("session.end")?.($, { reason: "exit" }, next)
   expect(engine.attaches[0]?.left()).toBe(true)
