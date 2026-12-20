@@ -200,30 +200,49 @@ async function readStageRecord(root: string, slug: string): Promise<StageRecord 
   return parseStageRecord(text)
 }
 
-/**
- * A stage listener that keeps every run's stage record on disk. Events of one run are written in
- * the order they arrive; a write that fails is logged and never reaches the run, whose stages do
- * not depend on being shown.
- */
+const MAX_STAGE_BATCH = 256
+
+interface StageBatch {
+  owner: object
+  events: TaskCardEvent[]
+}
+
+/** Fold a burst only until the writer takes it. The next batch starts from the published record. */
+async function publishStages(path: string, events: TaskCardEvent[]): Promise<void> {
+  const { root, plan } = events[0]
+  const record: StageRecord = (await readStageRecord(root, plan)) ?? { cards: {}, recent: [] }
+  const recorded = events.reduce(recordedStage, record)
+  // An agent report for a card with no stage yet leaves the file as it is.
+  if (recorded === record) {
+    return
+  }
+  await mkdir(slugDir(root, plan), { recursive: true, mode: PRIVATE_DIRECTORY_MODE })
+  await writeFileAtomic(path, JSON.stringify({ ...recorded, writer: workCardWriter() }), {
+    mode: PRIVATE_FILE_MODE,
+  })
+}
+
+/** Queue immediately, sharing only consecutive events from one owner so a reload preserves order. */
 function stageRecorder(log: (message: string) => void) {
   const writes = reloadSafeRegistry("stageRecord.writes", createKeyedSerializer)
+  const batches = reloadSafeRegistry("stageRecord.batches", () => new Map<string, StageBatch>())
   const pending = new Set<Promise<void>>()
   function recordEvent(event: TaskCardEvent): void {
     const { root, plan } = event
     const path = stageRecordPath(root, plan)
+    const last = batches.get(path)
+    if (last?.owner === pending && last.events.length < MAX_STAGE_BATCH) {
+      last.events.push(event)
+      return
+    }
+    const batch: StageBatch = { owner: pending, events: [event] }
+    batches.set(path, batch)
     const writing = writes
-      .run(path, async () => {
-        // Read back each time, so a reloaded host adds to the record its predecessor left.
-        const record = (await readStageRecord(root, plan)) ?? { cards: {}, recent: [] }
-        const recorded = recordedStage(record, event)
-        // An agent report for a card with no stage yet is dropped, and leaves the file as it is.
-        if (recorded === record) {
-          return
+      .run(path, () => {
+        if (batches.get(path) === batch) {
+          batches.delete(path)
         }
-        await mkdir(slugDir(root, plan), { recursive: true, mode: PRIVATE_DIRECTORY_MODE })
-        await writeFileAtomic(path, JSON.stringify({ ...recorded, writer: workCardWriter() }), {
-          mode: PRIVATE_FILE_MODE,
-        })
+        return publishStages(path, batch.events)
       })
       .catch((error: unknown) =>
         log(`makina could not record a stage of ${plan}: ${errorMessage(error)}`),
@@ -238,6 +257,7 @@ function stageRecorder(log: (message: string) => void) {
 export type { StageCard, StageMoment, StageRecord }
 export {
   MAX_RECENT_STAGES,
+  MAX_STAGE_BATCH,
   MAX_STAGE_CARDS,
   MAX_STAGE_RECORD_BYTES,
   MAX_STAGE_TEXT_CHARACTERS,
