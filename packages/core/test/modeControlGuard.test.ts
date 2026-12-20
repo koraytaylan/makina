@@ -1,8 +1,9 @@
 /** The guard of the watch's lock: looks made at once, a look that waited for it, and a guard that stays held or was left behind. */
 import { afterEach, beforeEach, expect, test } from "bun:test"
-import { mkdir, readdir, rm, writeFile } from "node:fs/promises"
+import { mkdir, readdir, readFile, rm, writeFile } from "node:fs/promises"
 import { dirname } from "node:path"
 import process from "node:process"
+import { requestControlStop } from "../src/backgroundControl.ts"
 import { underLockGuard } from "../src/checkpointLock.ts"
 import {
   liveModes,
@@ -11,10 +12,12 @@ import {
   resumableWatch,
   resumeWatchControl,
   startWatchControl,
+  WATCH,
   watchRecordPath,
   writeWatchRecord,
 } from "../src/modeControl.ts"
 import { mapSequentially } from "../src/sequential.ts"
+import { watchView } from "../src/watchView.ts"
 import { assignEnv, captureEnv } from "./env.ts"
 import { scratchDirectories } from "./execution.ts"
 import { GUARD_TEST_TIMEOUT_MS, heldGuardText, ownerName, plantGuard } from "./lockGuardFixture.ts"
@@ -53,6 +56,79 @@ afterEach(() => {
 function heldWatchGuard(): string {
   return heldGuardText(atWorkOnLockText(watchFile("watch.lock")), watchGuard(), process.pid)
 }
+
+const stopObservers: [string, () => Promise<unknown>, unknown][] = [
+  ["the dashboard", () => watchView(root), { kind: "off" }],
+  ["the mode listing", () => liveModes(root), []],
+  [
+    "concurrent observers",
+    () => Promise.all([liveModes(root), watchView(root), resumableWatch(root)]),
+    [[], { kind: "off" }, undefined],
+  ],
+]
+
+test.each(stopObservers)(
+  "a dead watch stays stopped after a check by %s",
+  async (_name, observe, expected) => {
+    await writeWatchRecord(root, RECORD)
+    expect(await resumableWatch(root)).toEqual(RECORD)
+    await plantDeadWatch()
+    await writeFile(watchFile("watch.stop"), "1\n")
+    expect(await observe()).toEqual(expected)
+    const control = await resumeWatchControl(RECORD, never(), POLLING)
+    try {
+      expect(control).toBeUndefined()
+      expect(await resumableWatch(root)).toBeUndefined()
+      expect(await readWatchRecord(root)).toBeUndefined()
+      await expect(readdir(dirname(watchRecordPath(root)))).rejects.toThrow("ENOENT")
+    } finally {
+      await control?.dispose()
+    }
+  },
+)
+
+test("reaping keeps the stop and lock when it cannot remove the dead watch's record", async () => {
+  await plantDeadWatch()
+  await mkdir(watchRecordPath(root))
+  await writeFile(watchFile("watch.stop"), "1\n")
+  const [listed] = await liveModes(root)
+  expect(listed?.lockError).toBe("an unexpected error occurred")
+  expect(await readFile(watchFile("watch.stop"), "utf8")).toBe("1\n")
+  expect((await readdir(dirname(watchRecordPath(root)))).toSorted()).toEqual([
+    "on.json",
+    "watch.lock",
+    "watch.stop",
+  ])
+})
+
+test("a stop whose first look finds the dead watch still turns it off if a listing reaps it during the request", async () => {
+  await writeWatchRecord(root, RECORD)
+  await plantDeadWatch()
+  await requestControlStop(WATCH, root, "watch", async (step) => {
+    if (step === "looked") {
+      await liveModes(root)
+    }
+  })
+  expect(await resumableWatch(root)).toBeUndefined()
+  expect(await watchView(root)).toEqual({ kind: "off" })
+  await expect(readdir(dirname(watchRecordPath(root)))).rejects.toThrow("ENOENT")
+})
+
+test("disposal releases the watch lock and keeps the stop if removing its record fails", async () => {
+  const failures: string[] = []
+  const control = await startWatchControl(root, never(), {
+    ...POLLING,
+    onCleanupFailure: (step) => failures.push(step),
+  })
+  await mkdir(watchRecordPath(root))
+  await writeFile(watchFile("watch.stop"), "1\n")
+  await control.dispose()
+  expect(failures).toEqual(["remove the stopped watch's record"])
+  expect((await readdir(dirname(watchRecordPath(root)))).toSorted()).toEqual([
+    "on.json",
+    "watch.stop",
+  ])
+})
 
 test("a stop marker left after startup reads the record still turns the watch off", async () => {
   await writeWatchRecord(root, RECORD)

@@ -23,6 +23,7 @@ import {
   PRIVATE_FILE_MODE,
   pathPresent,
   unlessMissing,
+  writeFileAtomic,
 } from "./fsPath.ts"
 import { type CleanupFailure, runCleanupSteps } from "./gitWorktree.ts"
 import { noop } from "./noop.ts"
@@ -47,6 +48,8 @@ interface ControlKind {
   readonly stopReason: string
   /** What a stop request for work that is no longer registered is refused with. */
   readonly finished: string
+  /** Record to remove before consuming a stop of work that otherwise resumes after a crash. */
+  readonly resumeRecord?: (repository: string, token: string) => string | undefined
   /** Clear work-specific observations before a token is reused and while disposing its owner. */
   readonly clearObservation?: (
     kind: ControlKind,
@@ -285,13 +288,19 @@ async function requestControlStop(
   await reached("looked")
   const marker = controlStopPath(kind, repository, token)
   try {
-    await writeFile(marker, `${Date.now()}\n`, { mode: PRIVATE_FILE_MODE })
+    await writeFileAtomic(marker, `${Date.now()}\n`, { mode: PRIVATE_FILE_MODE })
   } catch (error) {
     // The work's dispose removed the per-repository directory since the look: it ended on its own.
     if (isMissingFileError(error)) {
       return
     }
     throw error
+  }
+  // A dead owner can be reaped during the write. Retire its record even if that reaper
+  // already consumed the marker. An owner still saving history is checked again at release.
+  const record = kind.resumeRecord?.(repository, token)
+  if (record !== undefined) {
+    await rm(record, { force: true })
   }
   await reached("marked")
   if (await pathPresent(lock)) {
@@ -320,7 +329,7 @@ async function reapDeadControl(
     if (found.state !== "dead") {
       return found
     }
-    await removeControlFiles(kind, repository, token, noop)
+    await removeControlFiles(kind, repository, token)
     return VANISHED
   })
   await pruneControlDirectory(kind, repository)
@@ -337,7 +346,13 @@ async function releaseControl(
   token: string,
   onCleanupFailure: CleanupFailure,
 ): Promise<void> {
-  await removeControlFiles(kind, repository, token, onCleanupFailure)
+  if (kind.resumeRecord?.(repository, token) === undefined) {
+    await removeControlFiles(kind, repository, token, onCleanupFailure)
+  } else {
+    await underControlGuard(lockPath(kind, repository, token), async () => {
+      await removeControlFiles(kind, repository, token, onCleanupFailure)
+    }).catch((error: unknown) => onCleanupFailure("release the stopped work", error))
+  }
   await pruneControlDirectory(kind, repository)
 }
 
@@ -349,8 +364,23 @@ async function removeControlFiles(
   kind: ControlKind,
   repository: string,
   token: string,
-  onCleanupFailure: CleanupFailure,
+  onCleanupFailure?: CleanupFailure,
 ): Promise<void> {
+  const marker = controlStopPath(kind, repository, token)
+  const record = kind.resumeRecord?.(repository, token)
+  let clearMarker = record === undefined
+  try {
+    if (record !== undefined && (await pathPresent(marker))) {
+      await rm(record, { force: true })
+      clearMarker = true
+    }
+  } catch (error) {
+    // A reaper leaves both files for retry. A disposing owner must also release its live lock.
+    if (onCleanupFailure === undefined) {
+      throw error
+    }
+    onCleanupFailure("remove the stopped watch's record", error)
+  }
   await runCleanupSteps(
     [
       ["clear the activity record", async () => kind.clearObservation?.(kind, repository, token)],
@@ -358,9 +388,16 @@ async function removeControlFiles(
         `remove ${kind.directory} lock`,
         () => rm(lockPath(kind, repository, token), { force: true }),
       ],
-      ["remove stop request", () => rm(controlStopPath(kind, repository, token), { force: true })],
+      [
+        "remove stop request",
+        async () => {
+          if (clearMarker) {
+            await rm(marker, { force: true })
+          }
+        },
+      ],
     ],
-    onCleanupFailure,
+    onCleanupFailure ?? noop,
   )
 }
 

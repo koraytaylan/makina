@@ -59,6 +59,11 @@ const WATCH: ControlKind = {
   stopReason: WATCH_STOP_REASON,
   finished: "the watch already ended",
   clearObservation: clearAttempts,
+  resumeRecord: (repository, token) => {
+    if (token === WATCH_TOKEN) {
+      return watchRecordPath(repository)
+    }
+  },
 }
 
 /** The watch's one lock name: a second watch of the repository finds it taken. */
@@ -324,7 +329,7 @@ function requestModeStop(
   target: Pick<ModeTarget, "kind" | "token">,
 ): Promise<void> {
   if (target.kind === "watch") {
-    return requestControlStop(WATCH, checkout, target.token)
+    return underWatchGuard(checkout, () => requestControlStop(WATCH, checkout, target.token))
   }
   return requestControlStop(AUTO_MODE, checkout, target.token)
 }
@@ -372,7 +377,8 @@ async function watchIsLive(checkout: string): Promise<boolean> {
 }
 
 /**
- * Write the watch's stop marker.
+ * Write the watch's stop marker. The watch command holds the mode guard across this request
+ * and its check for a dormant record.
  * @throws {Error} When no watch is registered, or with the real cause when that cannot be told.
  */
 function requestWatchStop(checkout: string): Promise<void> {
@@ -478,8 +484,7 @@ async function removeWatchRecord(checkout: string, repository?: string): Promise
 /**
  * The record of a watch that a plugin load in `root` resumes: one that is on for this checkout, is
  * registered by no live process, and was not asked to stop. A stop marker left by a process that
- * died before it could obey still counts: the watch is turned off, never resumed. The marker is
- * read before the dead lock is reaped, because reaping removes both.
+ * died before it could obey still counts: reaping removes its record before consuming the stop.
  * @throws {Error} When the watch's lock cannot be judged: a watch may be running, so none is
  * resumed, the record is kept and the cause is named.
  */
@@ -488,16 +493,6 @@ async function resumableWatchRecord(
   repository: string,
   guarded: boolean,
 ): Promise<WatchRecord | undefined> {
-  const record = await readWatchRecord(root, repository)
-  if (record === undefined || record.root !== root) {
-    return undefined
-  }
-  const stopRequested = await pathPresent(controlStopPath(WATCH, repository, WATCH_TOKEN))
-  if (stopRequested && !guarded) {
-    return underModeGuard(WATCH_SPEC, repository, () =>
-      resumableWatchRecord(root, repository, true),
-    )
-  }
   const [listed] = await liveControls(WATCH, root, repository)
   if (listed?.lockError !== undefined) {
     throw new Error(registeredWatch(listed))
@@ -505,19 +500,28 @@ async function resumableWatchRecord(
   if (listed !== undefined) {
     return undefined
   }
-  if (stopRequested) {
+  const record = await readWatchRecord(root, repository)
+  if (record === undefined || record.root !== root) {
+    return undefined
+  }
+  if (await pathPresent(controlStopPath(WATCH, repository, WATCH_TOKEN))) {
+    if (!guarded) {
+      return underModeGuard(WATCH_SPEC, repository, () =>
+        resumableWatchRecord(root, repository, true),
+      )
+    }
     await removeWatchRecord(root, repository)
     return undefined
   }
-  if (!guarded) {
-    return record
-  }
-  // A watch can finish unloading and save newer history right up until it releases its lock.
-  return readWatchRecord(root, repository)
+  return record
 }
 
 async function resumableWatch(root: string): Promise<WatchRecord | undefined> {
   const repository = await repositoryIdentity(root)
+  // Most loads have no watch here. Only its owning checkout needs to probe the lock.
+  if ((await readWatchRecord(root, repository))?.root !== root) {
+    return undefined
+  }
   return resumableWatchRecord(root, repository, false)
 }
 

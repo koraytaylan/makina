@@ -3409,7 +3409,9 @@ such combinations until the process exits.
   already has a stop request. If another run of the same plan starts while
   the watch is still reporting the first one, stopping the watch leaves the
   new run alone. Landed work is preserved. A stopped watch stays
-  off. Stopping the watch or auto mode cancels pending progress notices, including
+  off. If its process dies after the stop request, opening the dashboard or
+  checking status still leaves the watch off across plugin reloads.
+  Stopping the watch or auto mode cancels pending progress notices, including
   the notice about waiting for another run. The mode still reports how it ended. With no watch running, `/makina-watch stop` turns off a watch that
   would have resumed at the next plugin load, or says that none is running.
   Stopping while startup locates the conversation cancels that resume too.
