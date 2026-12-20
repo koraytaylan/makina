@@ -150,7 +150,7 @@ async function underPlanLock<T>(
 
 /**
  * Run `work` under the plan's run lock on the checkpoint read again there, which must still be in
- * review with the same request, or stopped with the exact gated answer a person chose to settle.
+ * review with the same request and checkout ownership, or stopped with the exact gated answer a person chose to settle.
  * A stop requested before the lock or found once it is held is
  * honored before `work` starts. The lock is released whatever `work` does.
  * @throws {Error} What `work` throws, and a lock acquisition failure other than a held lock.
@@ -182,6 +182,16 @@ function underRunLock(
         }
         return refusalOf(
           `the saved feedback on plan ${plan.slug} changed during the request check. Check the saved answer and start again`,
+        )
+      }
+      if (
+        current.baseBranch !== checkpoint.baseBranch ||
+        current.planDir !== checkpoint.planDir ||
+        current.integrationWorktree !== checkpoint.integrationWorktree ||
+        current.planBranch !== checkpoint.planBranch
+      ) {
+        return refusalOf(
+          `checkout ownership changed for plan ${plan.slug} during the request check. Check its saved branch and worktree before trying again`,
         )
       }
       if (await runStopRequested(deps)) {

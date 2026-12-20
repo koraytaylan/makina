@@ -4,6 +4,8 @@
  * already read is said again: each subject keeps the last text said about it.
  */
 import type { DashboardPlanPoll } from "./dashboard.ts"
+import type { DeliveryReport } from "./deliverySettle.ts"
+import type { ReviewCheckpoint } from "./deliverySettlement.ts"
 import { errorMessage } from "./errorMessage.ts"
 import { reloadSafeRegistry } from "./hostRegistry.ts"
 import { HttpRequestError } from "./httpRequestError.ts"
@@ -81,6 +83,13 @@ function runName(item: string | undefined): string {
 interface WatchPorts {
   /** Starts one plan through the entry `/makina-implement <plan>` uses. */
   readonly start: PlanStart
+  /** A linked checkout can only settle an existing review, never admit a run. */
+  readonly lookLinked: (
+    root: string,
+    checkpoint: ReviewCheckpoint,
+    signal: AbortSignal,
+    config: FactoryConfig,
+  ) => Promise<DeliveryReport>
   readonly intake: (inputs: IntakeInputs) => Promise<IntakeStep>
   /** The reading of one item, as intake starts it. */
   readonly read: IntakeInputs["read"]
@@ -176,6 +185,8 @@ type WatchSession = WatchHost &
       string,
       { state: string; feedbackStopped?: true; failures: number; at: number; reason: string }
     >
+    /** The current linked blocker has its own retry, distinct even from an identical local slug. */
+    linkedRequest?: string
     /** The last notice successfully delivered per subject. */
     readonly said: Map<string, string>
     readonly activity: WatchActivity

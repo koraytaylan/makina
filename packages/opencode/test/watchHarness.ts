@@ -151,6 +151,7 @@ async function startWatch(
   const notify: Notifier = { report: notice, notice, progress: notice, outcome }
   const given: WatchPorts = {
     start: (slug) => startedRun(`started ${slug}`, Promise.resolve("landed")),
+    lookLinked: () => Promise.reject(new Error("unexpected linked review")),
     intake: () => Promise.resolve<IntakeStep>({ kind: "idle" }),
     read: () => Promise.reject(new Error("no reading in this test")),
     source: () => Promise.resolve(undefined),

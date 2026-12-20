@@ -31,6 +31,7 @@ export function watchSessionFixture(root: string): WatchSession {
       intake: () => Promise.reject(new Error("unused")),
       read: () => Promise.reject(new Error("unused")),
       start: () => Promise.reject(new Error("unused")),
+      lookLinked: () => Promise.reject(new Error("unused")),
     },
   }
 }

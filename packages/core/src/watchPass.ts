@@ -9,6 +9,7 @@
 import { isDeepStrictEqual } from "node:util"
 import { awaitUnderwayRun, plansForPass, underwayReason } from "./autoModeUnderway.ts"
 import { doublingBackoffMs, MAX_TRACKER_RETRY_MS } from "./backoff.ts"
+import { loadCheckpoint } from "./checkpoint.ts"
 import { admissionIsLive, selfRepairIsLive } from "./checkpointLock.ts"
 import { ACTIVE_RUN_PHASES } from "./checkpointTypes.ts"
 import { IMPLEMENT_COMMAND_NAME } from "./commandText.ts"
@@ -17,7 +18,7 @@ import { loadFactoryConfig } from "./config.ts"
 import { loadDashboardPlans, readPlanCheckpoint } from "./dashboard.ts"
 import { executionRunsTasks, observeRunState } from "./dashboardRun.ts"
 import { type DashboardPlan, RUN_STATE_LABELS } from "./dashboardTypes.ts"
-import { inFlightRefusal } from "./deliveryInFlight.ts"
+import { inFlightBlocker } from "./deliveryInFlight.ts"
 import type { DeliveryRecord } from "./deliveryRecord.ts"
 import { settleAll } from "./dispose.ts"
 import { errorMessage, refusalReason } from "./errorMessage.ts"
@@ -214,13 +215,82 @@ function dueRequests(watch: WatchSession, reviews: PlanInReview[]): PlanInReview
   const current = new Map(reviews.map((plan) => [plan.slug, plan]))
   for (const [slug, retry] of watch.requestRetries) {
     const plan = current.get(slug)
-    if (plan?.state !== retry.state || plan.feedbackStopped !== retry.feedbackStopped) {
+    if (
+      slug !== watch.linkedRequest &&
+      (plan?.state !== retry.state || plan.feedbackStopped !== retry.feedbackStopped)
+    ) {
       watch.requestRetries.delete(slug)
       watch.said.delete(requestSubject(slug))
     }
   }
   const now = Date.now()
   return reviews.filter(({ slug }) => (watch.requestRetries.get(slug)?.at ?? 0) <= now)
+}
+
+/** A linked review blocks only admission. Never run its feedback or count its slug in this watch. */
+async function followLinkedBlocker(
+  watch: WatchSession,
+  { root, slug }: { root: string; slug: string },
+): Promise<PassStep | RequestWait> {
+  const checkpoint = await loadCheckpoint(root, slug)
+  if (checkpoint?.phase !== "review" || !checkpoint.delivery) {
+    return NEXT_PASS
+  }
+  const name = `${slug} in ${root}`
+  const plan = {
+    slug: name,
+    url: checkpoint.delivery.url,
+    state: deliveryState(checkpoint.delivery),
+  }
+  const previous = watch.linkedRequest
+  if (previous && previous !== name) {
+    watch.requestRetries.delete(previous)
+    watch.said.delete(requestSubject(previous))
+  }
+  watch.linkedRequest = name
+  const retry = watch.requestRetries.get(name)
+  if (retry?.state === plan.state && retry.at > Date.now()) {
+    return reviewWait(watch, plan)
+  }
+  if (retry?.state !== plan.state) {
+    watch.requestRetries.delete(name)
+  }
+  const recheck = await recheckSettings(watch)
+  if (recheck !== undefined) {
+    return recheck
+  }
+  doingNow(watch, `looking at the request of ${name}`)
+  try {
+    const result = await watch.ports.lookLinked(
+      root,
+      { ...checkpoint, delivery: checkpoint.delivery },
+      watch.control.signal,
+      watch.config,
+    )
+    if (result.lookFailed !== undefined) {
+      await delayRequest(
+        watch,
+        plan,
+        `${name}: ${refusalReason(result.lookFailed)}`,
+        result.retryAt,
+      )
+    } else if (!watch.control.signal.aborted) {
+      watch.requestRetries.delete(name)
+      didLast(watch, `looked at the request of ${name}`)
+      await sayOnce(watch, requestSubject(name), `${root}: ${result.report}`)
+      if ((await loadCheckpoint(root, slug))?.phase !== "review") {
+        return NEXT_PASS
+      }
+    }
+  } catch (error) {
+    await delayRequest(
+      watch,
+      plan,
+      `could not check ${slug}. Run /${IMPLEMENT_COMMAND_NAME} ${slug} in ${root} to check it there. ${refusalReason(errorMessage(error))}`,
+      HttpRequestError.retryTime(error),
+    )
+  }
+  return reviewWait(watch, plan)
 }
 
 async function delayRequest(
@@ -538,9 +608,12 @@ async function runNextPlan(
   if (watch.control.signal.aborted) {
     return NEXT_PASS
   }
-  const held = await inFlightRefusal(watch.root, target.slug, watch.config)
+  const held = await inFlightBlocker(watch.root, target.slug, watch.config)
+  if (held?.linkedReview !== undefined) {
+    return followLinkedBlocker(watch, held.linkedReview)
+  }
   if (held !== undefined) {
-    return { kind: "wait", reason: refusalReason(held) }
+    return { kind: "wait", reason: refusalReason(held.refusal) }
   }
   doingNow(watch, `running ${target.slug}`)
   if (watch.said.has(deferredSubject(target.slug))) {

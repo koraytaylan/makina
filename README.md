@@ -3321,6 +3321,13 @@ that applies:
    rounds the watch has already tried without an answer. With
    `[delivery] kind = "pull_request"` it then waits while a request is still
    open, so one plan is in flight at a time.
+   If a request in another Git worktree blocks the next start, the watch
+   also checks that request for a merge or closure. It settles the result
+   in the worktree that owns the run and leaves feedback to that worktree.
+   Both checkouts must still point to the recorded delivery destination.
+   The watch uses its own forge credentials. If it cannot verify the
+   worktree or settings, it names the checkout where you can run
+   `/makina-implement <plan>` to check the request.
 3. **Implements the next plan** that is ready, resuming stopped, failed or
    interrupted runs first, exactly as a bare `/makina-implement` chooses them.
    Each plan is tried once per watch: a plan whose run stops or fails is left

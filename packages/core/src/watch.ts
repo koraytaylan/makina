@@ -25,6 +25,7 @@ import { REPEAT, repeatSequentially } from "./sequential.ts"
 import { workSourceOf } from "./services.ts"
 import type { FactoryConfig } from "./types.ts"
 import { removeWatchActivity } from "./watchActivityRecord.ts"
+import { linkedRequestLook } from "./watchLinked.ts"
 import { watchStep } from "./watchPass.ts"
 import {
   doingNow,
@@ -63,6 +64,7 @@ function watchPorts(
 ): WatchPorts {
   return {
     start: planStart(workflows, input),
+    lookLinked: linkedRequestLook(workflows, input),
     intake: intakeStep,
     read: (request) => workflows.planning.readItem(request),
     source: (root, config, scopedTracker) =>

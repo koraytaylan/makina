@@ -27,6 +27,12 @@ interface ReviewState {
   readonly url: string | undefined
 }
 
+/** Only a verified review in a different checkout can be followed by the blocked watch. */
+interface InFlightBlocker {
+  readonly refusal: string
+  readonly linkedReview?: { readonly root: string; readonly slug: string }
+}
+
 async function reviewUrl(
   root: string,
   slug: string,
@@ -55,30 +61,44 @@ async function reviewUrl(
 
 /** A start's refusal while another plan holds, or may hold, the place in flight. */
 async function inFlightPlanRefusal(
-  root: string,
+  { checkout: root, candidate: other }: { checkout: string; candidate: string },
+  current: string,
   slug: string,
-  other: string,
   scan: BoundedCacheScan<ReviewState>,
-): Promise<string | undefined> {
+): Promise<InFlightBlocker | undefined> {
+  const linked = root !== current
+  const refusal = (reason: string) => {
+    if (linked) {
+      return refusalOf(`${reason} (other checkout: ${root})`)
+    }
+    return refusalOf(reason)
+  }
   let activity: Awaited<ReturnType<typeof runLockActivity>>
   try {
     activity = await runLockActivity(root, other)
   } catch (error) {
-    return refusalOf(
-      `${other}'s locks could not be verified (${shownCause(error)}); ${ONE_IN_FLIGHT}, so ${slug} starts once the run states can be read`,
-    )
+    return {
+      refusal: refusal(
+        `${other}'s locks could not be verified (${shownCause(error)}); ${ONE_IN_FLIGHT}, so ${slug} starts once the run states can be read`,
+      ),
+    }
   }
   if (activity !== undefined) {
-    return refusalOf(
-      `${other} is ${activity}; ${ONE_IN_FLIGHT}, so ${slug} starts after ${other} is delivered and its request is merged`,
-    )
+    return {
+      refusal: refusal(
+        `${other} is ${activity}; ${ONE_IN_FLIGHT}, so ${slug} starts after ${other} is delivered and its request is merged`,
+      ),
+    }
   }
   // A run publishes its review before releasing the lock. Read the checkpoint last.
   const url = await reviewUrl(root, other, scan)
   if (url !== undefined) {
-    return refusalOf(
-      `${other} is in review at ${url}; ${ONE_IN_FLIGHT}, so ${slug} starts after that request is merged`,
-    )
+    return {
+      refusal: refusal(
+        `${other} is in review at ${url}; ${ONE_IN_FLIGHT}, so ${slug} starts after that request is merged`,
+      ),
+      ...(linked && { linkedReview: { root, slug: other } }),
+    }
   }
 }
 
@@ -88,11 +108,11 @@ async function inFlightPlanRefusal(
  * Only the same slug in the current checkout is exempt. A state that cannot be read refuses, naming why, since a
  * plan in flight might hide behind it.
  */
-async function inFlightRefusal(
+async function inFlightBlocker(
   root: string,
   slug: string,
   config: FactoryConfig,
-): Promise<string | undefined> {
+): Promise<InFlightBlocker | undefined> {
   if (config.delivery === undefined) {
     return undefined
   }
@@ -106,22 +126,26 @@ async function inFlightRefusal(
         .map((candidate) => ({ checkout, candidate }))
     })
     const scan = boundedCacheScan<ReviewState>("delivery.reviewStates", MAX_REVIEW_STATES)
-    const refusals = await mapBounded(
-      plans.flat(),
-      STATE_READ_WIDTH,
-      async ({ checkout, candidate }) => {
-        const refusal = await inFlightPlanRefusal(checkout, slug, candidate, scan)
-        if (refusal === undefined || checkout === current) {
-          return refusal
-        }
-        return `${refusal} (other checkout: ${checkout})`
-      },
+    const refusals = await mapBounded(plans.flat(), STATE_READ_WIDTH, (plan) =>
+      inFlightPlanRefusal(plan, current, slug, scan),
     )
     scan.publish()
     return refusals.find((refusal) => refusal !== undefined)
   } catch (error) {
-    return `refused: could not tell whether another plan is in flight (${errorMessage(error)}); ${ONE_IN_FLIGHT}, so ${slug} starts once the run states can be read`
+    return {
+      refusal: refusalOf(
+        `could not tell whether another plan is in flight (${errorMessage(error)}); ${ONE_IN_FLIGHT}, so ${slug} starts once the run states can be read`,
+      ),
+    }
   }
 }
 
-export { inFlightRefusal }
+async function inFlightRefusal(
+  root: string,
+  slug: string,
+  config: FactoryConfig,
+): Promise<string | undefined> {
+  return (await inFlightBlocker(root, slug, config))?.refusal
+}
+
+export { inFlightBlocker, inFlightRefusal }
