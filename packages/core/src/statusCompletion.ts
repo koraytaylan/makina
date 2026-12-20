@@ -1,13 +1,12 @@
 /** A completed plan's STATUS.md summary lines, which the host rewrites so they stop saying what the plan's status marker no longer does. */
 
-import { writeFile } from "node:fs/promises"
 import {
   planStatusBulletPattern,
   statusHeadingPattern,
   statusIntegrationBulletPattern,
   statusProgressBulletPattern,
 } from "./patterns.ts"
-import { factoryRunsSections, readRecordOr } from "./status.ts"
+import { factoryRunsSections, readRecordOr, writeRecord } from "./status.ts"
 import { ROLLUP_COMPLETE } from "./statusRollup.ts"
 import type { Gate } from "./types.ts"
 import { verificationScope } from "./verificationScope.ts"
@@ -49,7 +48,7 @@ async function writeCompletionSummary(path: string, facts: CompletionFacts): Pro
   if (text === undefined) {
     return
   }
-  await writeFile(path, completedSummary(text, facts))
+  await writeRecord(path, completedSummary(text, facts))
 }
 
 export { completedSummary, writeCompletionSummary }

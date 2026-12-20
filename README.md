@@ -3968,9 +3968,12 @@ and may not even be callable).
   preflight, `/makina-implement` refuses a plan whose `PLAN.md` `depends_on`
   plans are not completed in both their own `STATUS.md` and the
   `docs/plans/STATUS.md` roll-up row; disagreement
-  between the two records is refused, not resolved. Each of the two records is
-  read as a regular file of at most 1 MiB: one that is a symbolic link, a FIFO
-  or longer is reported as unreadable and completes nothing.
+  between the two records blocks admission. The plan's own status file can
+  hold up to 1 MiB and the shared board up to 8 MiB. A symbolic link, FIFO or
+  oversized record is unreadable and completes nothing. If a completion
+  update would exceed the limit, makina leaves that file unchanged and
+  reports the proposed size. Shorten descriptive text while preserving
+  completion history, then retry.
 - **Isolation**: each task gets a worktree under `.makina/factory/`
   (gitignored, ensured at preflight); every packet forbids git write commands
   — the host owns the branches and does the committing; task reviews run as fresh

@@ -1,5 +1,5 @@
 /** The docs/plans/STATUS.md roll-up board: locating, reading, classifying and writing a plan's row. */
-import { mkdir, writeFile } from "node:fs/promises"
+import { mkdir } from "node:fs/promises"
 import {
   completeStatusPattern,
   failedStatusPattern,
@@ -11,8 +11,11 @@ import {
 } from "./patterns.ts"
 import { PLAN_ROLLUP_RECORD, PLAN_STATUS_DOCUMENT, plansDirPath, rollupPath } from "./planPaths.ts"
 import { normalizePlanStatus } from "./planStatus.ts"
-import { documentLineEnding, readRecordOr, readRecordText } from "./status.ts"
+import { documentLineEnding, readRecordOr, readRecordText, writeRecord } from "./status.ts"
 import type { PlanStatus } from "./types.ts"
+
+/** Room for all 9,999 numbered plans, with a full directory name twice per generated row. */
+const MAX_ROLLUP_BYTES = 8_388_608
 
 /** Columns of the roll-up table: Plan, Title, Status, Tasks, Outcome and Status doc. */
 const ROLLUP_COLUMNS = 6
@@ -217,7 +220,7 @@ function boardWithRow(text: string, row: string): string {
 
 /** Read and index the roll-up board once for the caller's current pass. */
 async function readRollupBoard(root: string): Promise<RollupBoard> {
-  const text = await readRecordText(rollupPath(root))
+  const text = await readRecordText(rollupPath(root), MAX_ROLLUP_BYTES)
   if (text === undefined) {
     return { kind: "missing" }
   }
@@ -290,7 +293,7 @@ async function recordRollupRow(
   const [number] = slug.split("-")
   // Read once per invocation: appending must see the row a prior plan added.
   await mkdir(plansDirPath(root), { recursive: true })
-  const text = await readRecordOr(path, `${ROLLUP_TITLE}\n\n${rollupTable("\n")}`)
+  const text = await readRecordOr(path, `${ROLLUP_TITLE}\n\n${rollupTable("\n")}`, MAX_ROLLUP_BYTES)
   const lines = text.split("\n")
   const location = locateRollupRow(indexRollupBoard(lines), slug)
   if (location.kind === "ambiguous") {
@@ -311,17 +314,18 @@ async function recordRollupRow(
       carriageReturn = ""
     }
     lines[location.index] = `| ${cells.slice(1).join(" | ")} |${carriageReturn}`
-    await writeFile(path, lines.join("\n"))
+    await writeRecord(path, lines.join("\n"), MAX_ROLLUP_BYTES)
     return
   }
   // Board present but no row for this plan: add one inside the table so the
   // two records stay aligned at completion.
   const row = `| ${number} | ${slug} | ${status} | ${tasks} | — | [status](${slug}/${PLAN_STATUS_DOCUMENT}) |`
-  await writeFile(path, boardWithRow(text, row))
+  await writeRecord(path, boardWithRow(text, row), MAX_ROLLUP_BYTES)
 }
 
 export type { RollupBoard, RollupRowLocation }
 export {
+  MAX_ROLLUP_BYTES,
   ROLLUP_COMPLETE,
   ROLLUP_STATUS_CELL,
   readRollupBoard,

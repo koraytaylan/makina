@@ -1,9 +1,8 @@
 /** A plan's own STATUS.md record: its factory runs section, run notes, status marker and status reading. */
-import { writeFile } from "node:fs/promises"
 import { homedir } from "node:os"
 import { errorCode } from "./errorMessage.ts"
 import { readBoundedStateFile } from "./fsBoundedRead.ts"
-import { isAbsentPathError } from "./fsPath.ts"
+import { isAbsentPathError, writeFileKeepingMode } from "./fsPath.ts"
 import {
   completeStatusPattern,
   factoryRunsHeadingPattern,
@@ -19,7 +18,7 @@ import { PLAN_STATUS_DOCUMENT, planStatusPath } from "./planPaths.ts"
 import { normalizePlanStatus } from "./planStatus.ts"
 import type { PlanStatus, TaskStatus } from "./types.ts"
 
-/** Longest plan record the host reads from a checkout: a plan document or the roll-up board. */
+/** Byte limit for an individual plan document. */
 const MAX_PLAN_RECORD_BYTES = 1_048_576
 
 function stamp(): string {
@@ -62,12 +61,15 @@ function frontmatter(
  * Read a record file, `undefined` only when the path is provably absent
  * (ENOENT/ENOTDIR); any other failure (EACCES, EISDIR, EIO, ...) yields its
  * code, so an unreadable record is never reported as a missing one. A record
- * is a regular file of at most {@link MAX_PLAN_RECORD_BYTES}: a symbolic link
+ * is a regular file within its byte limit: a symbolic link
  * is not followed and a FIFO is not waited on, each a failure with its code.
  */
-async function readRecordText(path: string): Promise<string | undefined | { unreadable: string }> {
+async function readRecordText(
+  path: string,
+  maxBytes = MAX_PLAN_RECORD_BYTES,
+): Promise<string | undefined | { unreadable: string }> {
   try {
-    return await readBoundedStateFile(path, MAX_PLAN_RECORD_BYTES)
+    return await readBoundedStateFile(path, maxBytes)
   } catch (error) {
     if (isAbsentPathError(error)) {
       return undefined
@@ -83,15 +85,34 @@ async function readRecordText(path: string): Promise<string | undefined | { unre
  *   failure's code, so a writer never overwrites a record it could not read
  *   and never writes through a symbolic link.
  */
-async function readRecordOr<T>(path: string, fallback: T): Promise<string | T> {
+async function readRecordOr<T>(
+  path: string,
+  fallback: T,
+  maxBytes = MAX_PLAN_RECORD_BYTES,
+): Promise<string | T> {
   try {
-    return (await readBoundedStateFile(path, MAX_PLAN_RECORD_BYTES)) ?? fallback
+    return (await readBoundedStateFile(path, maxBytes)) ?? fallback
   } catch (error) {
     if (isAbsentPathError(error)) {
       return fallback
     }
     throw new Error(`${path} is unreadable (${errorCode(error)})`, { cause: error })
   }
+}
+
+/** Refuse a completion update that the next reader could not load. */
+async function writeRecord(
+  path: string,
+  text: string,
+  maxBytes = MAX_PLAN_RECORD_BYTES,
+): Promise<void> {
+  const size = Buffer.byteLength(text)
+  if (size > maxBytes) {
+    throw new Error(
+      `Updating ${path} would exceed the ${maxBytes}-byte limit (${size} bytes). The file is unchanged. Shorten the record without removing completion history and retry.`,
+    )
+  }
+  await writeFileKeepingMode(path, text)
 }
 
 /** The published plan title displayed by the dashboard, or its slug for an older record. */
@@ -160,7 +181,7 @@ async function recordPlanRun(planDir: string, line: string): Promise<void> {
     }
     text = `${sections.before}${sections.heading}${runs}${choice}`
   }
-  await writeFile(path, text)
+  await writeRecord(path, text)
 }
 
 /** Set Markdown frontmatter status, adding the block when absent; missing files are left untouched. */
@@ -169,7 +190,7 @@ async function writeStatusMarker(path: string, status: PlanStatus | TaskStatus):
   if (text === undefined) {
     return
   }
-  await writeFile(path, withFrontmatterBlock(text, { status }, documentLineEnding(text)))
+  await writeRecord(path, withFrontmatterBlock(text, { status }, documentLineEnding(text)))
 }
 
 /**
@@ -293,5 +314,6 @@ export {
   readRecordOr,
   readRecordText,
   recordPlanRun,
+  writeRecord,
   writeStatusMarker,
 }
