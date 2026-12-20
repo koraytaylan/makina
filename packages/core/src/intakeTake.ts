@@ -1,7 +1,8 @@
 /** Taking one item: the claim saved before the tracker is told, its reading, and what the reading came to. */
 
+import { trackerBackoffMs } from "./backoff.ts"
 import { countOf } from "./countText.ts"
-import { printableStart } from "./excerpt.ts"
+import { printableExcerpt, printableStart } from "./excerpt.ts"
 import { HttpRequestError } from "./httpRequestError.ts"
 import { continueReady } from "./intakeApprove.ts"
 import { openReadingCard } from "./intakeCard.ts"
@@ -19,13 +20,18 @@ import type { PreparedItem } from "./intakeDependencies.ts"
 import { blockDeclined, postFindings } from "./intakeFindings.ts"
 import { leftReasonsOf } from "./intakeLeftReasons.ts"
 import { saveIntakeRecord } from "./intakeRecord.ts"
-import { type IntakeRecord, MAX_INTAKE_TITLE_CHARACTERS } from "./intakeRecordShape.ts"
-import { itemDigest, leftOutNotice } from "./intakeText.ts"
+import {
+  type IntakeRecord,
+  type IntakeRetry,
+  MAX_INTAKE_CAUSE_CHARACTERS,
+  MAX_INTAKE_TITLE_CHARACTERS,
+} from "./intakeRecordShape.ts"
+import { intakeRetryTime, itemDigest, leftOutNotice } from "./intakeText.ts"
 import type { IntakeStep } from "./intakeTypes.ts"
 import { itemQuotationRefusal } from "./itemQuotation.ts"
 import type { ItemReadingOutcome, LeftOut } from "./itemReadingTypes.ts"
 import { sourceSelection } from "./sourceSelection.ts"
-import type { WorkItem } from "./workSource.ts"
+import { ItemRetrievalError, type WorkItem } from "./workSource.ts"
 
 /** Reading attempts one version of an item gets before an interrupted reading blocks it. */
 const MAX_READING_ATTEMPTS = 2
@@ -44,29 +50,25 @@ function attemptGivenBack(record: IntakeRecord): IntakeRecord {
   return { ...record, attempts: record.attempts - 1 }
 }
 
-/**
- * The item read whole by its source, when the source reads comments; the item as listed otherwise.
- * A failure gives the attempt back and rethrows, so the item is read again on a later step, unless
- * the step was stopped.
- */
-async function readWhole(
+/** A failed comment read keeps the new claim but counts failures from the previous retry. */
+async function deferItem(
   context: IntakeContext,
-  record: IntakeRecord,
   item: WorkItem,
-): Promise<WorkItem> {
-  const { source, signal } = context
-  if (source.read === undefined) {
-    return item
+  previous: IntakeRecord | undefined,
+  error: ItemRetrievalError,
+): Promise<IntakeRetry> {
+  const failures = Math.min(Number.MAX_SAFE_INTEGER, (previous?.partsRetry?.failures ?? 0) + 1)
+  const cause = printableExcerpt(error.message, MAX_INTAKE_CAUSE_CHARACTERS)
+  const partsRetry = { failures, cause, at: Date.now() + trackerBackoffMs(failures) }
+  const record = previous ?? { ...itemRecord(context, item), state: "deferred" as const }
+  await saveIntakeRecord(context.root, { ...record, partsRetry })
+  if (previous?.partsRetry?.cause !== cause) {
+    await tell(
+      context,
+      `Intake: deferred ${nameOf(context, item)}, ${intakeRetryTime(partsRetry)}. ${cause}`,
+    )
   }
-  try {
-    return await source.read(item, record.posted ?? [], signal)
-  } catch (error) {
-    const deterministic = error instanceof HttpRequestError && error.kind === "malformed"
-    if (!(signal.aborted || deterministic)) {
-      await saveIntakeRecord(context.root, attemptGivenBack(record))
-    }
-    throw error
-  }
+  return partsRetry
 }
 
 /**
@@ -207,8 +209,26 @@ async function readClaimed(
   context: IntakeContext,
   claimed: IntakeRecord,
   item: WorkItem,
+  partsRetry: IntakeRetry | undefined,
 ): Promise<IntakeStep> {
-  const whole = await readWhole(context, claimed, item)
+  const { source, signal } = context
+  let whole = item
+  if (source.read !== undefined) {
+    try {
+      whole = await source.read(item, claimed.posted ?? [], signal)
+    } catch (error) {
+      signal.throwIfAborted()
+      const refunded = attemptGivenBack(claimed)
+      if (error instanceof ItemRetrievalError) {
+        const retry = await deferItem(context, item, { ...refunded, partsRetry }, error)
+        return { kind: "deferred", item, retry }
+      }
+      if (!(error instanceof HttpRequestError && error.kind === "malformed")) {
+        await saveIntakeRecord(context.root, refunded)
+      }
+      throw error
+    }
+  }
   let record = claimed
   if (whole !== item) {
     // The sub-items the item was read with are the ones it is closed with.
@@ -294,7 +314,7 @@ async function takeItem(
   if (previous?.state !== "planning") {
     record = await claimOnTracker(context, record, item, previous)
   }
-  return await readClaimed(context, record, item)
+  return await readClaimed(context, record, item, previous?.partsRetry)
 }
 
-export { itemRecord, MAX_READING_ATTEMPTS, takeItem }
+export { deferItem, MAX_READING_ATTEMPTS, takeItem }

@@ -28,11 +28,6 @@ const MAX_COMMENT_CHARACTERS = 4000
 const MAX_COMMENTS = 30
 /** The status of a resource that is gone for good. */
 const GONE_STATUS = 410
-/** The statuses of a server that has no issue dependencies API: not found, or gone. */
-const DEPENDENCIES_UNAVAILABLE_STATUSES: ReadonlySet<number> = new Set([
-  NOT_FOUND_STATUS,
-  GONE_STATUS,
-])
 /** What a key names on GitHub. */
 const ISSUE_NOUN = "issue"
 
@@ -62,11 +57,20 @@ function repliedComment(value: unknown, subject: string): RepliedComment {
   }
 }
 
+function unavailableListing(error: unknown): error is HttpRequestError {
+  return (
+    error instanceof HttpRequestError &&
+    error.kind === "status" &&
+    (error.status === NOT_FOUND_STATUS || error.status === GONE_STATUS)
+  )
+}
+
 /**
  * The trusted comments of issue `number`, oldest first, each bounded, at most the newest
  * {@link MAX_COMMENTS}: those a person the repository's owners chose wrote, that `own` does not name
  * and that say something.
- * @throws {HttpRequestError} When the listing fails, stops at the page cap or holds a malformed entry.
+ * @throws {ItemRetrievalError} When GitHub cannot find this issue's comments.
+ * @throws {HttpRequestError} When the listing fails otherwise, stops at the page cap or holds a malformed entry.
  */
 async function trustedComments(
   api: GithubApi,
@@ -75,11 +79,19 @@ async function trustedComments(
   signal: AbortSignal,
 ): Promise<string[]> {
   const subject = `the comments of issue ${number}`
-  const { items, truncated } = await api.list(`/issues/${number}/comments`, {}, subject, signal)
-  if (truncated) {
+  let listed: GithubListing
+  try {
+    listed = await api.list(`/issues/${number}/comments`, {}, subject, signal)
+  } catch (error) {
+    if (unavailableListing(error)) {
+      throw new ItemRetrievalError(error.service, error.message, { cause: error })
+    }
+    throw error
+  }
+  if (listed.truncated) {
     throw truncatedListing(subject)
   }
-  return items
+  return listed.items
     .map((value) => repliedComment(value, subject))
     .filter((comment) => comment.trusted && !own.has(comment.id) && comment.body.trim() !== "")
     .slice(-MAX_COMMENTS)
@@ -104,10 +116,7 @@ async function blockingParts(
   try {
     listed = await api.list(`/issues/${key}/dependencies/blocked_by`, {}, subject, signal)
   } catch (error) {
-    if (
-      error instanceof HttpRequestError &&
-      DEPENDENCIES_UNAVAILABLE_STATUSES.has(error.status ?? 0)
-    ) {
+    if (unavailableListing(error)) {
       return undefined
     }
     throw error
@@ -235,4 +244,11 @@ async function readWorkItem(
   }
 }
 
-export { MAX_COMMENT_CHARACTERS, MAX_COMMENTS, READ_CONCURRENCY, readDependencies, readWorkItem }
+export {
+  GONE_STATUS,
+  MAX_COMMENT_CHARACTERS,
+  MAX_COMMENTS,
+  READ_CONCURRENCY,
+  readDependencies,
+  readWorkItem,
+}

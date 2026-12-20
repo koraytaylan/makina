@@ -3,26 +3,18 @@
  * Each step does the first thing that applies and at most one: close a finished item, continue the
  * item in flight, wait for its plans, or take the next item.
  */
-import { trackerBackoffMs } from "./backoff.ts"
 import { asRefusal } from "./errorMessage.ts"
-import { printableExcerpt } from "./excerpt.ts"
 import { reloadSafeRegistry } from "./hostRegistry.ts"
 import { approvalWaitScan, continueReady } from "./intakeApprove.ts"
 import { closeItem } from "./intakeClose.ts"
-import { type IntakeContext, nameOf, recordItem, tell } from "./intakeContext.ts"
+import { type IntakeContext, recordItem } from "./intakeContext.ts"
 import { type PreparedItem, prepareCandidate } from "./intakeDependencies.ts"
 import type { IntakeQueue } from "./intakeHistory.ts"
-import { intakeDirectory, saveIntakeRecord, stepQueue } from "./intakeRecord.ts"
-import {
-  type IntakeRecord,
-  type IntakeRetry,
-  type IntakeSourceKind,
-  MAX_INTAKE_CAUSE_CHARACTERS,
-} from "./intakeRecordShape.ts"
+import { intakeDirectory, stepQueue } from "./intakeRecord.ts"
+import type { IntakeRecord, IntakeRetry, IntakeSourceKind } from "./intakeRecordShape.ts"
 import { retakeAuthored, retakeInterrupted } from "./intakeRetake.ts"
 import { intakeScan } from "./intakeScan.ts"
-import { itemRecord, takeItem } from "./intakeTake.ts"
-import { intakeRetryTime } from "./intakeText.ts"
+import { deferItem, takeItem } from "./intakeTake.ts"
 import type { IntakeInputs, IntakeStep } from "./intakeTypes.ts"
 import { PLAN_DOCUMENT_READ_LIMIT } from "./planPaths.ts"
 import { findSequentially, mapBounded } from "./sequential.ts"
@@ -72,24 +64,10 @@ async function completedItem(
     )
 }
 
-async function deferItem(
-  context: IntakeContext,
-  item: WorkItem,
-  previous: IntakeRecord | undefined,
-  error: ItemRetrievalError,
-): Promise<IntakeRetry> {
-  const failures = Math.min(Number.MAX_SAFE_INTEGER, (previous?.partsRetry?.failures ?? 0) + 1)
-  const cause = printableExcerpt(error.message, MAX_INTAKE_CAUSE_CHARACTERS)
-  const partsRetry = { failures, cause, at: Date.now() + trackerBackoffMs(failures) }
-  const record = previous ?? { ...itemRecord(context, item), state: "deferred" as const }
-  await saveIntakeRecord(context.root, { ...record, partsRetry })
-  if (previous?.partsRetry?.cause !== cause) {
-    await tell(
-      context,
-      `Intake: deferred ${nameOf(context, item)}, ${intakeRetryTime(partsRetry)}. ${cause}`,
-    )
+function noteDeferred(context: IntakeContext, item: WorkItem, retry: IntakeRetry): void {
+  if (context.deferred === undefined || retry.at < context.deferred.retry.at) {
+    context.deferred = { kind: "deferred", item, retry }
   }
-  return partsRetry
 }
 
 /** Only an item-specific retrieval error can yield its place to another candidate. */
@@ -113,9 +91,7 @@ async function tryItem<T>(
       retry = await deferItem(context, item, previous, error)
     }
   }
-  if (context.deferred === undefined || retry.at < context.deferred.retry.at) {
-    context.deferred = { kind: "deferred", item, retry }
-  }
+  noteDeferred(context, item, retry)
 }
 
 /**
@@ -174,6 +150,10 @@ async function continueOrTake(
       }
       return (await retakeAuthored(context, record)) ?? (await continueReady(context, record))
     })
+    if (result?.kind === "deferred") {
+      noteDeferred(context, result.item, result.retry)
+      return
+    }
     if (
       context.skipInProgress &&
       result?.kind === "awaiting-approval" &&

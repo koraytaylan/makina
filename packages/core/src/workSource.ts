@@ -129,10 +129,10 @@ function sourceSkipsCompletion(source: SourceSettings | undefined): boolean {
   return (source?.kind === "jira" || source?.kind === "azure") && source.done === undefined
 }
 
-/** The source confirmed inconsistent data for this item alone. Other requests can proceed. */
+/** The source reported missing or inconsistent data for this item alone. Other requests can proceed. */
 class ItemRetrievalError extends HttpRequestError {
-  constructor(service: string, message: string) {
-    super(service, "malformed", message)
+  constructor(service: string, message: string, options?: { cause: HttpRequestError }) {
+    super(service, options?.cause.kind ?? "malformed", message, options?.cause.status)
   }
 }
 

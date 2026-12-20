@@ -62,7 +62,7 @@ interface IntakeRecord extends TrackerTarget {
   /** The last refused close and the earliest automatic retry, in milliseconds since the epoch. */
   closeRetry?: IntakeRetry
   approvalRetry?: IntakeRetry
-  /** Retry fetching sub-items without spending a reading attempt or replacing an earlier block. */
+  /** Retry fetching sub-items or comments without spending a reading attempt. */
   partsRetry?: IntakeRetry
   /** A cycle confirmed in the tracker, checked again without reading comments or starting readers. */
   cycleCheck?: Pick<IntakeRetry, "at" | "failures">
