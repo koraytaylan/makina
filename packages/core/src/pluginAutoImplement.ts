@@ -104,6 +104,29 @@ async function readAutoPlans(root: string, poll: DashboardPlanPoll): Promise<Das
   }
 }
 
+/** Cancel a late progress message before announcing the selection. Delivery never holds up a scan. */
+async function chooseFromPlans(
+  mode: Pick<AutoMode, "root" | "planPoll" | "notify" | "log">,
+  parent: AbortSignal,
+  which: "first" | "next",
+): Promise<DashboardPlan[]> {
+  const done = new AbortController()
+  const signal = AbortSignal.any([parent, done.signal])
+  const notice = mode.notify
+    .notice(`Auto mode: reading the plans to choose the ${which} one to implement.`, signal)
+    .catch((error: unknown) => {
+      if (!signal.aborted) {
+        mode.log(`${AUTO_MODE_NAME} could not announce plan selection: ${errorMessage(error)}`)
+      }
+    })
+  try {
+    return await readAutoPlans(mode.root, mode.planPoll)
+  } finally {
+    done.abort()
+    await notice
+  }
+}
+
 /** Count excluded work separately, using the same snapshot and selection as the scheduler. */
 async function unfinishedPlans({ root, planPoll, planFilter }: AutoMode) {
   const plans = await readAutoPlans(root, planPoll)
@@ -157,10 +180,6 @@ async function startAutoImplement(
   if (keptOut !== undefined) {
     return { content: `${AUTO_MODE_NAME} refused: ${keptOut}.`, failed: true }
   }
-  await notifier(dependencies.api, input.sessionId).notice(
-    "Auto mode: reading the plans to choose the first one to implement.",
-    dependencies.lifetime.signal,
-  )
   const { planFilter } = await loadFactoryConfig(input.root)
   const acquired = await acquireAutoControl(dependencies, input.root)
   if ("refusal" in acquired) {
@@ -170,7 +189,12 @@ async function startAutoImplement(
   let started = false
   try {
     const planPoll: DashboardPlanPoll = {}
-    const plans = await readAutoPlans(input.root, planPoll)
+    const notify = notifier(dependencies.api, input.sessionId)
+    const plans = await chooseFromPlans(
+      { root: input.root, planPoll, notify, log: dependencies.log },
+      control.signal,
+      "first",
+    )
     const targets = await autoImplementTargets(input.root, planFilter, plans)
     // A run under way in this process is waited for, so it is not "nothing to implement".
     if (targets.length === 0 && (await underwayPlans(input.root, plans)).length === 0) {
@@ -371,7 +395,7 @@ function runRemainingPlans(
   ended: AbortSignal,
   visited: Set<string>,
 ): Promise<AutoModeEnd> {
-  const { log, root, notify } = mode
+  const { log, root } = mode
   const told = new Set<string>()
   const deferred = new Set<string>()
   return repeatSequentially(async (): Promise<AutoModeEnd | typeof REPEAT> => {
@@ -379,7 +403,13 @@ function runRemainingPlans(
     if (interruption) {
       return interruption
     }
-    const read = plansForPass(() => readAutoPlans(root, mode.planPoll))
+    const read = plansForPass(() => {
+      // Admission already announced the first selection. Refresh silently until a plan is attempted.
+      if (visited.size === 0) {
+        return readAutoPlans(root, mode.planPoll)
+      }
+      return chooseFromPlans(mode, ended, "next")
+    })
     const underway = await awaitUnderwayRun(root, visited, { ...mode, signal: ended }, read)
     if (underway !== undefined) {
       await mode.publishAttempts(visited)
@@ -388,9 +418,6 @@ function runRemainingPlans(
     if (ended.aborted) {
       return REPEAT
     }
-    await notify
-      .notice("Auto mode: reading the plans to choose the next one to implement.", ended)
-      .catch((error: unknown) => log(`${AUTO_MODE_NAME} could not say so: ${errorMessage(error)}`))
     const plans = await read()
     await refreshSelection(mode, plans, told, ended)
     const target = await nextAutoTarget(mode, plans, deferred)

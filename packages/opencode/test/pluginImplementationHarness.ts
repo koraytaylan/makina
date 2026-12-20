@@ -195,3 +195,17 @@ export async function cleanUpCommandFixtures(): Promise<void> {
     await removeFixtures([root])
   }
 }
+
+/** The notices the conversation received, as their displayed text. */
+export const noticeTexts = (api: CommandSessions): string[] =>
+  api.notices.map((notice) => String(notice.description))
+
+export async function invokeAuto(
+  implement: Awaited<ReturnType<typeof command>>["command"],
+): Promise<void> {
+  await implement.execute({
+    [SESSION_ID_FIELD]: "parent",
+    prompt: { text: `/${IMPLEMENT_COMMAND_NAME}` },
+    delivery: "steer",
+  } as never)
+}

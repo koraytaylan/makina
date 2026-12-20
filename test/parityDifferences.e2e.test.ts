@@ -252,6 +252,7 @@ function bareImplementDifference(): void {
       // A missing base branch keeps the run from starting, so the mode starts without a model turn.
       await writeFile(join(opencode.root, ".makina/factory.toml"), 'base_branch = "no-such-base"\n')
       const notices = await bareImplementNotices(opencode.api, opencode.root)
+      expect(JSON.stringify(notices)).toContain("reading the plans to choose the first")
       expect(JSON.stringify(notices)).toContain("Makina auto mode started")
       expect(opencode.mainChat()).toEqual([])
 

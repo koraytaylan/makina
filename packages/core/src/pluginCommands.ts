@@ -189,7 +189,13 @@ async function implementCommand(workflows: PluginWorkflows, input: CommandReques
     try {
       const root = await sessionCheckoutRoot(api, input.sessionID, workflows.lifetime.signal)
       const started = await startAutoImplement(workflows, { sessionId: input.sessionID, root })
-      await notify.notice(started.content)
+      await notify
+        .notice(started.content)
+        .catch((error: unknown) =>
+          workflows.log(
+            `Makina auto mode could not report its start decision: ${errorMessage(error)}`,
+          ),
+        )
     } catch (error) {
       await notify.notice(`Makina auto mode refused: ${errorMessage(error)}`)
     }

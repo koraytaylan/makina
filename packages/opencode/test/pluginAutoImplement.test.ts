@@ -6,7 +6,6 @@ import { saveCheckpoint, slugDir } from "@makina/core/checkpoint.ts"
 import { acquireLock } from "@makina/core/checkpointLock.ts"
 import type { Checkpoint } from "@makina/core/checkpointTypes.ts"
 import { IMPLEMENT_COMMAND_NAME } from "@makina/core/commandText.ts"
-import { SESSION_ID_FIELD } from "@makina/core/externalKeys.ts"
 import { revParse } from "@makina/core/gitRepository.ts"
 import { commitAll } from "@makina/core/gitTree.ts"
 import { autoImplementTargets } from "@makina/core/modeRuns.ts"
@@ -21,6 +20,8 @@ import {
   command,
   FAILING_PROOF_SETTINGS,
   IMPLEMENTATION_TEST_TIMEOUT_MS,
+  invokeAuto,
+  noticeTexts,
   repository,
   root,
 } from "./pluginImplementationHarness.ts"
@@ -76,20 +77,6 @@ async function stoppedRun(slug: string): Promise<void> {
   await saveCheckpoint(root, checkpoint)
 }
 
-/** The notices the conversation received, as their displayed text. */
-const noticeTexts = (api: CommandSessions): string[] =>
-  api.notices.map((notice) => String(notice.description))
-
-async function invokeAuto(
-  implement: Awaited<ReturnType<typeof command>>["command"],
-): Promise<void> {
-  await implement.execute({
-    [SESSION_ID_FIELD]: "parent",
-    prompt: { text: `/${IMPLEMENT_COMMAND_NAME}` },
-    delivery: "steer",
-  } as never)
-}
-
 test("a bare implement starts auto mode and runs the plans it finds, one after another", async () => {
   await repository()
   // The second plan cannot be loaded, so its start is refused and auto mode continues past it.
@@ -103,7 +90,12 @@ test("a bare implement starts auto mode and runs the plans it finds, one after a
     `Makina auto mode finished: 2 plans attempted; these are still unfinished: ${SECOND_SLUG}.`,
   )
   // The first plan ran and landed; the second one was refused before any run started.
-  expect(noticeTexts(api)).toContain(`Makina auto mode: implementing ${FIRST_SLUG}.`)
+  const notices = noticeTexts(api)
+  const first = `Makina auto mode: implementing ${FIRST_SLUG}.`
+  expect(notices).toContain(first)
+  expect(
+    notices.findIndex((text) => text.includes("reading the plans to choose the next")),
+  ).toBeGreaterThan(notices.indexOf(first))
   expect(noticeTexts(api)).toContain(`Makina auto mode: implementing ${SECOND_SLUG}.`)
   expect(
     api.reports.some((text) => text.includes("Makina factory report for docs/plans/0001-result")),
