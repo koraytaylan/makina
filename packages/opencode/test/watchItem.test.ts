@@ -6,6 +6,7 @@
 import { afterEach, expect, setDefaultTimeout, test } from "bun:test"
 import { cp } from "node:fs/promises"
 import { join } from "node:path"
+import { APPROVE_COMMAND_NAME } from "@makina/core/commandText.ts"
 import { gitOk } from "@makina/core/git.ts"
 import { commitAll } from "@makina/core/gitTree.ts"
 import { saveIntakeRecord } from "@makina/core/intakeRecord.ts"
@@ -112,7 +113,7 @@ test("a run scoped to an item whose reading waits for a person says how to go on
   )
   const text = await ending(probe)
   expect(text).toContain("read it and waits for a person")
-  expect(text).toContain("plans/widget")
+  expect(text).toContain(`/${APPROVE_COMMAND_NAME} plans/widget`)
   expect(text).toContain(`/makina-implement ${ITEM.key}`)
   expect(text).toContain("Approval in code was refused: the approval was refused.")
   expect(await watchRecord()).toBeUndefined()

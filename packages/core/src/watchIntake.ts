@@ -73,7 +73,7 @@ function itemEnding(
     case "awaiting-approval":
       return {
         kind: "ended",
-        notice: `${name} read it and waits for a person: approve ${step.branch} with /${APPROVE_COMMAND_NAME}, then run /${IMPLEMENT_COMMAND_NAME} ${key} again to implement it.${refusalSuffix(step.cause)}`,
+        notice: `${name} read it and waits for a person: run /${APPROVE_COMMAND_NAME} ${step.branch}, then run /${IMPLEMENT_COMMAND_NAME} ${key} again to implement it.${refusalSuffix(step.cause)}`,
       }
     case "in-progress": {
       if (step.cause !== undefined) {
@@ -118,7 +118,7 @@ function intakeWait(step: WaitingStep, name: string): string {
     if (step.cause !== undefined) {
       return `waiting to retry approval of ${step.branch}, read from ${name}`
     }
-    return `waiting for a person to approve ${step.branch}, read from ${name}, with /${APPROVE_COMMAND_NAME}`
+    return `waiting for a person to approve ${name} with /${APPROVE_COMMAND_NAME} ${step.branch}`
   }
   if (step.cause !== undefined) {
     return `waiting to retry closing ${name}`

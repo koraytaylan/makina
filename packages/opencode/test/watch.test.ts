@@ -5,7 +5,7 @@
 import { afterEach, expect, setDefaultTimeout, test } from "bun:test"
 import { cp, rename, writeFile } from "node:fs/promises"
 import { join } from "node:path"
-import { IMPLEMENT_COMMAND_NAME } from "@makina/core/commandText.ts"
+import { APPROVE_COMMAND_NAME, IMPLEMENT_COMMAND_NAME } from "@makina/core/commandText.ts"
 import { commitAll } from "@makina/core/gitTree.ts"
 import type { IntakeStep } from "@makina/core/intakeTypes.ts"
 import { plansDirPath } from "@makina/core/planPaths.ts"
@@ -182,7 +182,7 @@ test("a repeated wait is said once, and a changed reason is said again", async (
   const waits = probe.notices.filter((text) => text.includes("it looks again"))
   expect(waits).toEqual([
     expect.stringContaining(`/${IMPLEMENT_COMMAND_NAME} ${RESULT_SLUG}`),
-    'Makina watch: waiting for a person to approve planning/0002-widget, read from GitHub item 7 "Add a widget", with /makina-approve; it looks again every 60 s.',
+    `Makina watch: waiting for a person to approve GitHub item 7 "Add a widget" with /${APPROVE_COMMAND_NAME} planning/0002-widget; it looks again every 60 s.`,
     expect.stringContaining(`/${IMPLEMENT_COMMAND_NAME} ${RESULT_SLUG}`),
   ])
 })
@@ -236,14 +236,14 @@ test("a status a model reads names a tracker item by its key, and a person's sta
   expect(
     await pollUntil(() => probe.notices.some((text) => text.includes("to approve")), WATCH_POLLS),
   ).toBe(true)
-  const waiting = "waiting for a person to approve planning/0002-widget, read from GitHub item 7"
+  const waiting = "waiting for a person to approve GitHub item 7"
   const person = await watchStatusText(root, WATCH_SESSION)
   expect(person).toContain(
-    `Last: read and approved GitHub item 7 "Add a widget". Now: ${waiting} "Add a widget", with /makina-approve.`,
+    `Last: read and approved GitHub item 7 "Add a widget". Now: ${waiting} "Add a widget" with /${APPROVE_COMMAND_NAME} planning/0002-widget.`,
   )
   const model = await watchStatusText(root, WATCH_SESSION, "model")
   expect(model).toContain(
-    `Last: read and approved GitHub item 7. Now: ${waiting}, with /makina-approve.`,
+    `Last: read and approved GitHub item 7. Now: ${waiting} with /${APPROVE_COMMAND_NAME} planning/0002-widget.`,
   )
   expect(model).not.toContain(ITEM.title)
   await stopWatch(probe)
