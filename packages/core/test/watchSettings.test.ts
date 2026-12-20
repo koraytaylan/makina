@@ -1,6 +1,7 @@
 import { expect, spyOn, test } from "bun:test"
-import { mkdir, rename, writeFile } from "node:fs/promises"
-import { writeFactoryConfigText } from "../src/config.ts"
+import { mkdirSync, renameSync } from "node:fs"
+import { mkdir, writeFile } from "node:fs/promises"
+import { factoryConfigPath, writeFactoryConfigText } from "../src/config.ts"
 import { SESSION_ID_FIELD } from "../src/externalKeys.ts"
 import { PLAN_STATUS_DOCUMENT, planDirPath, planStatusPath } from "../src/planPaths.ts"
 import { startImplementationRun } from "../src/pluginImplementTool.ts"
@@ -26,6 +27,17 @@ function planSource(title: string): string {
   return ["[source]", 'kind = "plans"', `title = "${title}"`, ""].join("\n")
 }
 
+function selectedWatch(root: string) {
+  const session = watchSessionFixture(root)
+  const start = spyOn(session.ports, "start").mockResolvedValue({
+    result: { content: "started", started: true },
+    settled: Promise.resolve("unfinished"),
+  })
+  const save = spyOn(session, "saveHistory")
+  const watch = { ...session, mode: { ...session, start, stop: session.control.signal } }
+  return { watch, start, save }
+}
+
 test("renaming a plan during its start notice leaves it eligible without spending an attempt", async () => {
   const root = await scratch()
   await initTestRepository(root)
@@ -35,16 +47,12 @@ test("renaming a plan during its start notice leaves it eligible without spendin
   const selected = "# Plan 0001 — Billing\n"
   await writeFile(status, selected)
   await writeFactoryConfigText(root, planSource("billing"))
-  const session = watchSessionFixture(root)
-  const start = spyOn(session.ports, "start").mockResolvedValue({
-    result: { content: "started", started: true },
-    settled: Promise.resolve("unfinished"),
+  const { watch, start, save } = selectedWatch(root)
+  await writeFile(`${status}.next`, "# Plan 0001 — Payroll\n")
+  spyOn(watch.notify, "notice").mockImplementationOnce(() => {
+    renameSync(`${status}.next`, status)
+    return Promise.resolve()
   })
-  const save = spyOn(session, "saveHistory")
-  const watch = { ...session, mode: { ...session, start, stop: session.control.signal } }
-  spyOn(watch.notify, "notice").mockImplementationOnce(() =>
-    writeFile(status, "# Plan 0001 — Payroll\n"),
-  )
 
   expect(await watchStep(watch)).toEqual({ kind: "next" })
   expect(start).not.toHaveBeenCalled()
@@ -72,16 +80,11 @@ test("an unreadable title during a start notice defers only that plan's attempt"
   await writeFile(planStatusPath(otherDir), "# Plan 0002 — Billing\n")
   await writeFile(status, "# Plan 0001 — Billing\n")
   await writeFactoryConfigText(root, planSource("billing"))
-  const session = watchSessionFixture(root)
-  const start = spyOn(session.ports, "start").mockResolvedValue({
-    result: { content: "started", started: true },
-    settled: Promise.resolve("unfinished"),
-  })
-  const save = spyOn(session, "saveHistory")
-  const watch = { ...session, mode: { ...session, start, stop: session.control.signal } }
-  const notices = spyOn(watch.notify, "notice").mockImplementationOnce(async () => {
-    await rename(status, `${status}.saved`)
-    await mkdir(status)
+  const { watch, start, save } = selectedWatch(root)
+  const notices = spyOn(watch.notify, "notice").mockImplementationOnce(() => {
+    renameSync(status, `${status}.saved`)
+    mkdirSync(status)
+    return Promise.resolve()
   })
   expect(await watchStep(watch)).toEqual({ kind: "next" })
   expect(start).not.toHaveBeenCalled()
@@ -205,16 +208,13 @@ test("the watch reselects a plan after a settings edit during its start notice, 
   const slug = "0001-partial"
   const selected = planSource("partial")
   await writeFactoryConfigText(root, selected)
-  const session = watchSessionFixture(root)
-  const start = spyOn(session.ports, "start").mockResolvedValue({
-    result: { content: "started", started: true },
-    settled: Promise.resolve("unfinished"),
+  const { watch, start, save } = selectedWatch(root)
+  const settings = factoryConfigPath(root)
+  await writeFile(`${settings}.next`, planSource("other"))
+  spyOn(watch.notify, "notice").mockImplementationOnce(() => {
+    renameSync(`${settings}.next`, settings)
+    return Promise.resolve()
   })
-  const save = spyOn(session, "saveHistory")
-  const watch = { ...session, mode: { ...session, start, stop: session.control.signal } }
-  spyOn(watch.notify, "notice").mockImplementationOnce(() =>
-    writeFactoryConfigText(root, planSource("other")),
-  )
 
   expect(await watchStep(watch)).toEqual({ kind: "next" })
   expect(start).not.toHaveBeenCalled()

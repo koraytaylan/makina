@@ -1,4 +1,5 @@
 import { afterEach, expect, setSystemTime, spyOn, test } from "bun:test"
+import { renameSync } from "node:fs"
 import { mkdir, rename, writeFile } from "node:fs/promises"
 import { join } from "node:path"
 import { factoryConfigPath, writeFactoryConfigText } from "@makina/core/config.ts"
@@ -199,16 +200,18 @@ test.each(["before the pass", "during the start notice"])(
     await repository()
     const settings = factoryConfigPath(root)
     const good = await Bun.file(settings).text()
-    const breakSettings = () => writeFactoryConfigText(root, "base_branch = [\n")
+    await writeFile(`${settings}.next`, "base_branch = [\n")
+    const breakSettings = () => renameSync(`${settings}.next`, settings)
     let beforeNotice = when === "during the start notice"
     if (!beforeNotice) {
-      await breakSettings()
+      breakSettings()
     }
-    const probe = await startWatch({ pollMs: () => SHORT_POLL_MS }, {}, async (text) => {
+    const probe = await startWatch({ pollMs: () => SHORT_POLL_MS }, {}, (text) => {
       if (beforeNotice && text === `Makina watch: implementing ${RESULT_SLUG}.`) {
         beforeNotice = false
-        await breakSettings()
+        breakSettings()
       }
+      return Promise.resolve()
     })
     try {
       expect(

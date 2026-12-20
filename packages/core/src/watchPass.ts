@@ -27,6 +27,7 @@ import { HttpRequestError } from "./httpRequestError.ts"
 import { readIntakeRecord } from "./intakeRecord.ts"
 import { secretValues, withoutSecrets } from "./journalRedaction.ts"
 import {
+  type AutoTarget,
   nextTarget,
   plansLeftForPerson,
   runModeTarget,
@@ -542,9 +543,21 @@ async function runNextPlan(
     return { kind: "wait", reason: refusalReason(held) }
   }
   doingNow(watch, `running ${target.slug}`)
-  if (!watch.said.has(deferredSubject(target.slug))) {
-    await say(watch, targetNotice(watch.name, target))
+  if (watch.said.has(deferredSubject(target.slug))) {
+    return admitTarget(watch, target)
   }
+  const done = new AbortController()
+  const signal = AbortSignal.any([watch.control.signal, done.signal])
+  const notice = say(watch, targetNotice(watch.name, target), signal)
+  try {
+    return await admitTarget(watch, target)
+  } finally {
+    done.abort()
+    await notice
+  }
+}
+
+async function admitTarget(watch: WatchSession, target: AutoTarget): Promise<PassStep> {
   const recheck = await recheckSettings(watch)
   if (recheck !== undefined) {
     return recheck

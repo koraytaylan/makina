@@ -238,8 +238,8 @@ function didLast(
 async function say(
   watch: Pick<WatchSession, "log" | "notify"> & Partial<Pick<WatchSession, "control">>,
   text: string,
+  signal = watch.control?.signal,
 ): Promise<boolean> {
-  const signal = watch.control?.signal
   try {
     await watch.notify.notice(text, signal)
     return true
