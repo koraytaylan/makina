@@ -170,8 +170,8 @@ async function settleReading(
   if (outcome.kind === "ready") {
     return await recordReady(context, record, outcome, item)
   }
+  context.signal.throwIfAborted()
   if (outcome.kind === "stopped") {
-    context.signal.throwIfAborted()
     throw new Error(`intake reading of item ${item.key} stopped: ${outcome.cause}`)
   }
   if (outcome.kind === "declined") {

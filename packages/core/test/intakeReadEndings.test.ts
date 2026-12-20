@@ -2,7 +2,7 @@
  * What each ending of intake's reading of an item does: a whole read the tracker refused, an item too
  * large to quote once its comments are in, a stop, and a comment the tracker gave no id for.
  */
-import { expect, test } from "bun:test"
+import { expect, spyOn, test } from "bun:test"
 import { intakeStep } from "../src/intake.ts"
 import { MAX_ITEM_QUOTATION_BYTES } from "../src/intakeText.ts"
 import type { WorkItem, WorkItemPart } from "../src/workSource.ts"
@@ -129,6 +129,35 @@ test("a reading that stopped leaves nothing posted but the claim and no record o
     })
   })
 })
+
+test.each(["failed", "declined"] as const)(
+  "a stop while removing the reader card leaves a %s reading in planning",
+  async (kind) => {
+    await withFakeGithub(GITHUB, async (github) => {
+      const controller = new AbortController()
+      const reason = new Error("watch stopped during card removal")
+      const source = scriptedSource([itemWith()])
+      const harness = await intakeHarness(github, {
+        source,
+        signal: controller.signal,
+        script: [{ kind, cause: "no work" }],
+      })
+      const cards = await import("../src/workCards.ts")
+      const remove = cards.removeWorkCard
+      const removal = spyOn(cards, "removeWorkCard").mockImplementationOnce(async (root, id) => {
+        await remove(root, id)
+        controller.abort(reason)
+      })
+      try {
+        await expect(intakeStep(harness.inputs)).rejects.toBe(reason)
+        expect(source.posted).toHaveLength(1)
+        expect(await harness.record("1")).toMatchObject({ state: "planning", posted: ["c1"] })
+      } finally {
+        removal.mockRestore()
+      }
+    })
+  },
+)
 
 /** The comments a read item is told once: that it was taken, and what the reading found. */
 const NOTED_COMMENTS = 2

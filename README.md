@@ -3671,6 +3671,8 @@ asked of anyone.
    excerpt. Naming it with
    `/makina-implement <item>` has it read again as it is, unchanged or not, so
    a reader's question answered in a comment needs only the command again. A
+   stop during reader cleanup leaves an unfinished reading in planning,
+   even if the reader just declined the item or reported a failure. A
    reading interrupted twice for one version of the item blocks it.
 
    A cycle between open GitHub sub-issues blocks the item before a claim.
