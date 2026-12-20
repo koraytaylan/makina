@@ -83,7 +83,12 @@ test("each direct command returns its start's one line, starting its workflow fo
   })
   expect(starts).toEqual([
     { kind: "restate", sessionId: SESSION, objective: "add a cache" },
-    { kind: "implement", sessionId: SESSION, plan: "1" },
+    {
+      kind: "implement",
+      sessionId: SESSION,
+      plan: "1",
+      expected: { root, directory: planDirPath(root, PLAN_SLUG) },
+    },
     { kind: "repair", sessionId: SESSION, target: "" },
     { kind: "repair", sessionId: SESSION, target: PLAN_SLUG },
   ])
@@ -220,7 +225,14 @@ test("a plan row's slug names its plan for both commands a button runs, with the
   await planRepository(root, true)
   const starts = bindRecording({ content: "started", started: true })
   expect(await run(root, IMPLEMENT_COMMAND_NAME, PLAN_SLUG)).toMatchObject({ ok: true })
-  expect(starts).toEqual([{ kind: "implement", sessionId: SESSION, plan: PLAN_SLUG }])
+  expect(starts).toEqual([
+    {
+      kind: "implement",
+      sessionId: SESSION,
+      plan: PLAN_SLUG,
+      expected: { root, directory: planDirPath(root, PLAN_SLUG) },
+    },
+  ])
   // The stop resolves the slug to its plan, then refuses as typed: that plan has no active run.
   expect(await run(root, STOP_PLAN_COMMAND_TEXT.name, PLAN_SLUG)).toEqual({
     ok: false,

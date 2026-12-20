@@ -1,6 +1,7 @@
 import type { Dirent, Stats } from "node:fs"
 import { readdir, stat } from "node:fs/promises"
-import { join, resolve } from "node:path"
+import { basename, join, resolve } from "node:path"
+import { asRefusal } from "./errorMessage.ts"
 import { isAbsentPathError, unlessAbsent } from "./fsPath.ts"
 import { decimalArgumentPattern, planDirectoryPattern } from "./patterns.ts"
 import { canonicalPlanNumber, matchesPlanNumber } from "./planNumbers.ts"
@@ -37,13 +38,28 @@ function namesNoDirectory(error: unknown): boolean {
 /**
  * Resolve a path, slug, or decimal number to a canonical plan directory.
  * A bare slug prefers its published record. An explicit path wins as written.
- * A number matches the `NNNN-slug` plan directory under docs/plans with the
- * same numeric value, so `1`, `0001` and `00001` are equivalent.
+ * A number selects only the published `NNNN-slug` directory with the same
+ * numeric value, so `1`, `0001` and `00001` are equivalent.
  * Refuse the repository root and paths escaping it, including through symlinks.
  * @throws {Error} When no directory matches, a number names several plans, or
  *   the resolved path is outside the checkout.
  */
 async function resolvePlanDir(root: string, arg: string): Promise<string> {
+  if (decimalArgumentPattern.test(arg)) {
+    const numbered = await numberedPlan(root, arg)
+    if (numbered === undefined) {
+      throw new Error(
+        `plan directory not found: '${arg}' (looked for ${PLAN_RECORDS_ROOT}/${canonicalPlanNumber(arg)}-*)`,
+      )
+    }
+    const canonical = await containedPlan(root, numbered)
+    if (basename(canonical) !== basename(numbered)) {
+      throw new Error(
+        asRefusal(`plan number '${arg}' names ${numbered}, which resolves to ${canonical}`),
+      )
+    }
+    return canonical
+  }
   const direct = resolve(root, arg)
   const published = planDirPath(root, arg)
   let first = direct
@@ -56,24 +72,8 @@ async function resolvePlanDir(root: string, arg: string): Promise<string> {
   if (match) {
     return containedPlan(root, match)
   }
-  const decimal = decimalArgumentPattern.test(arg)
-  let numbered: string | undefined
-  if (decimal) {
-    numbered = await numberedPlan(root, arg)
-  } else {
-    numbered = undefined
-  }
-  if (numbered) {
-    return containedPlan(root, numbered)
-  }
-  let numberedLookup: string
-  if (decimal) {
-    numberedLookup = `, ${PLAN_RECORDS_ROOT}/${canonicalPlanNumber(arg)}-*`
-  } else {
-    numberedLookup = ""
-  }
   throw new Error(
-    `plan directory not found: '${arg}' (looked for ${direct}, ${planRecordDir(arg)}${numberedLookup})`,
+    `plan directory not found: '${arg}' (looked for ${direct}, ${planRecordDir(arg)})`,
   )
 }
 

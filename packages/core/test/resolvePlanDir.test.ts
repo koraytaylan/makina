@@ -42,11 +42,16 @@ test("numbered resolution matches only plan directories by numeric value", async
   await writeFile(join(plans, "0001-notes.md"), "not a plan\n")
   await writeFile(join(plans, "0002-aaa.md"), "not a plan either\n")
   await symlink(join(plans, "0002-real"), join(plans, "0003-linked"))
+  await mkdir(join(root, "2"))
+  await mkdir(join(plans, "00002"))
+  await symlink(join(plans, "0002-real"), join(root, "3"))
   const padded = await Promise.all(["2", "0002", "00002"].map((arg) => resolvePlanDir(root, arg)))
   expect(padded).toEqual(Array.from({ length: 3 }, () => join(plans, "0002-real")))
-  expect(await resolvePlanDir(root, "3")).toBe(join(plans, "0002-real"))
+  await expect(resolvePlanDir(root, "3")).rejects.toThrow("plan number '3'")
+  expect(await resolvePlanDir(root, "./3")).toBe(join(plans, "0002-real"))
+  expect(await resolvePlanDir(root, "./2")).toBe(join(root, "2"))
   await expect(resolvePlanDir(root, "1")).rejects.toThrow(
-    `plan directory not found: '1' (looked for ${join(root, "1")}, docs/plans/1, docs/plans/0001-*)`,
+    "plan directory not found: '1' (looked for docs/plans/0001-*)",
   )
   await expect(resolvePlanDir(root, "10002")).rejects.toThrow("docs/plans/10002-*")
   await expect(resolvePlanDir(root, "0001-notes.md")).rejects.toThrow("plan directory not found")

@@ -74,15 +74,13 @@ async function runPlan(args: string, context: CommandContext): Promise<string> {
 }
 
 /**
- * The slug of the plan an implementation would run, checked read-only (path, settings, publication
+ * The plan an implementation would run, checked read-only (path, settings, publication
  * and the plan itself).
  * @throws {CommandRefusal} Naming the cause, when the target cannot be loaded.
  */
-async function runTargetSlug(root: string, plan: string): Promise<string> {
+async function runTarget(root: string, plan: string) {
   const loaded = await loadRunTarget(root, plan).then(
-    (target): { readonly slug: string } | { readonly refused: string } => ({
-      slug: target.plan.slug,
-    }),
+    (target) => ({ target: target.plan }),
     (error: unknown) => ({
       refused: `Makina implementation refused: ${refusalReason(errorMessage(error))}`,
     }),
@@ -90,7 +88,7 @@ async function runTargetSlug(root: string, plan: string): Promise<string> {
   if ("refused" in loaded) {
     throw new CommandRefusal("command-failed", loaded.refused)
   }
-  return loaded.slug
+  return loaded.target
 }
 
 /**
@@ -112,8 +110,12 @@ async function runImplement(args: string, context: CommandContext): Promise<stri
     return startedLine(item)
   }
   const plan = implementationPlanArgument(argument)
-  const slug = await runTargetSlug(root, plan)
-  return startedLine(await direct.startImplementation({ sessionId, plan }), implementingLine(slug))
+  const target = await runTarget(root, plan)
+  const expected = { root, directory: target.dir }
+  return startedLine(
+    await direct.startImplementation({ sessionId, plan, expected }),
+    implementingLine(target.slug),
+  )
 }
 
 /**
@@ -153,7 +155,7 @@ export {
   runImplement,
   runPlan,
   runRepair,
-  runTargetSlug,
+  runTarget,
   runWatch,
   startedLine,
 }

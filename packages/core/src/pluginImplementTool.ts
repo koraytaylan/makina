@@ -10,6 +10,7 @@ import type { RunLocks } from "./lockOwner.ts"
 import { MAKINA_PERMISSIONS } from "./permissions.ts"
 import {
   admitBackgroundRun,
+  type RunTargetIdentity,
   runDependencies,
   SETTLED_WITHOUT_RUN,
   selectionChangeStart,
@@ -72,6 +73,7 @@ async function implementTool(
   dependencies: ImplementDependencies,
   rawInput: unknown,
   execution: ToolExecution,
+  expected?: RunTargetIdentity,
 ): Promise<MakinaToolResult> {
   const { log, api, lifetime } = dependencies
   const input = (rawInput ?? {}) as { plan?: unknown }
@@ -98,6 +100,8 @@ async function implementTool(
         onTaskStage: dependencies.onTaskStage,
       },
       input.plan.trim(),
+      undefined,
+      expected,
     )
     const { result } = await startImplementationRun(dependencies, deps, execution)
     return result

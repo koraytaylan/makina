@@ -8,7 +8,7 @@ import { errorMessage, refusalReason } from "./errorMessage.ts"
 import { SESSION_ID_FIELD } from "./externalKeys.ts"
 import { ignoreRejection } from "./noop.ts"
 import { parsePlanNumber } from "./planNumbers.ts"
-import { loadRunTarget } from "./pluginAdmission.ts"
+import { loadRunTarget, type RunTargetIdentity } from "./pluginAdmission.ts"
 import type { ImplementDependencies } from "./pluginContract.ts"
 import { implementTool, UNLOADING_REFUSAL } from "./pluginImplementTool.ts"
 import { notifier } from "./sessionActivity.ts"
@@ -19,6 +19,7 @@ interface PlanRunStart {
   readonly root: string
   /** The plan as the person named it: a directory, slug or number. */
   readonly plan: string
+  readonly expected?: RunTargetIdentity
   /** What the person is told at once instead of {@link implementingLine}, such as a retry's resume. */
   readonly line?: string
 }
@@ -51,7 +52,7 @@ async function startPlanRun(
   }
   let target: Awaited<ReturnType<typeof loadRunTarget>>
   try {
-    target = await loadRunTarget(root, plan)
+    target = await loadRunTarget(root, plan, undefined, start.expected)
   } catch (error) {
     await notify.notice(`Makina implementation refused: ${refusalReason(errorMessage(error))}`)
     return
@@ -64,6 +65,7 @@ async function startPlanRun(
     dependencies,
     { plan },
     { [SESSION_ID_FIELD]: sessionId, signal: lifetime.signal },
+    { root, directory: target.plan.dir },
   ).then(
     async (result) => {
       if (result.started !== true) {

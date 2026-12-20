@@ -38,11 +38,13 @@ async function retryTaskCommand(workflows: PluginWorkflows, input: CommandReques
     return
   }
   let root: string
+  let directory: string
   let request: Awaited<ReturnType<typeof requestTaskRetry>>
   try {
     root = await sessionCheckoutRoot(api, input.sessionID, lifetime.signal)
-    const { slug } = (await loadRunTarget(root, plan)).plan
-    request = await requestTaskRetry(root, slug, taskId)
+    const target = (await loadRunTarget(root, plan)).plan
+    directory = target.dir
+    request = await requestTaskRetry(root, target.slug, taskId)
   } catch (error) {
     await notify.notice(`Makina implementation refused: ${refusalReason(errorMessage(error))}`)
     return
@@ -53,6 +55,7 @@ async function retryTaskCommand(workflows: PluginWorkflows, input: CommandReques
       sessionId: input.sessionID,
       root,
       plan,
+      expected: { root, directory },
       line: request.text,
     })
     return

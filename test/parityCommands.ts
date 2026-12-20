@@ -1,11 +1,6 @@
 /** The parity suite's typed commands: what a person is told by shared slash commands on each host. */
 import { expect, test } from "bun:test"
-import { runHostCommand } from "@makina/claude/commands.ts"
-import { createClaudeHost } from "@makina/claude/host.ts"
-import { engineConfig } from "@makina/claude/test/claudeLifecycleFixtures.ts"
 import {
-  MAIN_CHAT,
-  OPENCODE,
   PARITY_TEST_TIMEOUT_MS,
   PLAN_RECORD,
   PLAN_SLUG,
@@ -24,26 +19,20 @@ import {
   WATCH_STATUS_ARGUMENT,
   WATCH_STOP_ARGUMENT,
 } from "@makina/core/commandText.ts"
-import { SESSION_ID_FIELD } from "@makina/core/externalKeys.ts"
 import { revParse } from "@makina/core/gitRepository.ts"
 import { registerLiveTaskRetry } from "@makina/core/liveTaskRetry.ts"
-import { noop } from "@makina/core/noop.ts"
 import { actionSteps, ITEM_TRACKER_FLAG } from "@makina/core/nowAction.ts"
 import { loadNowView } from "@makina/core/nowViewLoad.ts"
-import { startMakina } from "@makina/core/plugin.ts"
-import type { SessionApi } from "@makina/core/sessions.ts"
 import { MAX_RETRIES_PER_FAILURE, recordRetry } from "@makina/core/taskRetryHistory.ts"
 import { baseCheckpoint } from "@makina/core/test/checkpointFixtures.ts"
-import { withStateHome } from "@makina/core/test/env.ts"
 import { githubLines } from "@makina/core/test/factoryDeliveryFixture.ts"
 import type { FakeGithub } from "@makina/core/test/fakeGithub.ts"
 import { admittedIssue, LABEL } from "@makina/core/test/intakeFixture.ts"
 import { required } from "@makina/core/test/required.ts"
-import { STEP_WAIT_MS, within } from "@makina/core/test/timing.ts"
 import { writeSettings } from "@makina/core/test/watchToolFixture.ts"
 import { WATCH_NAME } from "@makina/core/watchSession.ts"
-import { makinaHost } from "@makina/opencode/test/pluginHooks.ts"
 import { admissionScenarios, autoModeListingScenarios } from "./parityAutoMode.ts"
+import { toldBy } from "./parityCommandFixture.ts"
 import type { Hosted } from "./parityHosts.ts"
 import { itemCommandScenarios } from "./parityItemCommands.ts"
 import { watchResumeScenarios } from "./parityWatchResume.ts"
@@ -51,62 +40,6 @@ import { watchResumeScenarios } from "./parityWatchResume.ts"
 /** The one task of the parity plan. */
 const TASK = "add-math-functions"
 const APPROVAL_REFUSAL_PATTERN = /did not run|failed|refused/u
-
-/**
- * What the person is told by a typed `/makina-retry-task <args>` on `host`: OpenCode's notices in the
- * conversation, and the second host's reply, which its mod shows. Both are one text.
- */
-async function toldBy(host: Hosted, name: string, args: string, waitFor?: string): Promise<string> {
-  if (host.name !== OPENCODE) {
-    const { host: made, commands } = createClaudeHost(engineConfig(host.root, MAIN_CHAT))
-    const unload = await withStateHome("parity-command-", () => startMakina(made, { log: noop }))
-    try {
-      const result = await runHostCommand(
-        { projectDir: host.root, sessionId: MAIN_CHAT, commands },
-        name,
-        args,
-      )
-      if (result.ok) {
-        return result.text
-      }
-      return result.message
-    } finally {
-      await unload()
-    }
-  }
-  const notices: string[] = []
-  const outcome = Promise.withResolvers<void>()
-  const noticing: SessionApi = {
-    ...host.api,
-    synthetic: (input) => {
-      const text = String(input.description)
-      notices.push(text)
-      if (waitFor && text.includes(waitFor)) {
-        outcome.resolve()
-      }
-      return host.api.synthetic?.(input) ?? Promise.resolve()
-    },
-  }
-  const { host: made, commands } = makinaHost(noticing, host.root)
-  const unload = await withStateHome("parity-command-", () => startMakina(made, { log: noop }))
-  let text = `/${name}`
-  if (args !== "") {
-    text = `/${name} ${args}`
-  }
-  try {
-    await commands.get(name)?.execute({
-      [SESSION_ID_FIELD]: MAIN_CHAT,
-      prompt: { text },
-      delivery: "steer",
-    } as never)
-    if (waitFor) {
-      await within(outcome.promise, waitFor, STEP_WAIT_MS)
-    }
-  } finally {
-    await unload()
-  }
-  return notices.join("\n")
-}
 
 /** The retry of one failed task, which both hosts answer in the same words. */
 function retryScenarios(
@@ -252,9 +185,9 @@ function commandScenarios(
   autoModeListingScenarios(hostName, hostFor, (host) => toldBy(host, IMPLEMENT_COMMAND_NAME, ""))
   admissionScenarios(
     () => hostFor(hostName, true),
-    (host) => toldBy(host, IMPLEMENT_COMMAND_NAME, PLAN_SLUG, "refused to start"),
+    (host) => toldBy(host, IMPLEMENT_COMMAND_NAME, PLAN_SLUG, { waitFor: "refused to start" }),
   )
-  itemCommandScenarios(() => hostFor(hostName, true), toldBy)
+  itemCommandScenarios(() => hostFor(hostName, true))
   watchCommandScenario(hostName, hostFor)
   watchResumeScenarios(() => hostFor(hostName, true))
   stopPlanCommandScenario(hostName, hostFor)

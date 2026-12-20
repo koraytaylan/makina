@@ -142,7 +142,9 @@ test("with no run live a failed task resumes the run, which can retry eligible f
     ok: true,
     text: `Resuming ${PLAN_SLUG} to retry ${TASK}. Other eligible failed tasks can also retry.`,
   })
-  expect(starts).toEqual([{ sessionId: SESSION, plan: "1" }])
+  expect(starts).toEqual([
+    { sessionId: SESSION, plan: "1", expected: { root, directory: join(root, PLAN_RECORD) } },
+  ])
 })
 
 test("with no run live a task that has not failed is refused, and nothing is resumed", async () => {

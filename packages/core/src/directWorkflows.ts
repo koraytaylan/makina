@@ -11,6 +11,7 @@ import { ignoreRejection } from "./noop.ts"
 import type { DirectPlanningPhase, PlanningAsk } from "./planningDirect.ts"
 import type { DirectPlanningOutcome } from "./planningDirectEnding.ts"
 import { planningRestatement } from "./planningPrompts.ts"
+import type { RunTargetIdentity } from "./pluginAdmission.ts"
 import { startAutoImplement } from "./pluginAutoImplement.ts"
 import type { MakinaToolResult, PluginWorkflows } from "./pluginContract.ts"
 import { implementTool } from "./pluginImplementTool.ts"
@@ -32,6 +33,7 @@ interface DirectWorkflows {
   readonly startImplementation: (start: {
     readonly sessionId: string
     readonly plan: string
+    readonly expected?: RunTargetIdentity
   }) => Promise<MakinaToolResult>
   /**
    * Start auto mode: the plans whose run stopped are resumed and the remaining plans are
@@ -156,11 +158,12 @@ function directWorkflows(workflows: PluginWorkflows, planningAsk?: PlanningAsk):
   const restating = new Set<string>()
   return {
     // The plugin lifetime, not a command call, owns the run, so the run outlives the command.
-    startImplementation: ({ sessionId, plan }) =>
+    startImplementation: ({ sessionId, plan, expected }) =>
       implementTool(
         workflows,
         { plan },
         { [SESSION_ID_FIELD]: sessionId, signal: workflows.lifetime.signal },
+        expected,
       ),
     startAutoImplementation: ({ sessionId, root }) =>
       startAutoImplement(workflows, { sessionId, root }),

@@ -12,7 +12,7 @@ import { argumentWords, commandUsage } from "./commandCatalog.ts"
 import { CommandRefusal } from "./commandRefusal.ts"
 import type { CommandContext } from "./commandSupport.ts"
 import { boundDirectWorkflows } from "./directBinding.ts"
-import { requireSessionId, runTargetSlug, startedLine } from "./directCommands.ts"
+import { requireSessionId, runTarget, startedLine } from "./directCommands.ts"
 
 /**
  * Retries one failed task with a fresh budget, as the core's retry request judges it: a live run takes
@@ -26,8 +26,8 @@ async function runRetryTask(args: string, context: CommandContext): Promise<stri
     throw new CommandRefusal("invalid-arguments", `Usage: ${commandUsage(RETRY_TASK_COMMAND_NAME)}`)
   }
   const root = await checkoutRoot(context.projectDir)
-  const slug = await runTargetSlug(root, plan)
-  const request = await requestTaskRetry(root, slug, taskId)
+  const target = await runTarget(root, plan)
+  const request = await requestTaskRetry(root, target.slug, taskId)
   if (request.kind === "refused") {
     throw new CommandRefusal("command-failed", request.text)
   }
@@ -36,7 +36,11 @@ async function runRetryTask(args: string, context: CommandContext): Promise<stri
   }
   const sessionId = requireSessionId(context, RETRY_TASK_COMMAND_NAME)
   return startedLine(
-    await boundDirectWorkflows().startImplementation({ sessionId, plan }),
+    await boundDirectWorkflows().startImplementation({
+      sessionId,
+      plan,
+      expected: { root, directory: target.dir },
+    }),
     request.text,
   )
 }

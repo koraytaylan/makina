@@ -23,6 +23,12 @@ import { notifier } from "./sessionActivity.ts"
 import { currentPlanSelected } from "./sourceFilter.ts"
 import type { FactoryConfig, Plan, PlanFilter } from "./types.ts"
 
+/** The canonical directory and checkout selected by a command's read-only precheck. */
+interface RunTargetIdentity {
+  readonly root: string
+  readonly directory: string
+}
+
 /**
  * Bind the validated plan and settings to the invoking repository and
  * conversation. Role turns carry no delivery mode: each prompts its own fresh
@@ -36,9 +42,10 @@ async function runDependencies(
   >,
   planArg: string,
   admissionConfig?: FactoryConfig,
+  expected?: RunTargetIdentity,
 ): Promise<RunDependencies> {
   const { root } = context
-  const { plan, config } = await loadRunTarget(root, planArg, admissionConfig)
+  const { plan, config } = await loadRunTarget(root, planArg, admissionConfig, expected)
   return { ...context, plan, config }
 }
 
@@ -212,9 +219,15 @@ async function loadRunTarget(
   root: string,
   planArg: string,
   admissionConfig?: FactoryConfig,
+  expected?: RunTargetIdentity,
 ): Promise<{ plan: Plan; config: FactoryConfig }> {
   try {
     const directory = await resolvePlanDir(root, planArg)
+    if (expected && (expected.root !== root || expected.directory !== directory)) {
+      throw new Error(
+        `the plan target '${planArg}' changed since it was checked; run the command again`,
+      )
+    }
     const config = admissionConfig ?? (await loadFactoryConfig(root))
     await requirePublishedPlan(root, directory, "implementation")
     const plan = await loadPlan(directory, (path, error) => {
@@ -232,6 +245,7 @@ async function loadRunTarget(
   }
 }
 
+export type { RunTargetIdentity }
 export {
   admitBackgroundRun,
   loadRunTarget,
