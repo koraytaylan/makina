@@ -10,7 +10,12 @@ import {
   readPlanFiles,
   startSummaryScan,
 } from "./dashboardFiles.ts"
-import { type BandHistory, bandScan, summaryUnchanged } from "./dashboardHistory.ts"
+import {
+  type BandHistory,
+  bandScan,
+  type PlanSummary,
+  summaryUnchanged,
+} from "./dashboardHistory.ts"
 import {
   listPlanDirectories,
   UNREADABLE_LEGACY_DRAFTS,
@@ -88,38 +93,43 @@ async function readPlanCheckpoint(
   }
 }
 
-/**
- * Where each plan a published plan's `PLAN.md` `depends_on` names stands, as admission judges it; a
- * proposal is judged at its own run, after approval, so it has none. A `depends_on` that is not a
- * list of plan slugs is one unreadable dependency, so the plan is held back as admission refuses it.
- */
-async function dependencyStatesOf(
-  root: string,
-  { staged, checkpoint }: { staged: boolean; checkpoint?: Checkpoint },
-  scope: string,
-  shared: {
-    getRollupBoard?: () => Promise<RollupBoard>
-    statusRecords?: Map<string, Promise<PlanStatusRecord>>
-  } = {},
-): Promise<PlanDependencyState[]> {
+/** A proposal is judged after approval. Malformed dependencies hold a plan back as they do at admission. */
+function needsOf(scope: string, staged: boolean, checkpoint?: Checkpoint): PlanSummary["needs"] {
   if (staged || checkpoint?.phase === "landed") {
-    return []
+    return
   }
   const { dependsOn, dependencyIssues } = parsePlanText(scope, false)
+  if (dependsOn.length > 0 || dependencyIssues.length > 0) {
+    return { dependsOn, dependencyIssues }
+  }
+}
+
+async function withDependencies(
+  root: string,
+  summary: PlanSummary,
+  board?: RollupBoard,
+  statusRecords?: Map<string, Promise<PlanStatusRecord>>,
+): Promise<PlanSummary> {
+  if (!summary.needs) {
+    return summary
+  }
+  const { dependsOn, dependencyIssues } = summary.needs
   const unreadable = dependencyIssues.map(
     (detail): PlanDependencyState => ({ dep: DEPENDS_ON_KEY, state: "unreadable", detail }),
   )
-  if (dependsOn.length === 0) {
-    return unreadable
-  }
-  let board: RollupBoard | undefined
-  if (shared.getRollupBoard !== undefined) {
-    board = await shared.getRollupBoard()
-  }
-  return [
+  const dependencies = [
     ...unreadable,
-    ...(await planDependencyStates(root, dependsOn, board, shared.statusRecords)),
+    ...(await planDependencyStates(root, dependsOn, board, statusRecords)),
   ]
+  if (isDeepStrictEqual(summary.plan.dependencies, dependencies)) {
+    return summary
+  }
+  const { dependencyBlockers: _, ...plan } = summary.plan
+  const dependencyBlockers = blockersOf(dependencies)
+  return {
+    ...summary,
+    plan: { ...plan, dependencies, ...(dependencyBlockers.length > 0 && { dependencyBlockers }) },
+  }
 }
 
 /**
@@ -197,9 +207,10 @@ async function priorSummary(root: string, slug: string, options: PlanReadOptions
   }
   if (
     options.live?.bandAt === undefined &&
-    (prior.dependencies ||
-      !options.summaryScan ||
-      !(await summaryUnchanged(planDirPath(root, slug), prior.files, options.summaryScan)))
+    !(
+      options.summaryScan &&
+      (await summaryUnchanged(planDirPath(root, slug), prior.plan.files, options.summaryScan))
+    )
   ) {
     return
   }
@@ -208,7 +219,7 @@ async function priorSummary(root: string, slug: string, options: PlanReadOptions
 
 async function readRun(root: string, slug: string, staged: boolean, options: PlanReadOptions) {
   const prior = await priorSummary(root, slug, options)
-  if (prior && !prior.checkpoint && options.history?.absent(slug)) {
+  if (prior && !prior.plan.checkpoint && options.history?.absent(slug)) {
     return { prior }
   }
   const { checkpoint, checkpointError } = await readPlanCheckpoint(
@@ -222,7 +233,7 @@ async function readRun(root: string, slug: string, staged: boolean, options: Pla
     observed = await observeRunState(root, slug, checkpoint, options.locks)
   }
   const execution = planExecution(observed?.state, checkpoint, checkpointError)
-  if (prior && prior.execution === execution && prior.checkpoint === checkpoint) {
+  if (prior && prior.plan.execution === execution && prior.plan.checkpoint === checkpoint) {
     return { prior }
   }
   return { checkpoint, checkpointError, observed, execution }
@@ -235,16 +246,14 @@ interface PlanReadOptions {
   checkpoints?: CheckpointPoll
   summaryScan?: ReturnType<typeof startSummaryScan>
   source?: { directory: string; branch: string; readyOid?: string; savedAt?: number }
-  getRollupBoard?: () => Promise<RollupBoard>
-  statusRecords?: Map<string, Promise<PlanStatusRecord>>
 }
 
-async function readPlan(
+async function readSummary(
   root: string,
   slug: string,
   staged: boolean,
-  options: PlanReadOptions = {},
-): Promise<DashboardPlan> {
+  options: PlanReadOptions,
+): Promise<PlanSummary> {
   const { source } = options
   const { prior, checkpoint, checkpointError, observed, execution } = await readRun(
     root,
@@ -266,18 +275,22 @@ async function readPlan(
   const statusFile = files.find((file) => file.path === PLAN_STATUS_DOCUMENT)
   const statusText = statusFile?.content ?? ""
   const scope = files.find((file) => file.path === PLAN_SCOPE_DOCUMENT)?.content ?? ""
-  const dependencies = await dependencyStatesOf(root, { staged, checkpoint }, scope, options)
-  const dependencyBlockers = blockersOf(dependencies)
+  let record: PlanStatusRecord | undefined
+  let status = "Draft — staged"
+  if (!staged) {
+    record = planStatusRecordOf(statusFile)
+    status = planStatusLabel(record)
+  }
   const { end, metrics } = runMetrics(checkpoint, execution)
   const tasks = packetTasks(files, { checkpoint, end, poolRunning: executionRunsTasks(execution) })
   let progress = statusField(statusText, "Progress")
   if (checkpoint && selection !== "summary") {
     progress = formatTaskCompletionCounts(taskCompletionCounts(tasks, checkpoint.tasks))
   }
-  return {
+  const plan: DashboardPlan = {
     slug,
     title: planTitleFromStatus(statusText, slug),
-    status: (staged && "Draft — staged") || planStatusLabel(planStatusRecordOf(statusFile)),
+    status,
     progress,
     outcome: statusField(statusText, "Outcome"),
     scope,
@@ -292,10 +305,19 @@ async function readPlan(
     ...(checkpointError && { checkpointError }),
     ...(observed?.lockError && { lockError: observed.lockError }),
     ...(readError && { readError }),
-    ...(dependencies.length > 0 && { dependencies }),
-    ...(dependencyBlockers.length > 0 && { dependencyBlockers }),
     execution,
   }
+  return { plan, record, needs: needsOf(scope, staged, checkpoint) }
+}
+
+async function readPlan(
+  root: string,
+  slug: string,
+  staged: boolean,
+  options: PlanReadOptions = {},
+): Promise<DashboardPlan> {
+  const summary = await readSummary(root, slug, staged, options)
+  return (await withDependencies(root, summary)).plan
 }
 
 function formatTaskCompletionCounts(progress: TaskCompletionCounts): string {
@@ -404,6 +426,35 @@ async function loadDashboardPlansIn(
   }
 }
 
+/** Reuse only readable statuses checked in this scan. Passive bands may carry older summaries. */
+async function resolveDependencies(
+  root: string,
+  summaries: PlanSummary[],
+  deferred?: Awaited<ReturnType<typeof bandScan>>,
+): Promise<PlanSummary[]> {
+  const current = (summary: PlanSummary) => deferred?.summary(summary.plan.slug) !== summary
+  if (!summaries.some((summary) => summary.needs && current(summary))) {
+    return summaries
+  }
+  const statusRecords = new Map<string, Promise<PlanStatusRecord>>()
+  for (const summary of summaries) {
+    const { record, plan } = summary
+    if (record && record.kind !== "absent" && record.kind !== "unreadable" && current(summary)) {
+      statusRecords.set(plan.slug, Promise.resolve(record))
+    }
+  }
+  let board: RollupBoard | undefined
+  if (summaries.some((summary) => summary.needs?.dependsOn.length && current(summary))) {
+    board = await readRollupBoard(root)
+  }
+  return mapBounded(summaries, PLAN_READ_LIMIT, (summary) => {
+    if (!current(summary)) {
+      return Promise.resolve(summary)
+    }
+    return withDependencies(root, summary, board, statusRecords)
+  })
+}
+
 async function scanPlans(
   root: string,
   repository?: string,
@@ -415,12 +466,6 @@ async function scanPlans(
     previous: poll.checkpoints,
     current: new Map(),
   }
-  let rollupBoard: Promise<RollupBoard> | undefined
-  const getRollupBoard = (): Promise<RollupBoard> => {
-    rollupBoard ??= readRollupBoard(root)
-    return rollupBoard
-  }
-  const statusRecords = new Map<string, Promise<PlanStatusRecord>>()
   const summaryScan = startSummaryScan()
   const locks = startLockScan()
   const [published, staged, planning, history] = await Promise.all([
@@ -432,30 +477,34 @@ async function scanPlans(
   const reads = [
     ...published.slugs.map(
       (slug) => () =>
-        readPlan(root, slug, false, {
+        readSummary(root, slug, false, {
           live,
           checkpoints,
           locks,
           history,
           summaryScan,
-          getRollupBoard,
-          statusRecords,
         }),
     ),
-    ...staged.slugs.map((slug) => () => readPlan(root, slug, true, { live, summaryScan })),
+    ...staged.slugs.map((slug) => () => readSummary(root, slug, true, { live, summaryScan })),
     ...planning.batches.flatMap((batch) =>
       batch.plans.map(
-        (plan) => () => readPlan(root, plan.slug, true, { live, summaryScan, source: batch }),
+        (plan) => () => readSummary(root, plan.slug, true, { live, summaryScan, source: batch }),
       ),
     ),
   ]
-  const plans = await mapBounded(reads, PLAN_READ_LIMIT, (read) => read())
+  const summaries = await mapBounded(reads, PLAN_READ_LIMIT, (read) => read())
+  let deferred: typeof history
+  if (live?.bandAt !== undefined) {
+    deferred = history
+  }
+  const refreshed = await resolveDependencies(root, summaries, deferred)
   locks.publish()
   summaryScan.publish()
   if (poll && checkpoints) {
     poll.checkpoints = checkpoints.current
-    poll.history = history?.finish(plans, live.taskDetails)
+    poll.history = history?.finish(refreshed, live.taskDetails)
   }
+  const plans = refreshed.map(({ plan }) => plan)
   return [...plans, ...published.invalid, ...staged.invalid, ...planning.invalid].sort(
     (left, right) =>
       compareCodeUnits(right.slug, left.slug) || Number(left.staged) - Number(right.staged),

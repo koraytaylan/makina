@@ -1,5 +1,5 @@
 import { expect, spyOn, test } from "bun:test"
-import { mkdir, readFile, utimes, writeFile } from "node:fs/promises"
+import { mkdir, readFile, rename, utimes, writeFile } from "node:fs/promises"
 import { dirname, join, sep } from "node:path"
 import { CHECKPOINT_FILE, factoryDir, slugDir } from "../src/checkpoint.ts"
 import { acquireLock } from "../src/checkpointLock.ts"
@@ -10,6 +10,7 @@ import {
   loadDashboardPlansIn,
 } from "../src/dashboard.ts"
 import {
+  PLAN_ROLLUP_RECORD,
   PLAN_SCOPE_DOCUMENT,
   PLAN_STATUS_DOCUMENT,
   planDirPath,
@@ -19,6 +20,7 @@ import {
 } from "../src/planPaths.ts"
 import { withDashboardState } from "./dashboardFixtures.ts"
 import { scratchDirectories } from "./execution.ts"
+import { board } from "./statusHarness.ts"
 
 const scratch = scratchDirectories("makina-band-history-")
 const SLUG = "0001-old"
@@ -133,6 +135,75 @@ test("interactive polls recompute completed plans' dependencies even when their 
     expect((await refresh())[0]?.dependencies?.[0]?.state).toBe("missing")
     await publish(root, "0002-base", "todo")
     expect((await refresh())[1]?.dependencies?.[0]?.state).toBe("waiting")
+  }))
+
+test.each(["interactive", "schedule"])(
+  "%s polls reuse completed dependencies and recheck their status, roll-up and directory",
+  (mode) =>
+    withDashboardState(scratch, "dependency-history", async ({ root }) => {
+      const poll: DashboardPlanPoll = {}
+      const refresh = () => {
+        if (mode === "schedule") {
+          return loadDashboardPlans(root, "schedule", poll)
+        }
+        return loadDashboardPlansIn(root, root, { poll })
+      }
+      await publish(root, SLUG, "completed")
+      await publish(root, "0002-next", "completed", `---\ndepends_on: [${SLUG}]\n---\n`)
+      const row = (status: string) =>
+        board(
+          root,
+          `| 0001 | Old | ${status} | 1/1 | ok | [status](${SLUG}/${PLAN_STATUS_DOCUMENT}) |`,
+        )
+      await row("✅ Complete")
+      const [first, base] = await refresh()
+      expect(first?.dependencies).toEqual([{ dep: SLUG, state: "complete" }])
+      const fs = await import("node:fs/promises")
+      const opens = spyOn(fs, "open")
+      try {
+        const [next, old] = await refresh()
+        expect(next).toBe(first)
+        expect(old).toBe(base)
+        const paths = opens.mock.calls.map(([path]) => String(path))
+        expect(paths.filter((path) => path.startsWith(plansDirPath(root) + sep))).toEqual([
+          join(root, PLAN_ROLLUP_RECORD),
+        ])
+      } finally {
+        opens.mockRestore()
+      }
+      await row("Todo")
+      const [blocked] = await refresh()
+      expect(blocked?.dependencyBlockers).toEqual([
+        `${SLUG} is unaligned: ${PLAN_STATUS_DOCUMENT} says 'completed' but the roll-up row status 'Todo'`,
+      ])
+      expect(first?.dependencyBlockers).toBeUndefined()
+      await row("✅ Complete")
+      expect((await refresh())[0]?.dependencyBlockers).toBeUndefined()
+      await publish(root, SLUG, "todo")
+      expect((await refresh())[0]?.dependencyBlockers).toEqual([
+        `${SLUG} is unaligned: ${PLAN_STATUS_DOCUMENT} says 'todo' but the roll-up row status '✅ Complete' reads as 'completed'`,
+      ])
+      await rename(planDirPath(root, SLUG), join(root, "moved"))
+      expect((await refresh())[0]?.dependencies?.[0]?.state).toBe("missing")
+    }),
+)
+
+test("a passive band judges new dependencies without relying on deferred statuses", () =>
+  withDashboardState(scratch, "band-dependencies", async ({ root }) => {
+    const poll: DashboardPlanPoll = {}
+    const band = (bandAt: number) => loadDashboardPlansIn(root, root, { poll, bandAt })
+    await publish(root, SLUG, "completed")
+    await board(
+      root,
+      `| 0001 | Old | ✅ Complete | 1/1 | ok | [status](${SLUG}/${PLAN_STATUS_DOCUMENT}) |`,
+    )
+    const [first] = await band(0)
+    await publish(root, SLUG, "todo")
+    await publish(root, "0002-next", "todo", `---\ndepends_on: [${SLUG}]\n---\n`)
+    const [added, deferred] = await band(1)
+    expect(deferred).toBe(first)
+    expect(added?.dependencies?.[0]?.state).toBe("waiting")
+    expect(added?.dependencyBlockers?.[0]).toContain(`${PLAN_STATUS_DOCUMENT} says 'todo'`)
   }))
 
 test("band polls reuse only completed history, reconcile it periodically and bypass it on full reads", () =>

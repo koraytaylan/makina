@@ -757,7 +757,9 @@ packets for proposals, unfinished runs and open task tabs. A refresh reports
 read errors for the documents it uses. Open the full plan to see its remaining
 documents and any errors reading them.
 The OpenCode sidebar and Claude Code pane recheck both summary files
-before reusing a completed plan. One directory listing identifies plans
+before reusing a completed plan. They and the scheduler reuse parsed
+dependencies while checking the current roll-up, dependency directories
+and status records on each refresh. One directory listing identifies plans
 with no local run state. New state triggers a fresh check on that refresh.
 The OpenCode footer and Claude Code progress band can reuse completed plan
 summaries for up to 30 seconds. They still check for new plans and run state

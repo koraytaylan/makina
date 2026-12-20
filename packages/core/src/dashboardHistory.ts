@@ -8,13 +8,22 @@ import {
 } from "./dashboardFiles.ts"
 import type { DashboardFile, DashboardPlan } from "./dashboardTypes.ts"
 import { unlessMissing } from "./fsPath.ts"
+import type { PlanDocument } from "./planDocument.ts"
 import { PLAN_SCOPE_DOCUMENT, PLAN_STATUS_DOCUMENT } from "./planPaths.ts"
+import type { PlanStatusRecord } from "./status.ts"
+
+/** Keep the parsed inputs with the row so a new scan can judge dependencies without parsing either document again. */
+interface PlanSummary {
+  readonly plan: DashboardPlan
+  readonly record?: PlanStatusRecord
+  readonly needs?: Pick<PlanDocument, "dependsOn" | "dependencyIssues">
+}
 
 /** Interactive views and schedulers verify both documents on every hit. Only passive bands may defer that read. */
 interface BandHistory {
   readonly root: string
   readonly since: number
-  readonly plans: ReadonlyMap<string, DashboardPlan>
+  readonly plans: ReadonlyMap<string, PlanSummary>
 }
 
 const RECONCILE_MS = 30_000
@@ -46,9 +55,10 @@ async function bandScan(root: string, now?: number, previous?: BandHistory) {
   return {
     summary: (slug: string) => prior?.plans.get(slug),
     absent: (slug: string) => names !== undefined && !names.has(slug),
-    finish: (plans: readonly DashboardPlan[], taskDetails?: ReadonlySet<string>): BandHistory => {
-      const kept = new Map<string, DashboardPlan>()
-      for (const plan of plans) {
+    finish: (summaries: readonly PlanSummary[], taskDetails?: ReadonlySet<string>): BandHistory => {
+      const kept = new Map<string, PlanSummary>()
+      for (const summary of summaries) {
+        const { plan } = summary
         if (kept.size >= MAX_CACHED_DOCUMENTS) {
           break
         }
@@ -57,7 +67,7 @@ async function bandScan(root: string, now?: number, previous?: BandHistory) {
           (plan.execution === "complete" ||
             (plan.execution === "not started" && plan.status === "completed"))
         ) {
-          kept.set(plan.slug, plan)
+          kept.set(plan.slug, summary)
         }
       }
       return { root, since: prior?.since ?? now, plans: kept }
@@ -89,5 +99,5 @@ async function summaryUnchanged(
   return matches.every(Boolean)
 }
 
-export type { BandHistory }
+export type { BandHistory, PlanSummary }
 export { bandScan, summaryUnchanged }
