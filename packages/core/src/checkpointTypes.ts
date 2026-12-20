@@ -260,6 +260,8 @@ export interface Checkpoint {
    * final plan gate's, so an automatic repair starts from the diagnostics instead of a gate's name.
    */
   failureEvidence?: string
+  /** The final gates' repair identity before their output was shortened for display. */
+  finalGateFingerprint?: string
   /**
    * Corrections of failing final plan gates this run has spent, kept across resumes; a repair
    * gives the budget back.

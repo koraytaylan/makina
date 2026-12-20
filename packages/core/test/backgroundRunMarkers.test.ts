@@ -16,9 +16,9 @@ import {
 import { slugDir } from "../src/checkpoint.ts"
 import { XDG_STATE_HOME_KEY } from "../src/externalKeys.ts"
 import { PERMISSION_MODULUS, PRIVATE_DIRECTORY_MODE, PRIVATE_FILE_MODE } from "../src/fsPath.ts"
+import { blockerFingerprint } from "../src/gateFingerprint.ts"
 import { retainRefusedMarker } from "../src/pluginResumeState.ts"
 import {
-  blockerFingerprint,
   freshBudget,
   MAX_JUDGED_SELF_REPAIRS,
   MAX_NEW_BLOCKER_REFILLS,

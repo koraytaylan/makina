@@ -5,6 +5,7 @@
  * failure a deterministic command corrects.
  */
 import { failAfterCleanup } from "./dispose.ts"
+import { combinedBlockerFingerprint } from "./gateFingerprint.ts"
 import { commandOptions, type SweepReporter, sweepReporter } from "./gateProgress.ts"
 import { type GateResult, type GateRunOptions, gateCommandFailed } from "./gateResult.ts"
 import { runGate } from "./gateRun.ts"
@@ -42,6 +43,7 @@ interface FixingSweepOptions extends GateRunOptions {
 /** A fix the host refused: why, and whether the fix itself broke a host boundary. */
 interface FixRefusal {
   reason: string
+  repairFingerprint?: string
   violation?: true
 }
 
@@ -79,7 +81,10 @@ async function applyFix(
     }
   }
   if (!result.passed) {
-    return { reason: `The approved fix of gate '${gate.name}' failed:\n${result.output}` }
+    return {
+      reason: `The approved fix of gate '${gate.name}' failed:\n${result.output}`,
+      repairFingerprint: result.repairFingerprint,
+    }
   }
   return undefined
 }
@@ -122,6 +127,10 @@ function refusedFix(results: GateResult[], index: number, refusal: FixRefusal): 
       ...result,
       passed: false,
       fixRefused: true as const,
+      repairFingerprint: combinedBlockerFingerprint([
+        result,
+        { output: refusal.reason, repairFingerprint: refusal.repairFingerprint },
+      ]),
       output: `${result.output}\n${refusal.reason}`,
       ...(refusal.violation && { violation: true }),
     }

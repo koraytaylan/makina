@@ -2,7 +2,12 @@ import { expect, test } from "bun:test"
 import { chmod, rm, writeFile } from "node:fs/promises"
 import { join } from "node:path"
 import { MAKINA_PROOF_EPOCH_KEY } from "../src/externalKeys.ts"
-import { failedExecution, failureFingerprint, type GateExecution } from "../src/gateFingerprint.ts"
+import {
+  blockerFingerprint,
+  failedExecution,
+  failureFingerprint,
+  type GateExecution,
+} from "../src/gateFingerprint.ts"
 import { runGates } from "../src/gates.ts"
 import { gitOk } from "../src/git.ts"
 import type { Gate } from "../src/types.ts"
@@ -165,6 +170,7 @@ test("failedExecution appends violations to output and identity basis alike", ()
       timedOut: false,
       violation: true,
       fingerprint: failureFingerprint(basis),
+      repairFingerprint: blockerFingerprint(basis),
     },
     basis,
   })

@@ -13,6 +13,7 @@ import {
   isPlainRecord,
 } from "./record.ts"
 import { validVerificationTotals } from "./runTiming.ts"
+import { DIGEST_PATTERN } from "./sha256.ts"
 import { validTokenStages, validTokenTotals } from "./tokenUsage.ts"
 import { isImplementationRole, SEVERITIES } from "./types.ts"
 
@@ -124,6 +125,9 @@ function validCheckpoint(value: unknown, slug: string): value is Checkpoint {
     isOptionalString(record.stopReason) &&
     isOptionalString(record.failureReason) &&
     isOptionalString(record.failureEvidence) &&
+    (record.finalGateFingerprint === undefined ||
+      (typeof record.finalGateFingerprint === "string" &&
+        DIGEST_PATTERN.test(record.finalGateFingerprint))) &&
     (record.fatalHostFault === undefined || record.fatalHostFault === true) &&
     optionalTokens(record.integrationTokens) &&
     optionalTokenStages(record.integrationTokenStages) &&

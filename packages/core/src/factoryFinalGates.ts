@@ -7,6 +7,7 @@ import { excerpt } from "./excerpt.ts"
 import { repairFactoryPlanRecord } from "./factoryContext.ts"
 import { gateMilestones } from "./factoryReporters.ts"
 import type { FactoryDeps, IntegrationOutcome } from "./factoryTypes.ts"
+import { combinedBlockerFingerprint } from "./gateFingerprint.ts"
 import { shortOid } from "./git.ts"
 import { branchHead, revParse } from "./gitRepository.ts"
 import {
@@ -148,7 +149,8 @@ const MAX_QUOTED_GATE_FAILURES = 3
  * The failed sweep's outcome: every failing gate named in `detail`, and the bounded
  * output of the first few in `evidence`, so a repair starts from the gates' own
  * diagnostics instead of rerunning them. A sweep a violation ended says how far it got, and a
- * sweep whose in-run correction was discarded says why.
+ * sweep whose in-run correction was discarded says why. Only the failed gates identify
+ * the blocker, so the correction's wording cannot buy more attempts.
  */
 function finalGateFailure(
   sweep: FailedSweep,
@@ -172,7 +174,11 @@ function finalGateFailure(
   if (uncorrected !== undefined) {
     quoted.push(`The host's in-run correction did not stand: ${uncorrected}`)
   }
-  return { ok: false, detail, evidence: quoted.join("\n\n") }
+  const finalGateFingerprint = combinedBlockerFingerprint([
+    { output: detail },
+    ...failures.map(({ result }) => result),
+  ])
+  return { ok: false, detail, evidence: quoted.join("\n\n"), finalGateFingerprint }
 }
 
 export { runFinalGates }

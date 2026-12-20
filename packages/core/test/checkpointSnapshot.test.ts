@@ -150,17 +150,26 @@ test("gate corrections survive a snapshot round trip", async () => {
 
 test.each([
   [
+    "a malformed final gate fingerprint",
+    (checkpoint: Checkpoint) => {
+      checkpoint.finalGateFingerprint = "not a digest"
+    },
+  ],
+  [
     "a negative gate correction count",
     (checkpoint: Checkpoint) => {
       taskState(checkpoint, "a").gateCorrections = -1
     },
   ],
-])("%s is refused", async (_label, corrupt) => {
+])("%s is refused without changing the saved run", async (_label, corrupt) => {
   root = await scratch()
   const checkpoint = baseCheckpoint(root)
   corrupt(checkpoint)
   await saveCheckpoint(root, checkpoint)
+  const file = Bun.file(join(slugDir(root, checkpoint.slug), CHECKPOINT_FILE))
+  const saved = await file.text()
   await expect(loadCheckpoint(root, "0001-a")).rejects.toThrow("invalid factory checkpoint")
+  expect(await file.text()).toBe(saved)
 })
 
 test("every declared phase and task stage loads back from a saved checkpoint", async () => {

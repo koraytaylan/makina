@@ -1,16 +1,27 @@
 import { expect, spyOn, test } from "bun:test"
+import { writeFile } from "node:fs/promises"
+import { join } from "node:path"
 import { loadCheckpoint } from "@makina/core/checkpoint.ts"
+import { buildDirectory, SCRATCH_PREFIX, shellQuote } from "@makina/core/execution.ts"
 import { failureBlocker } from "@makina/core/factoryStop.ts"
 import { runGates } from "@makina/core/gates.ts"
 import { noop } from "@makina/core/noop.ts"
 import { architectTaskChecks } from "@makina/core/planChecks.ts"
+import {
+  freshBudget,
+  MAX_JUDGED_SELF_REPAIRS,
+  refillOnProgress,
+  runBlockerFingerprint,
+} from "@makina/core/selfRepair.ts"
 import { failedReport } from "@makina/core/test/developerReport.ts"
 import { sh } from "@makina/core/test/execution.ts"
+import { required } from "@makina/core/test/required.ts"
 import {
   FACTORY_TEST_TIMEOUT_MS,
   HOURS_LONG_PROOF_MS,
   IMPLEMENTING_ARCHITECT_RULES,
   registerFactoryE2eHooks,
+  roots,
 } from "./factoryE2eFixtures.ts"
 import { type Harness, harness } from "./factoryE2eHarness.ts"
 import { ACCEPT, checkoutOf, DEVELOP, devWork, verdictReply } from "./factoryE2eScripts.ts"
@@ -96,6 +107,45 @@ test(
       expect(prompt).toContain("The plan's repo-wide gates ('heavy'")
       expect(prompt).toContain("is never a finding against this task")
     }
+  },
+  FACTORY_TEST_TIMEOUT_MS,
+)
+
+test(
+  "a final gate keeps the same repair budget across scratch paths and line numbers until a different diagnostic appears",
+  async () => {
+    const h = await harness("final-gate-scratch", "true", { develop: DEVELOP, review: ACCEPT })
+    h.config.planGateSeconds = 0
+    h.config.gateCorrections = 0
+    const diagnostic = `${h.root}.diagnostic`
+    roots.push(diagnostic)
+    h.config.gates.push({
+      name: "suite",
+      command: `printf '%s/' "$TMPDIR"; cat ${shellQuote(diagnostic)}; exit 1`,
+    })
+    const budget = freshBudget()
+    const fail = async (message: string) => {
+      await writeFile(diagnostic, message)
+      const report = await h.run()
+      expect(report).toContain("final plan gate suite failed")
+      const checkpoint = required(await loadCheckpoint(h.root, h.plan.slug), "failed run")
+      const blocker = required(failureBlocker(checkpoint), "repair blocker")
+      expect(blocker).toContain(
+        join(buildDirectory(checkpoint.integrationWorktree), SCRATCH_PREFIX),
+      )
+      expect(blocker).toContain(message)
+      expect(blocker).toContain("Second attempt")
+      refillOnProgress(budget, 0, runBlockerFingerprint(checkpoint, blocker))
+      return blocker
+    }
+    const first = await fail("lint.ts:12")
+    budget.judged = MAX_JUDGED_SELF_REPAIRS
+    expect(await fail("lint.ts:81")).not.toBe(first)
+    expect(budget.judged).toBe(MAX_JUDGED_SELF_REPAIRS)
+    expect(budget.sameBlockerRuns).toBe(2)
+    await fail("tests.ts:81")
+    expect(budget.judged).toBe(0)
+    expect(budget.newBlockerRefills).toBe(1)
   },
   FACTORY_TEST_TIMEOUT_MS,
 )

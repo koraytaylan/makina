@@ -1,9 +1,9 @@
 import { expect, test } from "bun:test"
+import { blockerFingerprint } from "../src/gateFingerprint.ts"
 import { PLAN_AUTHORIZATION_RECORD } from "../src/planPaths.ts"
 import { formatDuration } from "../src/progress.ts"
 import { RepairNeedsAnswersError } from "../src/repairNeedsAnswersError.ts"
 import {
-  blockerFingerprint,
   freshBudget,
   isFatalRunFault,
   isRoleDeliveryFailure,

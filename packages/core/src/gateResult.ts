@@ -15,6 +15,8 @@ interface GateResult {
   passed: boolean
   output: string
   fingerprint?: string
+  /** Automatic repair also masks counts, line numbers and object ids. */
+  repairFingerprint?: string
   timedOut?: boolean
   /** The host or a signal ended the process, or it never started. */
   terminated?: boolean

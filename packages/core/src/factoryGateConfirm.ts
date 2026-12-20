@@ -3,6 +3,7 @@ import type { CardGateRows } from "./cardGateAgents.ts"
 import { type CheckoutState, checkoutState, sameCheckout } from "./checkoutSnapshot.ts"
 import { gateMilestones } from "./factoryReporters.ts"
 import type { FactoryDeps } from "./factoryTypes.ts"
+import { combinedBlockerFingerprint } from "./gateFingerprint.ts"
 import { verifySweepInputs } from "./gateGuard.ts"
 import { type GateResult, gateCommandFailed } from "./gateResult.ts"
 import { runGates } from "./gates.ts"
@@ -45,6 +46,15 @@ The host did not run this gate a second time: it ran longer than the ${formatDur
     }
     return [{ gate, index, result }]
   })
+}
+
+/** Both attempts reach the report, with their normalized diagnostics kept for automatic repair. */
+function confirmationResult(result: GateResult, again: GateResult): GateResult {
+  return {
+    ...again,
+    ...(!again.passed && { repairFingerprint: combinedBlockerFingerprint([result, again]) }),
+    output: `${result.output}\nSecond attempt\n${again.output}\n${confirmationNote(again)}`,
+  }
 }
 
 /**
@@ -120,10 +130,7 @@ async function confirmFailures(
       )
       unstable.push(gate.name)
     }
-    confirmed[index] = {
-      ...again,
-      output: `${result.output}\nSecond attempt\n${again.output}\n${confirmationNote(again)}`,
-    }
+    confirmed[index] = confirmationResult(result, again)
   }
   await verifySweepInputs(gates, confirmed, integrationWorktree, {
     signal: deps.signal,

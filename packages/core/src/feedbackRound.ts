@@ -68,6 +68,7 @@ async function saveActive(deps: FactoryDeps, checkpoint: ReviewCheckpoint): Prom
   checkpoint.stopReason = undefined
   checkpoint.failureReason = undefined
   checkpoint.failureEvidence = undefined
+  checkpoint.finalGateFingerprint = undefined
   await saveCheckpoint(deps.root, checkpoint)
 }
 

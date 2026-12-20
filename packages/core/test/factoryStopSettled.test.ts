@@ -57,9 +57,9 @@ for (const phase of ["review", "landed"] as const) {
 
   test(`a failure of the run leaves a ${phase} checkpoint and its delivery record as they were`, async () => {
     const run = await settledRun(phase)
-    expect(await persistFailure(run.deps, run.checkpoint, "push failed", "output")).toBe(
-      "push failed",
-    )
+    expect(
+      await persistFailure(run.deps, run.checkpoint, "push failed", { evidence: "output" }),
+    ).toBe("push failed")
     expect([run.checkpoint.phase, run.checkpoint.failureReason, run.checkpoint.delivery]).toEqual([
       phase,
       undefined,

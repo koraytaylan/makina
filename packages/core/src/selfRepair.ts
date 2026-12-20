@@ -14,6 +14,7 @@ import { compareCodeUnits } from "./compare.ts"
 import { countOf } from "./countText.ts"
 import { errorMessage } from "./errorMessage.ts"
 import { excerpt, MAX_ROLE_SUMMARY_CHARACTERS } from "./excerpt.ts"
+import { blockerFingerprint } from "./gateFingerprint.ts"
 import { PLAN_AUTHORIZATION_RECORD } from "./planPaths.ts"
 import { formatDuration } from "./progress.ts"
 import { isNonNegativeSafeInteger, isPlainRecord, isPositiveSafeInteger } from "./record.ts"
@@ -398,20 +399,6 @@ export function isSelfRepairBudget(value: unknown): value is SelfRepairBudget {
 }
 
 /**
- * A blocker's identity across reruns: every run of hex digits that holds a decimal digit (a count,
- * a duration, a line number, an object id) is masked and whitespace collapsed, so the same failure
- * on the same tree matches itself while a failure that moved on to other errors does not.
- */
-export function blockerFingerprint(blocker: string): string {
-  return sha256Hex(
-    blocker
-      .replace(/[0-9a-f]*\d[0-9a-f]*/giu, "#")
-      .replace(/\s+/gu, " ")
-      .trim(),
-  )
-}
-
-/**
  * Refill the budget when the repairs are getting somewhere: the failed run left
  * fewer unfinished tasks than any failure before it, or it failed on a blocker
  * no earlier failure of this run showed. A gate that checks in layers (format,
@@ -456,11 +443,11 @@ export function refillOnProgress(
 /**
  * The identity of the blocker a failed run stopped on. When every failed task recorded the work
  * and approved contract it failed on, that is the identity: a repair that changed neither left the
- * same blocker, however the roles worded the failure this time. Any other failure, such as a
- * failing plan gate, is identified by its text ({@link blockerFingerprint}).
+ * same blocker, however the roles worded the failure this time. Final gates use their own saved
+ * identity. Other failures and older checkpoints fall back to the blocker's text.
  */
 export function runBlockerFingerprint(
-  checkpoint: Pick<Checkpoint, "tasks"> | undefined,
+  checkpoint: Pick<Checkpoint, "tasks" | "finalGateFingerprint"> | undefined,
   blocker: string,
 ): string {
   const failed = Object.entries(checkpoint?.tasks ?? {}).filter(
@@ -470,7 +457,7 @@ export function runBlockerFingerprint(
     ([id, { failedWork }]) => (failedWork && [`${id}\0${failedWork}`]) || [],
   )
   if (works.length === 0 || works.length < failed.length) {
-    return blockerFingerprint(blocker)
+    return checkpoint?.finalGateFingerprint ?? blockerFingerprint(blocker)
   }
   return sha256Hex(works.sort(compareCodeUnits).join("\0"))
 }

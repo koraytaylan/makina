@@ -1004,7 +1004,12 @@ fewer unfinished tasks than any earlier failure of the run left: a task a repair
 added and the run then landed does not count, so a final plan gate that fails
 again after each repair is repaired at most three times, never in a circle.
 A failure on a blocker no earlier failure of the run showed also refills the
-budget, at most six times. A failed task's blocker is the task with the tree
+budget, at most six times. For final gates, the host compares the failing
+checks across both attempts. Changes to command scratch directories, timing
+diagnostics, counts, line numbers or object IDs alone do not refill the budget.
+The repair architect still sees the original bounded output. Older checkpoints
+use the saved failure text until the next failed sweep.
+A failed task's blocker is the task with the tree
 and approved contract it failed on, not the wording of its failure: a repair
 that changes neither leaves the same blocker and spends the budget, and a
 retry of that task is refused once the same work under the same contract has

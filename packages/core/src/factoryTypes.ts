@@ -200,7 +200,7 @@ interface TaskRunContext {
  */
 type IntegrationOutcome =
   | { ok: true; plan: Plan; head: string; gates: Gate[] }
-  | { ok: false; detail: string; evidence: string }
+  | { ok: false; detail: string; evidence: string; finalGateFingerprint?: string }
 
 /** The accepted branch of {@link IntegrationOutcome} that completion records and landing consume. */
 type IntegrationAcceptance = Extract<IntegrationOutcome, { ok: true }>

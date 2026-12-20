@@ -2,7 +2,7 @@ import { saveCheckpoint } from "./checkpoint.ts"
 import { isStopRequestReason, stopRequested, stopRequestReasonSync } from "./checkpointStop.ts"
 import type { Checkpoint } from "./checkpointTypes.ts"
 import { errorMessage } from "./errorMessage.ts"
-import type { FactoryDeps } from "./factoryTypes.ts"
+import type { FactoryDeps, IntegrationOutcome } from "./factoryTypes.ts"
 import { parentAbortCause } from "./runControl.ts"
 import { SessionInterruptedError } from "./sessionInterruptedError.ts"
 import { SessionTurnError } from "./sessionTurnError.ts"
@@ -80,7 +80,7 @@ async function persistStop(
 }
 
 /**
- * Persist a failed run: record `cause` as the checkpoint's failure reason in the
+ * Persist a failed run: record its cause as the checkpoint's failure reason in the
  * failed phase, with the failing checks' own output as its evidence when there is
  * any, then save, and return that cause for the caller's report. A run in review or landed keeps
  * its phase and record.
@@ -89,14 +89,15 @@ async function persistFailure(
   deps: FactoryDeps,
   checkpoint: Checkpoint,
   cause: string,
-  evidence?: string,
+  gate?: Pick<Extract<IntegrationOutcome, { ok: false }>, "evidence" | "finalGateFingerprint">,
 ): Promise<string> {
   if (keepsSettledPhase(deps, checkpoint, `failure (${cause})`)) {
     return cause
   }
   checkpoint.phase = "failed"
   checkpoint.failureReason = cause
-  checkpoint.failureEvidence = evidence || undefined
+  checkpoint.failureEvidence = gate?.evidence || undefined
+  checkpoint.finalGateFingerprint = gate?.finalGateFingerprint
   await saveCheckpoint(deps.root, checkpoint)
   return cause
 }

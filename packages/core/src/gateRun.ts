@@ -1,4 +1,4 @@
-import { failureFingerprint, type GateExecution } from "./gateFingerprint.ts"
+import { failureFingerprints, type GateExecution } from "./gateFingerprint.ts"
 import { byteBounded, type GateWaitDeadline, headAndTailLines } from "./gateResult.ts"
 import { gateSlot } from "./gateSlots.ts"
 import { journalEvent } from "./journal.ts"
@@ -59,7 +59,7 @@ async function runGate(
     const evidence = {
       passed,
       output: [header, detail].filter(Boolean).join("\n"),
-      ...(!passed && { fingerprint: failureFingerprint(basis) }),
+      ...(!passed && failureFingerprints(basis)),
       timedOut: result.timedOut,
       terminated: result.terminated,
       durationMs: Date.now() - started,
