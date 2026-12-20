@@ -2,6 +2,7 @@ import { afterEach, expect, mock, spyOn, test } from "bun:test"
 import { mkdir, rm, writeFile } from "node:fs/promises"
 import { dirname, join } from "node:path"
 import { loadDashboardPlans } from "../src/dashboard.ts"
+import { readPendingPlanningRecords } from "../src/dashboardPlanning.ts"
 import { UNEXPECTED_FAILURE_CAUSE } from "../src/errorMessage.ts"
 import { gitOk } from "../src/git.ts"
 import { createPlanningBranch } from "../src/planningBranch.ts"
@@ -107,6 +108,33 @@ test("isolates invalid planning records and never probes Git for approved batche
     }
     expect(plans[2]).toMatchObject({ planningBranch: batch.branch, execution: "not started" })
     expect(probe.mock.calls.map(([, branch]) => branch)).toEqual([batch.branch])
+  }))
+
+test("another project's planning history costs no Git listings until a linked checkout appears", () =>
+  withDashboardState(scratch, "idle", async ({ root, stateBase }) => {
+    await initTestRepository(root)
+    await gitOk(root, ["commit", "--allow-empty", "-qm", "test: seed"])
+    await mkdir(planningDirectory(join(stateBase, "unrelated")), { recursive: true })
+    const listing = spyOn(gitWorktreeModule, "listWorktrees")
+    await Promise.all([loadDashboardPlans(root), loadDashboardPlans(root)])
+    await loadDashboardPlans(root)
+    expect(listing).not.toHaveBeenCalled()
+    const linked = join(stateBase, "linked")
+    await gitOk(root, ["worktree", "add", "-q", "-b", "feature", linked])
+    await mkdir(planningDirectory(linked), { recursive: true })
+    await writeFile(join(planningDirectory(linked), "broken.json"), "{")
+    const [plans, concurrent] = await Promise.all([
+      readPendingPlanningRecords(root),
+      readPendingPlanningRecords(root),
+    ])
+    expect(plans.invalid).toMatchObject([{ invalidRecord: true }])
+    expect(concurrent).toEqual(plans)
+    expect(listing).toHaveBeenCalledTimes(1)
+    expect(listing).toHaveBeenCalledWith(root)
+    await gitOk(root, ["worktree", "remove", linked])
+    listing.mockClear()
+    expect(await loadDashboardPlans(root)).toEqual([])
+    expect(listing).not.toHaveBeenCalled()
   }))
 
 test("shows pending batches from every checkout key, including legacy linked-checkout records", () =>

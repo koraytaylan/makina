@@ -12,11 +12,12 @@ import type { DashboardPlan } from "./dashboardTypes.ts"
 import { errorMessage } from "./errorMessage.ts"
 import { isMissingFileError } from "./fsPath.ts"
 import { branchExists, existingBranches, tryRepositoryRoot } from "./gitRepository.ts"
-import { type BoundedCacheScan, boundedCacheScan } from "./hostRegistry.ts"
+import { type BoundedCacheScan, boundedCacheScan, reloadSafeRegistry } from "./hostRegistry.ts"
 import {
   PLANNING_RECORD_EXTENSION,
   type PlanningRecordBase,
   planningDirectory,
+  planningHome,
   planningRecordBases,
   readPlanningRecord,
 } from "./planningRecords.ts"
@@ -96,6 +97,29 @@ function mergeInvalidRecordPlans(plans: readonly DashboardPlan[]): DashboardPlan
   })
 }
 
+/** Only overlapping display reads share discovery. Admission always reads its own registrations. */
+async function sharedDisplayBases(
+  root: string,
+  repository?: string,
+): Promise<PlanningRecordBase[]> {
+  const pending = reloadSafeRegistry(
+    "dashboard.planningBases",
+    () => new Map<string, Promise<PlanningRecordBase[]>>(),
+  )
+  const key = JSON.stringify([planningHome(), root, repository])
+  const existing = pending.get(key)
+  if (existing) {
+    return existing
+  }
+  const bases = planningRecordBases(root, repository)
+  pending.set(key, bases)
+  try {
+    return await bases
+  } finally {
+    pending.delete(key)
+  }
+}
+
 /**
  * The planning directories to display. A non-repository root still shows the
  * records under its own checkout key. When a repository's checkouts cannot be
@@ -107,7 +131,7 @@ async function displayPlanningRecordBases(
   repository?: string,
 ): Promise<{ bases: PlanningRecordBase[]; invalid: DashboardPlan[] }> {
   try {
-    return { bases: await planningRecordBases(root, repository), invalid: [] }
+    return { bases: await sharedDisplayBases(root, repository), invalid: [] }
   } catch (error) {
     const own = { base: planningDirectory(root), repository: root }
     if ((await tryRepositoryRoot(root).catch(() => undefined)) === undefined) {
