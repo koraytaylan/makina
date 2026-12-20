@@ -2415,14 +2415,17 @@ Matching includes hidden and ignored files; additions, deletions, contents,
 permissions, command, deadline, host environment, and checkout identity affect reuse, and symlink
 inputs are refused because their targets may escape the declared closure.
 The environment key includes host session variables visible to the command and
-the merged login-shell `PATH`. Makina also checks Bash and programs it can
-identify from plain command words in checks and setup. It compares resolved
-paths, device and inode numbers, mode, size and modification and change
-times. It does not read executable contents. Makina's fresh scratch
-directory does not prevent reuse.
+the merged login-shell `PATH`. Makina also checks Bash and programs named in
+checks and setup, including quoted names and commands inside shell conditions,
+branches, loops and groups. It compares resolved paths, device and inode
+numbers, mode, size and modification and change times. It does not read
+executable contents. Makina's fresh scratch directory does not prevent reuse.
 
-A wrapper's dependencies, dynamically selected programs, changes to `PATH`
-inside a command and edits that preserve all checked metadata can escape
+When Makina cannot identify a program, for example when a variable supplies
+its name or a command runs through `sh -c`, it skips reuse for that gate and
+for readiness proofs that include it. It runs such setup commands separately
+for each gate. A wrapper's dependencies, changes to `PATH` inside a script
+and edits that preserve all checked metadata can escape
 detection. To force fresh gate and readiness proofs after such a change,
 start the host with a new value for an inherited variable, for example
 `MAKINA_PROOF_EPOCH=2026-12-20-a opencode`. Keep that value for later reuse.

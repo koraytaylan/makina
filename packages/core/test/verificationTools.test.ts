@@ -13,11 +13,18 @@ afterEach(() => removeFixtures(gatesDirectories.splice(0)))
 
 const PROOF_TOOL = "makina-test-gate-tool"
 
-test.each(["checkout", "declared", "setup"])(
-  "a checked %s proof reruns when the executable changes in place on an unchanged PATH",
-  async (scope) => {
+test.each([
+  ["checkout", PROOF_TOOL],
+  ["declared", PROOF_TOOL],
+  ["setup", PROOF_TOOL],
+  ["checkout", `if test -f input; then ${PROOF_TOOL}; fi`],
+  ["declared", `if false; then true; elif true; then { "${PROOF_TOOL}"; }; fi`],
+  ["setup", `for path in input; do (FLAG='two words' '${PROOF_TOOL}' "$path"); done`],
+])(
+  "a checked %s proof of %s reruns when the executable changes in place on an unchanged PATH",
+  async (scope, command) => {
     const root = await checkout()
-    const tool = { name: "tool", command: PROOF_TOOL }
+    const tool = { name: "tool", command }
     const gate: Gate = { ...tool }
     if (scope === "declared") {
       gate.inputs = ["input"]
@@ -38,6 +45,33 @@ test.each(["checkout", "declared", "setup"])(
     })
   },
 )
+
+test.each(["gate", "setup"])("a dynamically selected %s program prevents reuse", async (scope) => {
+  const root = await checkout()
+  const dynamic = { name: "dynamic", command: `tool=${PROOF_TOOL}; "$tool"` }
+  let gate: Gate = dynamic
+  if (scope === "setup") {
+    gate = { name: "check", command: "cat input", setup: [dynamic] }
+  }
+  await withProgramStub(PROOF_TOOL, "echo original", async (file) => {
+    const run = () => runGates([gate], root, noop, { rejectCheckoutChanges: true })
+    expect((await run())[0]?.passed).toBe(true)
+    expect((await run())[0]?.reused).toBeUndefined()
+    await writeFile(file, "#!/bin/sh\necho changed; exit 1\n")
+    const [failed] = await run()
+    expect(failed?.passed).toBe(false)
+    expect(failed?.output).toContain("changed")
+  })
+})
+
+test("two gates run indirect setup separately even within one sweep", async () => {
+  const root = await checkout()
+  const setup = [{ name: "prepare", command: "sh -c 'mkdir -p out && printf x >> out/runs'" }]
+  const gates = ["first", "second"].map((name) => ({ name, command: "cat out/runs", setup }))
+  const results = await runGates(gates, root, noop, { rejectCheckoutChanges: true })
+  expect(results.map((result) => result.passed)).toEqual([true, true])
+  expect(await readFile(join(root, "out", "runs"), "utf8")).toBe("xx")
+})
 
 test("a checked sweep rejects an earlier cached gate if a later command removes its program", async () => {
   const root = await checkout()

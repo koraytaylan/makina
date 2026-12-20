@@ -111,8 +111,12 @@ test("a failed readiness proof is never remembered", async () => {
   await expect(admit(root)).rejects.toThrow(refusal)
 })
 
-test("admission proves readiness again after an in-place tool change on the same PATH", async () => {
-  const { root } = await fixture(READINESS_TOOL)
+test.each([
+  READINESS_TOOL,
+  `if true; then "${READINESS_TOOL}"; fi`,
+  `tool=${READINESS_TOOL}; "$tool"`,
+])("admission proves %s again after an in-place tool change on the same PATH", async (command) => {
+  const { root } = await fixture(command)
   await withProgramStub(READINESS_TOOL, "exit 0", async (file) => {
     expect((await admit(root)).outcome.kind).toBe("ready")
     await writeFile(file, "#!/bin/sh\nexit 1\n")

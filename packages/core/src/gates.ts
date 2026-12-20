@@ -17,6 +17,7 @@ import { recordRunWork } from "./runTiming.ts"
 import { findSequentially } from "./sequential.ts"
 import { sha256Hex } from "./sha256.ts"
 import type { FileObserver } from "./snapshotMeasurements.ts"
+import { proofPrograms } from "./toolchainCommands.ts"
 import type { Gate } from "./types.ts"
 import { coordinatedPreparation, type PreparedProof } from "./verificationRegistry.ts"
 import { reusableProof, type VerifiedGateOptions, verifiedGate } from "./verifiedGate.ts"
@@ -114,11 +115,8 @@ async function runSetupCommands(
   readonly evidence: readonly string[]
   readonly snapshot?: string
 }> {
-  const {
-    preparation: { prepared },
-    signal,
-    reporter,
-  } = options
+  const { signal, reporter } = options
+  const { prepared } = options.preparation
   const evidence: string[] = []
   let snapshot: string | undefined
   if (options.readOnly) {
@@ -158,7 +156,9 @@ async function runSetupCommands(
       if (options.readOnly) {
         snapshot = after.checkout
       }
-      prepared.add(key)
+      if (proofPrograms([setup]).complete) {
+        prepared.add(key)
+      }
       evidence.push(execution.result.output)
     },
   )

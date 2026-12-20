@@ -1,15 +1,17 @@
 /** The commands a task's Done when names that no approved check runs, so no role could ever prove them. */
-import { ASSIGNMENT, COMMAND_PREFIXES, PREFIX_ARGUMENT } from "./toolchainCommands.ts"
+import {
+  ASSIGNMENT,
+  COMMAND_PREFIXES,
+  PREFIX_ARGUMENT,
+  SHELL_PROGRAM,
+  simpleCommands,
+  unquote,
+} from "./toolchainCommands.ts"
 import type { Gate, Plan, Task } from "./types.ts"
 
 /** An inline code span of a Done when, capturing its text. */
 const CODE_SPAN_PATTERN = /`(?<span>[^`\n]+)`/gu
-/** Plain shell words (including quoted parts), control operators and redirects with one target. */
-const SHELL_TOKEN =
-  /[ \t]+|#[^\n]*|(?<end>[|;&()\n])|(?<redirect>\d*(?:>>|[<>]&?)[ \t]*)?(?<word>(?:[^ \t\n|;&()<>"'\\`]|\\.|'[^']*'|"(?:[^"\\]|\\.)*")+)|(?<unsupported>.)/gu
-const QUOTED_WORD = /^(?:'(?<single>[^']*)'|"(?<double>[^"\\]*)")$/u
 const QUOTED_SUBSTITUTION = /^"\$\((?<body>[^()]*)\)"$/u
-const SHELL_PROGRAM = /^(?:\/bin\/)?(?:ba|da|z)?sh$/u
 const CARGO_OUTPUT = new Set(["-q", "--quiet", "--message-format=short"])
 /** A run of whitespace between the words of a command. */
 const WHITESPACE_RUN_PATTERN = /\s+/u
@@ -20,29 +22,6 @@ const MINIMUM_COMMAND_WORDS = 2
 
 /** The plan-level proofs and programs a task's Done when is read against. */
 type PlanProofContext = Pick<Plan, "checks" | "setupChecks" | "toolchains">
-
-/** Keep quoted text in its own argument. A redirect consumes its target, never the following flags. */
-function simpleCommands(command: string): string[][] {
-  const commands: string[][] = []
-  let words: string[] = []
-  for (const token of command.matchAll(SHELL_TOKEN)) {
-    const { word, end, unsupported, redirect } = token.groups ?? {}
-    if (unsupported) {
-      return []
-    }
-    if (end) {
-      commands.push(words)
-      words = []
-      // Words following a substitution still belong to the outer command.
-      if (end === ")") {
-        words.push(end)
-      }
-    } else if (word && !redirect) {
-      words.push(word)
-    }
-  }
-  return [...commands, words]
-}
 
 /** Strip only prefixes that invoke the next program. In particular, `command -v` merely looks it up. */
 function executable(words: string[]): string[] {
@@ -63,11 +42,6 @@ function executable(words: string[]): string[] {
     }
   }
   return words.slice(index).map(unquote)
-}
-
-function unquote(word: string): string {
-  const quoted = QUOTED_WORD.exec(word)?.groups
-  return quoted?.single ?? quoted?.double ?? word
 }
 
 /** Output controls belong to Cargo, never to a program it calls after `--`. */

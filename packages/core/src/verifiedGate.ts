@@ -20,6 +20,7 @@ import {
   proofRead,
 } from "./proofDigest.ts"
 import type { FileObserver } from "./snapshotMeasurements.ts"
+import { proofPrograms } from "./toolchainCommands.ts"
 import type { Gate } from "./types.ts"
 import {
   proofDeadlines,
@@ -107,6 +108,9 @@ async function reusableProof(
 ): Promise<ProofLookup> {
   const { signal, checked = false, precomputedSnapshot } = options
   signal?.throwIfAborted()
+  if (!proofPrograms([gate]).complete) {
+    return {}
+  }
   let read: ProofRead
   try {
     if (gate.inputs && options.readInputs) {
@@ -173,7 +177,7 @@ async function verifiedGate(
   const observed = { digest, signal, onAfterSnapshot, afterInputs }
   const run = (cacheKey?: string) =>
     executeVerified(gate, directory, command, { ...observed, key: cacheKey })
-  if (proof.bypassCache) {
+  if (proof.bypassCache || !proofPrograms([gate]).complete) {
     return run()
   }
   const prefix = proofPrefix(gate, directory)

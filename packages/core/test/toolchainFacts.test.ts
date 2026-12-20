@@ -42,6 +42,18 @@ test("the facts name each undeclared program installed under the home, with the 
   expect(declared.undeclared).toEqual([])
 })
 
+test("toolchain checks distinguish quoted commands from arguments and comments", async () => {
+  const { variables } = await machine()
+  const commands = [
+    { name: "text", command: "echo 'x; home-tool run' # comment; home-tool" },
+    { name: "check", command: 'if ! system-tool; then true; else "home-tool"; fi' },
+  ]
+  expect(await toolchainFacts({ toolchains: [], commands }, variables)).toEqual({
+    unresolved: [],
+    undeclared: [{ program: "home-tool", check: "check" }],
+  })
+})
+
 test("TOOLCHAIN_HOMES binds platform Go cache and dedicated uv/pip/pnpm cache directories", () => {
   const homes = new Map(TOOLCHAIN_HOMES)
   let expectedGoCache = join(".cache", "go-build")

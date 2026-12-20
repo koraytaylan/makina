@@ -10,6 +10,7 @@ import { resolve } from "node:path"
 import { reloadSafeRegistry } from "./hostRegistry.ts"
 import { proofEnvironment } from "./proofDigest.ts"
 import { sha256Hex } from "./sha256.ts"
+import { proofPrograms } from "./toolchainCommands.ts"
 import { planCommands } from "./toolchains.ts"
 import type { FactoryConfig, Plan } from "./types.ts"
 
@@ -45,13 +46,16 @@ function readinessProofs(): Map<string, ReadinessProof> {
 interface ReadinessKey {
   entry: string
   digest: string
+  reusable: boolean
 }
 
 /** Capture the proof's inputs before the first witness and check them again before acceptance. */
 async function readinessKey(inputs: ReadinessInputs): Promise<ReadinessKey> {
   const { root, plan, config, ref, approvalRef } = inputs
-  const environment = await proofEnvironment(root, planCommands(plan, config), plan.toolchains)
+  const commands = planCommands(plan, config)
+  const environment = await proofEnvironment(root, commands, plan.toolchains)
   return {
+    reusable: proofPrograms(commands).complete,
     entry: JSON.stringify([resolve(root), plan.slug]),
     digest: sha256Hex(JSON.stringify({ plan, config, ref, approvalRef, environment })),
   }
@@ -61,18 +65,24 @@ async function readinessKey(inputs: ReadinessInputs): Promise<ReadinessKey> {
  * The evidence of the plan's latest passed readiness proof, when it was proved
  * on exactly these inputs; undefined when any of them differs or nothing passed.
  */
-function provenReadiness({ entry, digest }: ReadinessKey): string[] | undefined {
+function provenReadiness({ entry, digest, reusable }: ReadinessKey): string[] | undefined {
   const proof = readinessProofs().get(entry)
-  if (proof?.digest !== digest) {
+  if (!reusable || proof?.digest !== digest) {
     return undefined
   }
   return [...proof.evidence]
 }
 
 /** Remember a passed readiness proof as the plan's latest; only a pass is ever recorded. */
-function recordReadiness({ entry, digest }: ReadinessKey, evidence: readonly string[]): void {
+function recordReadiness(
+  { entry, digest, reusable }: ReadinessKey,
+  evidence: readonly string[],
+): void {
   const proofs = readinessProofs()
   proofs.delete(entry)
+  if (!reusable) {
+    return
+  }
   proofs.set(entry, { digest, evidence: [...evidence] })
   const [oldest] = proofs.keys()
   if (proofs.size > MAX_READINESS_PROOFS && oldest !== undefined) {

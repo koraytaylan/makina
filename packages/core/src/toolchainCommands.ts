@@ -3,6 +3,7 @@
  * check's or gate's command that the toolchain judgement of `packages/core/src/toolchains.ts` builds on.
  */
 import { basename } from "node:path"
+import type { Gate } from "./types.ts"
 
 /** One toolchain name: a bare program name, never a path or shell syntax. */
 const TOOLCHAIN_NAME = /^[A-Za-z0-9][A-Za-z0-9._+-]*$/u
@@ -18,11 +19,49 @@ function programName(word: string): string {
   return word
 }
 
-/** Shell control operators that start a new simple command. */
-const COMMAND_SEPARATOR = /&&|\|\||[;|&()\n]/u
+/** Plain shell words (including quoted parts), control operators and redirects with one target. */
+const SHELL_TOKEN =
+  /[ \t]+|#[^\n]*|(?<end>[|;&()\n])|(?<redirect>\d*(?:>>|[<>]&?)[ \t]*)?(?<word>(?:[^ \t\n|;&()<>"'\\`]|\\.|'[^']*'|"(?:[^"\\]|\\.)*")+)|(?<unsupported>.)/gu
+const QUOTED_WORD = /^(?:'(?<single>[^']*)'|"(?<double>[^"\\]*)")$/u
 
-/** The blanks between a simple command's words. */
-const WHITESPACE = /\s+/u
+/** Keep quoted text in its own argument. A redirect consumes its target, never the following flags. */
+function commandParts(command: string) {
+  const commands: string[][] = []
+  let words: string[] = []
+  let complete = true
+  for (const token of command.matchAll(SHELL_TOKEN)) {
+    const { word, end, unsupported, redirect } = token.groups ?? {}
+    if (unsupported) {
+      complete = false
+    }
+    if (end) {
+      commands.push(words)
+      words = []
+      // Words following a substitution still belong to the outer command.
+      if (end === ")") {
+        words.push(end)
+      }
+    } else if (word && !redirect) {
+      words.push(word)
+    }
+  }
+  commands.push(words)
+  return { commands, complete }
+}
+
+/** A partial reading cannot establish a Done when. */
+function simpleCommands(command: string): string[][] {
+  const { commands, complete } = commandParts(command)
+  if (!complete) {
+    return []
+  }
+  return commands
+}
+
+function unquote(word: string): string {
+  const quoted = QUOTED_WORD.exec(word)?.groups
+  return quoted?.single ?? quoted?.double ?? word
+}
 
 /** A leading `NAME=value` environment assignment of a simple command. */
 const ASSIGNMENT = /^[A-Za-z_][A-Za-z0-9_]*=/u
@@ -46,46 +85,100 @@ const SHELL_WORDS = new Set([
   "false",
   "echo",
   "printf",
-  "if",
-  "then",
-  "else",
-  "fi",
-  "for",
-  "while",
-  "do",
-  "done",
-  "!",
-  "{",
-  "}",
 ])
 
-/**
- * The program word each simple command of a shell `command` starts, as far as plain words show it: a
- * bare name, or a path form (kept as written, so its location can be judged). A relative path such as
- * `./scripts/x.sh` runs from the checkout and is not a program.
- */
-function commandPrograms(command: string): string[] {
+const NON_COMMANDS = new Set(["fi", "for", "done", "}", ")"])
+const CONTROL_PREFIXES = new Set(["if", "then", "elif", "else", "while", "until", "do", "!", "{"])
+const INDIRECT_COMMANDS = new Set(["case", "function", "coproc", "eval", "source", "."])
+
+/** Options can change PATH or consume the word that looks like the program. */
+const SIMPLE_OPTION = /^(?:--|-\d+)$/u
+const CHANGES_PATH = /^(?:PATH\+?=|PATH$)/u
+const EXPANSION = /[$`*?[{}]/u
+const HOME_PREFIX = /^\$HOME\//u
+const SHELL_PROGRAM = /^(?:\/bin\/)?(?:ba|da|z)?sh$/u
+
+/** Follow simple wrappers, keeping their own program names for proof keys. */
+function invocation(words: string[], proof: boolean, programs: string[]): boolean {
+  let wrapped = false
+  let complete = true
+  const target = words.find((word) => {
+    if (CONTROL_PREFIXES.has(word) || ASSIGNMENT.test(word)) {
+      return false
+    }
+    const program = unquote(word)
+    if (COMMAND_PREFIXES.has(programName(program))) {
+      wrapped = true
+      if (proof) {
+        programs.push(program)
+      }
+      return false
+    }
+    if (wrapped && program.startsWith("-")) {
+      complete &&= SIMPLE_OPTION.test(program)
+      return false
+    }
+    return !(wrapped && PREFIX_ARGUMENT.test(program))
+  })
+  if (!target) {
+    return complete
+  }
+  const program = unquote(target)
+  const name = programName(program)
+  if (NON_COMMANDS.has(target) || (!wrapped && SHELL_WORDS.has(program))) {
+    return complete
+  }
+  if (!TOOLCHAIN_NAME.test(name)) {
+    return false
+  }
+  if (proof || !SHELL_WORDS.has(name)) {
+    programs.push(program)
+  }
+  return (
+    complete &&
+    !INDIRECT_COMMANDS.has(program) &&
+    !SHELL_PROGRAM.test(name) &&
+    !EXPANSION.test(program.replace(HOME_PREFIX, ""))
+  )
+}
+
+/** The tokenizer splits an unquoted substitution at the opening parenthesis, even inside an assignment. */
+function indirectWord(word: string): boolean {
+  return (
+    CHANGES_PATH.test(word) ||
+    word.includes("$(") ||
+    word.includes("`") ||
+    (ASSIGNMENT.test(word) && word.endsWith("$"))
+  )
+}
+
+/** Unknown executables rule out reuse, but known ones still participate in drift checks. */
+function inspectCommand(command: string, proof: boolean) {
   const programs: string[] = []
-  for (const segment of command.split(COMMAND_SEPARATOR)) {
-    const words = segment.trim().split(WHITESPACE).filter(Boolean)
-    const program = words.find(
-      (word) =>
-        !(
-          ASSIGNMENT.test(word) ||
-          COMMAND_PREFIXES.has(word) ||
-          word.startsWith("-") ||
-          PREFIX_ARGUMENT.test(word)
-        ),
-    )
-    if (
-      program !== undefined &&
-      TOOLCHAIN_NAME.test(programName(program)) &&
-      !SHELL_WORDS.has(programName(program))
-    ) {
-      programs.push(program)
+  const parts = commandParts(command)
+  let { complete } = parts
+  for (const words of parts.commands) {
+    const known = invocation(words, proof, programs)
+    if (!known || words.some(indirectWord)) {
+      complete = false
     }
   }
-  return programs
+  return { programs, complete }
+}
+
+/** A check's toolchain names and paths, excluding shell builtins and checkout-relative scripts. */
+function commandPrograms(command: string): string[] {
+  return inspectCommand(command, false).programs
+}
+
+/** Include setup in the same proof as its gate. */
+function proofPrograms(gates: Gate[]) {
+  const commands = gates.flatMap((gate) => [gate, ...(gate.setup ?? [])])
+  const readings = commands.map(({ command }) => inspectCommand(command, true))
+  return {
+    names: readings.flatMap(({ programs }) => programs),
+    complete: readings.every((reading) => reading.complete),
+  }
 }
 
 export {
@@ -95,5 +188,9 @@ export {
   PATH_FORM,
   PREFIX_ARGUMENT,
   programName,
+  proofPrograms,
+  SHELL_PROGRAM,
+  simpleCommands,
   TOOLCHAIN_NAME,
+  unquote,
 }

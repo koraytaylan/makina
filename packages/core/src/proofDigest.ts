@@ -17,7 +17,7 @@ import { executionPathVariables } from "./runShell.ts"
 import { withoutServiceSecrets } from "./serviceSecrets.ts"
 import { SNAPSHOT_HASH_CONCURRENCY } from "./snapshotEntries.ts"
 import type { FileObserver, RegularFileHash } from "./snapshotMeasurements.ts"
-import { commandPrograms } from "./toolchainCommands.ts"
+import { proofPrograms } from "./toolchainCommands.ts"
 import { programIdentities } from "./toolchains.ts"
 import type { Gate } from "./types.ts"
 
@@ -104,12 +104,7 @@ async function proofEnvironment(directory: string, gates: Gate[], toolchains: st
     ...executionVariables(buildDirectory(directory)),
     ...path,
   })
-  const commands = gates.flatMap((gate) => [gate, ...(gate.setup ?? [])])
-  const names = [
-    BASH_PROGRAM,
-    ...toolchains,
-    ...commands.flatMap(({ command }) => commandPrograms(command)),
-  ]
+  const names = [BASH_PROGRAM, ...toolchains, ...proofPrograms(gates).names]
   const programs = await programIdentities(names, directory, Object.fromEntries(variables))
   return { variables, programs }
 }
