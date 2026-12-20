@@ -129,12 +129,14 @@ class ReadingApi extends PlanningApi {
 }
 
 /** A math repository and a planner over a scripted fake. */
-async function readerFor(): Promise<{ root: string; api: ReadingApi; planner: Planning }> {
+async function readerFor(
+  log: (message: string) => void = noop,
+): Promise<{ root: string; api: ReadingApi; planner: Planning }> {
   const root = await mkdtemp(join(fixtureScratchRoot(), "item-reading-"))
   roots.push(root)
   await mathRepository(root, FACTORY_SETTINGS)
   const api = new ReadingApi(root)
-  const planner = new Planning(neutralView(api), () => Promise.resolve(true), noop, {
+  const planner = new Planning(neutralView(api), () => Promise.resolve(true), log, {
     toolCalling: "direct",
   })
   api.planner = planner

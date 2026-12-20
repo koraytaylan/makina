@@ -40,6 +40,9 @@ function readingSentence(card: StoredWorkCard): string {
   if (left > 0) {
     parts.push(`${left} left out`)
   }
+  if (card.note && tasks.some((row) => row.again)) {
+    parts.push(card.note)
+  }
   return parts.join(" · ")
 }
 

@@ -2,11 +2,12 @@
  * The readers of an item's tasks, in rounds. Every task is read by its own reader. A reader that
  * rejects its task leaves it out of the work and stops no other reader. A task that waits for a task
  * left out, by the tracker or by its own reader, is read again by a fresh reader that is told which
- * of them were left out and why, and so is left out or worked on that answer. The rounds end when one
- * leaves no task out that is not already, which takes at most one round per task.
+ * of them were left out and why. Rereads share a budget across the item.
  */
+import { countOf } from "./countText.ts"
 import { excerpt } from "./excerpt.ts"
 import { shortOid } from "./git.ts"
+import { itemKeyName } from "./intakeText.ts"
 import { noneWorkedCause, openParts, partReaderFrame, type ReadTask } from "./itemQuotation.ts"
 import { checkedPartReply, checkedPartReplyIssue, unusablePartCause } from "./itemReadingChecked.ts"
 import { taskBaselineName } from "./itemReadingFields.ts"
@@ -23,9 +24,13 @@ import { correctedReply, type ItemReply, type PartReply } from "./itemReadingRep
 import type { LoginVariables } from "./itemReadingToolchains.ts"
 import type { LeftOut, TaskReading } from "./itemReadingTypes.ts"
 import { parallel } from "./planningIntegration.ts"
+import { REPEAT, repeatSequentially } from "./sequential.ts"
+import { dependencyAncestors } from "./taskGraph.ts"
 
 /** Longest key a role's session title names. */
 const MAX_TITLE_KEY_CHARACTERS = 40
+/** Allow a full second pass plus one more for dependencies discovered during rereads. */
+const REREADS_PER_TASK = 2
 
 /** What the item reader chose, which every task reader builds on. */
 type ItemChoice = Extract<ItemReply, { kind: "reading" }>
@@ -113,27 +118,14 @@ async function readPart(
   )
 }
 
-/**
- * Reads `pending`, then reads again the worked tasks that wait for a task this round left out; `again`
- * says `pending` is such a re-read. Each reader's start and end is reported as the host decides it.
- */
-async function readRounds(
-  rounds: Rounds,
-  pending: readonly ReadTask[],
-  again = false,
-): Promise<void> {
-  if (pending.length === 0) {
-    return
-  }
+/** Read one batch against the same omissions, then discard every answer a new omission affected. */
+async function readBatch(rounds: Rounds, batch: readonly ReadTask[]): Promise<void> {
   const { context } = rounds
   const known = new Map(rounds.left)
   const leftThisRound: string[] = []
   await parallel(
     context.run,
-    pending.map((task) => async () => {
-      if (again) {
-        reportReader(context, { kind: "task-again", key: task.key })
-      }
+    batch.map((task) => async () => {
       reportReader(context, { kind: "task-started", key: task.key })
       const reply = await readPart(rounds, task, known)
       if (reply.kind === "rejected") {
@@ -152,15 +144,64 @@ async function readRounds(
       reportReader(context, { kind: "task-read", key: task.key, files: reply.touches.length })
     }),
   )
-  await readRounds(
-    rounds,
-    rounds.tasks.filter(
-      (task) =>
-        !rounds.left.has(task.key) &&
-        leftThisRound.some((key) => waitsFor(task, rounds.waitedFor, key)),
-    ),
-    true,
+  for (const task of rounds.tasks) {
+    if (
+      leftThisRound.some((key) => waitsFor(task, rounds.waitedFor, key)) &&
+      rounds.readings.delete(task.key)
+    ) {
+      reportReader(context, { kind: "task-again", key: task.key })
+    }
+  }
+}
+
+/**
+ * Let pending prerequisites settle first, including those reached through a task whose answer
+ * still stands. Readers can name each other, so members of the same cycle run together.
+ */
+function rereadBatch(rounds: Rounds, pending: readonly ReadTask[]): ReadTask[] {
+  const graph = new Map<string, { dependsOn: string[] }>()
+  for (const [key, waited] of rounds.waitedFor) {
+    if (!rounds.left.has(key)) {
+      graph.set(key, { dependsOn: [...waited] })
+    }
+  }
+  const ancestors = new Map(
+    pending.map(({ key }) => [key, dependencyAncestors({ dependsOn: [key] }, graph)]),
   )
+  return pending.filter(({ key }) =>
+    pending.every(
+      ({ key: other }) => !ancestors.get(key)?.has(other) || ancestors.get(other)?.has(key),
+    ),
+  )
+}
+
+/** Reserve a whole batch before starting any of its readers. Never publish a stale or partial reading. */
+async function readRounds(rounds: Rounds): Promise<void> {
+  const { tasks, context } = rounds
+  const { source, item } = context.request
+  const limit = tasks.length * REREADS_PER_TASK
+  let used = 0
+  await readBatch(rounds, tasks)
+  await repeatSequentially<void>(async () => {
+    const pending = tasks.filter(({ key }) => !(rounds.left.has(key) || rounds.readings.has(key)))
+    if (pending.length === 0) {
+      return
+    }
+    const batch = rereadBatch(rounds, pending)
+    const name = itemKeyName(source, item)
+    if (used + batch.length > limit) {
+      throw new Error(
+        `${name} has used ${used} of ${limit} task rereads. The next round needs ${batch.length} more. Simplify the dependencies or split the item before trying again`,
+      )
+    }
+    used += batch.length
+    reportReader(context, { kind: "item-rereads", used, limit })
+    context.state.log(
+      `${name}: rereading ${countOf(batch.length, "task")} (${used} of ${limit} task rereads)`,
+    )
+    await readBatch(rounds, batch)
+    return REPEAT
+  })
 }
 
 function taskReading(task: ReadTask, reading: PartReading | undefined): TaskReading {
@@ -208,7 +249,7 @@ function partsRead(rounds: Rounds): PartsRead {
  * are left out. A task's rejection is an ordinary result, and so is a task none of whose readers
  * gave a reply that could be read: it is left out for that. Any other failure of a reader fails the
  * reading and interrupts the others.
- * @throws {Error} When a reader fails.
+ * @throws {Error} When a reader fails or the next batch exceeds the item's reread budget.
  */
 async function readParts(
   context: ReadingContext,
@@ -227,9 +268,9 @@ async function readParts(
     waitedFor: new Map(tasks.map((task) => [task.key, new Set(task.blockedBy)])),
     left: new Map(),
   }
-  await readRounds(rounds, tasks)
+  await readRounds(rounds)
   return partsRead(rounds)
 }
 
 export type { PartsRead }
-export { readParts }
+export { REREADS_PER_TASK, readParts }

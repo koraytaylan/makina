@@ -84,6 +84,7 @@ type ItemReaderEvent =
   | { readonly kind: "item-started"; readonly model: string }
   | { readonly kind: "item-read"; readonly tasks: number }
   | { readonly kind: "item-rejected"; readonly reason: string }
+  | { readonly kind: "item-rereads"; readonly used: number; readonly limit: number }
   | { readonly kind: "task-again"; readonly key: string }
   | { readonly kind: "task-started"; readonly key: string }
   | { readonly kind: "task-read"; readonly key: string; readonly files: number }

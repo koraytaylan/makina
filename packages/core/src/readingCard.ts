@@ -123,6 +123,9 @@ function afterReader(card: WorkCard, event: ItemReaderEvent, at: number): WorkCa
     const started = ofRow(card, ITEM_ROW_ID, (row) => startedRow(row, at))
     return { ...started, model: printableStart(event.model, MAX_WORK_TEXT_CHARACTERS) }
   }
+  if (event.kind === "item-rereads") {
+    return { ...card, note: `${event.used} of ${event.limit} rereads used` }
+  }
   if (event.kind === "item-read") {
     const note = `split into ${countOf(event.tasks, "task")}`
     return ofRow(card, ITEM_ROW_ID, (row) => endedRow(row, { state: "done", at, note }))

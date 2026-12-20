@@ -3626,9 +3626,20 @@ asked of anyone.
    A sub-issue that waited for it is read again, knowing it is left out, and
    is then worked without it or left out too. A sub-issue whose reader, and
    the one fresh reader after it, gave no reply that can be used is left out
-   the same way. The rest starts. Only when the issue's own reader rejects
-   it or gives no usable reply, or none of its sub-issues can be worked, is
-   the item blocked; then each sub-issue gets its reason as a comment.
+   the same way. The rest starts. If the issue's own reader rejects it,
+   gives no usable reply or none of its sub-issues can be worked, the
+   item is blocked. When all sub-issues are left out, each receives a
+   comment explaining why.
+
+   When several tasks need another reading, pending prerequisites go
+   first so each dependent can see their outcomes together. Tasks in a
+   cycle are reconsidered together. For N tasks, one reading of the item
+   allows N initial task readings and up to 2N additional readings shared
+   across the tasks. Each evaluation keeps its own correction and
+   replacement limits. The Now view and log show how many rereads are
+   used. If the next batch would exceed the limit, the item is blocked
+   before that batch starts and no partial plan is published. Simplify
+   the dependencies or split the item before retrying.
 4. **The host writes the plan.** Code, not a model, writes the plan on the
    planning branch `plans/item-<key>`, the key in lower case with everything
    but letters and digits dropped (`335` gives `plans/item-335`, `ABC-12`

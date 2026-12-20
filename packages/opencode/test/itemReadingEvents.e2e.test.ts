@@ -5,7 +5,10 @@
  */
 import { expect, test } from "bun:test"
 import process from "node:process"
+import { readTasks } from "@makina/core/itemQuotation.ts"
+import { REREADS_PER_TASK } from "@makina/core/itemReadingParts.ts"
 import type { ItemReaderEvent } from "@makina/core/itemReadingTypes.ts"
+import { readingSentence } from "@makina/core/nowViewWorkCards.ts"
 import { readingCard, reducedReadingCard } from "@makina/core/readingCard.ts"
 import {
   itemWithParts,
@@ -86,6 +89,19 @@ test(
     const events: ItemReaderEvent[] = []
     const outcome = await readWith(planner, (event) => events.push(event))
     expect(outcome.kind).toBe("ready")
+    const parts = readTasks(itemWithParts()).length
+    const initial = reducedReadingCard(
+      readingCard(itemWithParts(), 0, WRITER),
+      { kind: "phase", phase: { phase: "reading-parts", parts } },
+      0,
+    )
+    const card = events.reduce(
+      (current, event, index) => reducedReadingCard(current, event, index + 1),
+      initial,
+    )
+    expect(readingSentence({ ...card, stale: false })).toContain(
+      `1 of ${parts * REREADS_PER_TASK} rereads used`,
+    )
     expect(eventsOf(events, "202")).toContain("task-again")
     expect(eventsOf(events, "202").filter((kind) => kind === "task-started")).toHaveLength(2)
     expect(eventsOf(events, "201")).toEqual(["task-started", "task-left"])
