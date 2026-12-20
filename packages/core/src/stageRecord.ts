@@ -14,6 +14,7 @@ import { codePointPrefix } from "./excerpt.ts"
 import type { TaskAgentEvent, TaskCardEvent, TaskStageEvent } from "./factoryTypes.ts"
 import { readBoundedStateFile } from "./fsBoundedRead.ts"
 import { PRIVATE_DIRECTORY_MODE, PRIVATE_FILE_MODE, writeFileAtomic } from "./fsPath.ts"
+import { reloadSafeRegistry } from "./hostRegistry.ts"
 import { parseJsonText } from "./jsonSpans.ts"
 import {
   isFiniteNumber,
@@ -204,12 +205,13 @@ async function readStageRecord(root: string, slug: string): Promise<StageRecord 
  * the order they arrive; a write that fails is logged and never reaches the run, whose stages do
  * not depend on being shown.
  */
-function stageRecorder(log: (message: string) => void): (event: TaskCardEvent) => void {
-  const writes = createKeyedSerializer()
-  return (event) => {
+function stageRecorder(log: (message: string) => void) {
+  const writes = reloadSafeRegistry("stageRecord.writes", createKeyedSerializer)
+  const pending = new Set<Promise<void>>()
+  function recordEvent(event: TaskCardEvent): void {
     const { root, plan } = event
     const path = stageRecordPath(root, plan)
-    writes
+    const writing = writes
       .run(path, async () => {
         // Read back each time, so a reloaded host adds to the record its predecessor left.
         const record = (await readStageRecord(root, plan)) ?? { cards: {}, recent: [] }
@@ -226,7 +228,11 @@ function stageRecorder(log: (message: string) => void): (event: TaskCardEvent) =
       .catch((error: unknown) =>
         log(`makina could not record a stage of ${plan}: ${errorMessage(error)}`),
       )
+    pending.add(writing)
+    writing.then(() => pending.delete(writing))
   }
+  // The host stops emitting before drain. Other instances can continue using the shared queue.
+  return Object.assign(recordEvent, { drain: () => Promise.all(pending) })
 }
 
 export type { StageCard, StageMoment, StageRecord }

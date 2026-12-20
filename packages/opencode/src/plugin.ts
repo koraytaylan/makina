@@ -31,8 +31,9 @@ import { addMakinaTool } from "./pluginSessionTools.ts"
 import { startRunStatus } from "./runStatus.ts"
 
 /** The stage listener of an OpenCode instance: each run's stage record and its tasks' full logs, on disk. */
-function taskStageListener(): (event: TaskCardEvent) => void {
-  const recordStage = stageRecorder(appendDiagnostic)
+function taskStageListener(
+  recordStage: ReturnType<typeof stageRecorder>,
+): (event: TaskCardEvent) => void {
   const recordLog = taskLogRecorder(appendDiagnostic)
   return (event) => {
     recordStage(event)
@@ -44,6 +45,7 @@ function taskStageListener(): (event: TaskCardEvent) => void {
 function openCodeHost(
   context: PluginContext,
   sessions: Awaited<ReturnType<typeof pluginSessions>>,
+  recordStage: ReturnType<typeof stageRecorder>,
 ): MakinaHost {
   const { api } = sessions
   return {
@@ -56,7 +58,7 @@ function openCodeHost(
     modelExists: modelLookup(context),
     stopPlanDescription: `${STOP_PLAN_DESCRIPTION} in a dialog on OpenCode.`,
     // The TUI draws the run view in its own process, so the stages reach it through each run's record.
-    onTaskStage: taskStageListener(),
+    onTaskStage: taskStageListener(recordStage),
     registerTools: (tools) =>
       context.tool.transform((editor) => {
         editor.namespace(MAKINA_TOOL_NAMESPACE)
@@ -263,7 +265,15 @@ export async function setupMakina(
   options: MakinaSetupOptions = {},
 ): Promise<() => Promise<void>> {
   const sessions = await pluginSessions(context)
-  return startMakina(openCodeHost(context, sessions), options)
+  const recordStage = stageRecorder(appendDiagnostic)
+  const unload = await startMakina(openCodeHost(context, sessions, recordStage), options)
+  return async () => {
+    try {
+      await unload()
+    } finally {
+      await recordStage.drain()
+    }
+  }
 }
 
 /** Why a run's location may unload under it, and what then happens. */
