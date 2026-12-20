@@ -1,6 +1,6 @@
 import { expect, spyOn, test } from "bun:test"
 import { createHash } from "node:crypto"
-import { mkdir, readFile, rm, symlink, writeFile } from "node:fs/promises"
+import { mkdir, readFile, rm, symlink, utimes, writeFile } from "node:fs/promises"
 import { join } from "node:path"
 import { checkoutSnapshot } from "../src/checkoutSnapshot.ts"
 import { compareCodeUnits } from "../src/compare.ts"
@@ -10,6 +10,7 @@ import {
   checkoutEntryReader,
   frameEntries,
   frameRecord,
+  hashRegularFile,
   SNAPSHOT_FRAME_WINDOW,
   SNAPSHOT_HASH_CONCURRENCY,
   snapshotEntry,
@@ -18,6 +19,27 @@ import { READ_CHUNK_BYTES } from "../src/snapshotMeasurements.ts"
 import { registerCheckoutFixtures } from "./checkoutSnapshotFixtures.ts"
 
 const { repository } = registerCheckoutFixtures()
+
+test("a small checkout file needs no extra async read and an equal-size edit still changes its digest", async () => {
+  const path = join(await repository(), "input")
+  const reads = spyOn(await import("../src/fsBoundedRead.ts"), "READ_DESCRIPTOR")
+  try {
+    const time = new Date("2020-01-01T00:00:00Z")
+    await utimes(path, time, time)
+    const original = await hashRegularFile(path)
+    await writeFile(path, "modified\n")
+    await utimes(path, time, time)
+    const changed = await hashRegularFile(path)
+    expect(changed.bytes).toBe(original.bytes)
+    expect(changed.digest).not.toEqual(original.digest)
+    expect(reads).not.toHaveBeenCalled()
+    await writeFile(path, Buffer.alloc(READ_CHUNK_BYTES - 1))
+    expect((await hashRegularFile(path)).bytes).toBe(READ_CHUNK_BYTES - 1)
+    expect(reads).toHaveBeenCalled()
+  } finally {
+    reads.mockRestore()
+  }
+})
 
 test("concurrent scans reuse bounded buffers without leaking bytes between paths or scans", async () => {
   const root = await repository()

@@ -35,6 +35,9 @@ function notRegularFile(path: string, stat: Stats): Error {
 }
 
 type ReadHandle = Pick<FileHandle, "read"> | number
+
+/** A small snapshot read can finish alongside fstat without another trip through the I/O queue. */
+const INLINE_DESCRIPTOR_BYTES = 4096
 const READ_DESCRIPTOR: (
   fd: number,
   buffer: Buffer,
@@ -69,6 +72,16 @@ function readToLimit(handle: ReadHandle, buffer: Buffer, start = 0): Promise<num
   })
 }
 
+function sizedBuffer(length: number, scratch?: Buffer): Buffer {
+  if (scratch?.length === length) {
+    return scratch
+  }
+  if (scratch && scratch.length > length) {
+    return scratch.subarray(0, length)
+  }
+  return Buffer.alloc(length)
+}
+
 /**
  * Read at most one byte past the bound, even when the reported size is stale.
  * When a scratch buffer is supplied, the returned bytes can alias that buffer.
@@ -80,21 +93,18 @@ async function readSizedBytes(
   scratch?: Buffer,
 ): Promise<Buffer> {
   const length = Math.min(size, maxBytes) + 1
-  let buffer: Buffer
-  if (scratch?.length === length) {
-    buffer = scratch
-  } else if (scratch && scratch.length > length) {
-    buffer = scratch.subarray(0, length)
-  } else {
-    buffer = Buffer.alloc(length)
-  }
+  let buffer = sizedBuffer(length, scratch)
   // Most files need just their reported size and an EOF probe. Reserve
   // sequential retries for short reads and files that grew after stat.
-  let { bytesRead } = await readAt(handle, buffer, 0)
+  let bytesRead: number
+  if (typeof handle === "number" && length <= INLINE_DESCRIPTOR_BYTES) {
+    bytesRead = readSync(handle, buffer, 0, length, 0)
+  } else {
+    ;({ bytesRead } = await readAt(handle, buffer, 0))
+  }
   if (bytesRead === buffer.length - 1 && bytesRead > 0) {
     if (typeof handle === "number") {
-      // The async read already requested this byte. Probe just that position
-      // inline to avoid dispatching another job per small checkout file.
+      // Probe just that position in case the read ended short of EOF.
       bytesRead += readSync(handle, buffer, bytesRead, 1, bytesRead)
     } else {
       bytesRead += (await readAt(handle, buffer, bytesRead)).bytesRead

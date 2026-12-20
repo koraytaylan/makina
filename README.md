@@ -2545,6 +2545,9 @@ of the last checkpoint save. These totals can overlap and exclude work still
 in progress. They refresh on existing saves without adding writes.
 
 Whole-checkout proofs still read every relevant file, even on cache hits.
+After opening a regular file asynchronously, Makina reads it inline if the
+file and one extra byte to detect growth fit in 4 KiB. Larger reads stay
+asynchronous.
 A scan hashes up to 32 files at a time. Each checkout or declared input scan
 reuses its own read buffers, up to 64 KiB per active reader. Whole-checkout
 scans process sorted paths in groups of 2,048 so completed file digests can

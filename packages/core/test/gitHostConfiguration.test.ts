@@ -4,8 +4,8 @@ import { mkdir, readFile, rm, writeFile } from "node:fs/promises"
 import { dirname, join, resolve } from "node:path"
 import { checkoutState, contentIdentity } from "../src/checkoutSnapshot.ts"
 import { unlessMissing } from "../src/fsPath.ts"
-import { git, gitOk } from "../src/git.ts"
-import { markEntries, markedPaths } from "../src/gitHostArguments.ts"
+import { git, gitOk, gitStatusWithIndex } from "../src/git.ts"
+import { gitlinkPaths, indexEntries, markEntries, markedPaths } from "../src/gitHostArguments.ts"
 import { revParse } from "../src/gitRepository.ts"
 import { statusClean } from "../src/gitStatus.ts"
 import { commitAll } from "../src/gitTree.ts"
@@ -232,4 +232,26 @@ test("markEntries parses light ls-files -v -z output for assume-unchanged and sk
     assumed: ["hidden.ts"],
     skipped: ["sparse.ts"],
   })
+})
+
+test("the staged index listing preserves tags, modes and paths with tabs across conflict stages", () => {
+  const entries = indexEntries(
+    "h 100755 af01 0\t leading space\0M 100644 ab02 2\tfile\tname\n\0M 160000 cd03 3\tfile\tname\n\0",
+  )
+  expect(entries).toEqual([
+    { tag: "h", mode: "100755", path: " leading space" },
+    { tag: "M", mode: "100644", path: "file\tname\n" },
+    { tag: "M", mode: "160000", path: "file\tname\n" },
+  ])
+  expect(markedPaths(entries)).toEqual({ assumed: [" leading space"], skipped: [] })
+  expect(gitlinkPaths(entries)).toEqual(["file\tname\n"])
+})
+
+test("a failed status keeps its diagnostics and returns no entries even when the index is readable", async () => {
+  const { root } = await roleCheckout()
+  const { entries, result } = await gitStatusWithIndex(root, ["status", "--unknown-option"])
+  expect(result.code).not.toBe(0)
+  expect(result.stderr).toContain("unknown-option")
+  expect(entries).toEqual([])
+  expect(await statusClean(root)).toBe(true)
 })

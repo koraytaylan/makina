@@ -295,15 +295,22 @@ async function gitStatusWithIndex(
   const indexOptions: GitOptions = { indexFile, timeoutMs, signal, requireUtf8 }
   const result = await journaled({ cwd, args, input: options.input }, async () => {
     await refuseAdd(cwd, args, options)
+    // Parse the index while status is still walking the checkout. A failed
+    // status keeps its own diagnostics and never returns a partial listing.
     const [statusResult, listed] = await Promise.all([
       runCapturedGit(cwd, args, options),
-      runCapturedGit(cwd, [...WHOLE_INDEX_LISTING], indexOptions),
+      runCapturedGit(cwd, [...WHOLE_INDEX_LISTING], indexOptions).then((listing) => {
+        if (listing.code === 0) {
+          return indexEntries(listing.stdout)
+        }
+        return listing
+      }),
     ])
     if (statusResult.code === 0) {
-      if (listed.code !== 0) {
+      if (!Array.isArray(listed)) {
         throw exitFailure([...WHOLE_INDEX_LISTING], cwd, listed)
       }
-      entries = indexEntries(listed.stdout)
+      entries = listed
       await refuseMarksInLinkedCheckout(cwd, entries)
     }
     return statusResult

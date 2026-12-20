@@ -300,16 +300,19 @@ function markEntries(listing: string): IndexEntry[] {
     }))
 }
 
-/** The entries an {@link INDEX_LISTING} printed. */
+/** Read `<tag> <mode> <oid> <stage>\t<path>\0` without splitting the unused object ids and stages. */
 function indexEntries(listing: string): IndexEntry[] {
-  return listing
-    .split("\0")
-    .filter(Boolean)
-    .map((entry) => {
-      const tab = entry.indexOf("\t")
-      const [tag = "", mode = ""] = entry.slice(0, tab).split(" ")
-      return { tag, mode, path: entry.slice(tab + 1) }
-    })
+  const entries: IndexEntry[] = []
+  for (const entry of listing.split("\0")) {
+    if (entry) {
+      entries.push({
+        tag: entry.slice(0, 1),
+        mode: entry.slice(2, entry.indexOf(" ", 2)),
+        path: entry.slice(entry.indexOf("\t") + 1),
+      })
+    }
+  }
+  return entries
 }
 
 /** The mode of an index entry that records another repository's commit: a submodule, or any repository added as one. */
