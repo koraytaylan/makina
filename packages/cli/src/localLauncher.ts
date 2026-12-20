@@ -167,7 +167,7 @@ async function updateRelease(
   onOutput?: (text: string) => void,
 ): Promise<string[]> {
   const version = await updateChannel(paths, host)
-  const command = `cd / && ${MAKINA_VERSION_KEY}=${shellQuote(version)} /bin/sh ${shellQuote(join(paths.repository, INSTALL_SCRIPT))} install ${host}`
+  const command = `cd / && ${MAKINA_VERSION_KEY}=${shellQuote(version)} /bin/sh ${shellQuote(join(paths.repository, INSTALL_SCRIPT))} --supervised-update install ${host}`
   const result = await runShellWith(paths.repository, command, {
     timeoutMs: UPDATE_TIMEOUT_MS,
     onOutput,

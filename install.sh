@@ -18,6 +18,8 @@ tarball=makina.tar.gz
 connect_seconds=20
 download_seconds=600
 download_retries=2
+release_list_seconds=60
+dependency_install_seconds=600
 
 say() {
   printf 'makina: %s\n' "$1"
@@ -32,12 +34,64 @@ require() {
   command -v "$1" >/dev/null 2>&1 || fail "$1 is needed and is not on PATH$2; nothing was changed."
 }
 
+# Direct installs have no host process runner. Bun is already required, and creating a process group works on
+# both macOS and Linux. The installed CLI's updater already owns the deadline and the entire process group.
+bounded_command() {
+  seconds=$1
+  shift
+  if [ "$supervised_update" = 1 ]; then
+    "$@" </dev/null
+    return
+  fi
+  bun --no-install --env-file=/dev/null --config=/dev/null -e '
+    import { spawn } from "node:child_process"
+    const [seconds, command, ...args] = process.argv.slice(1)
+    const child = spawn(command, args, { detached: true, stdio: ["ignore", "inherit", "inherit"] })
+    const reapGraceMs = 1000
+    let stopped
+    function killGroup() {
+      if (child.pid === undefined) return true
+      try {
+        process.kill(-child.pid, "SIGKILL")
+        return true
+      } catch (error) {
+        if (error.code === "ESRCH") return true
+        console.error(`${command}: could not kill its process group: ${error.message}`)
+        return false
+      }
+    }
+    function stop(code, message) {
+      if (stopped !== undefined) return
+      stopped = code
+      console.error(message)
+      killGroup()
+      // The exit event normally reaps the direct child. A process stuck in the kernel must not delay failure.
+      setTimeout(() => process.exit(code), reapGraceMs)
+    }
+    const timer = setTimeout(() => stop(124, `${command} timed out after ${seconds} seconds`), Number(seconds) * 1000)
+    for (const [signal, code] of [["SIGHUP", 129], ["SIGINT", 130], ["SIGTERM", 143]]) {
+      process.on(signal, () => stop(code, `${command} interrupted by ${signal}`))
+    }
+    child.once("error", error => {
+      console.error(`${command}: ${error.message}`)
+      process.exit(1)
+    })
+    child.once("exit", (code, signal) => {
+      clearTimeout(timer)
+      const cleaned = killGroup()
+      if (signal && stopped === undefined) console.error(`${command} ended with ${signal}`)
+      process.exit(stopped ?? (cleaned ? code ?? 1 : 1))
+    })
+  ' "$seconds" "$@"
+}
+
 # The tag of the newest pre-release of the development branch, by version order.
 newest_develop_tag() {
   require git ""
-  tags=$(GIT_TERMINAL_PROMPT=0 git ls-remote --refs --tags --sort=-v:refname "$1" 'v*-dev.*') ||
+  say "listing pre-releases of the development branch" >&2
+  GIT_TERMINAL_PROMPT=0 bounded_command "$release_list_seconds" git ls-remote --refs --tags --sort=-v:refname "$1" 'v*-dev.*' > "$work/tags" ||
     fail "could not list the releases of $1; nothing was changed."
-  newest=$(printf '%s\n' "$tags" | sed -n '1s|.*refs/tags/||p')
+  newest=$(sed -n '1{s|.*refs/tags/||p;q;}' "$work/tags")
   [ -n "$newest" ] || fail "$1 has no pre-release of the development branch yet; nothing was changed."
   printf '%s\n' "$newest"
 }
@@ -78,7 +132,7 @@ console.log(hash.digest("hex"))') || fail "could not check the download; nothing
 install_dependencies() {
   mv "$1/package.json" "$1/release-package.json" &&
     cp "$1/makina-workspace.json" "$1/package.json" &&
-    (cd "$1" && bun install --frozen-lockfile --production --ignore-scripts --backend copyfile) &&
+    (cd "$1" && bounded_command "$dependency_install_seconds" bun install --frozen-lockfile --production --ignore-scripts --backend copyfile) &&
     printf 'ok\n' > "$1/node_modules/.makina-installed" &&
     mv "$1/release-package.json" "$1/package.json" ||
     fail "could not install makina's dependencies from the release's lockfile; nothing was changed."
@@ -148,6 +202,11 @@ main() {
   if [ "${0##*/}" = makina ] && [ -L "$0" ]; then
     local_command "$@"
   fi
+  supervised_update=0
+  if [ "${1:-}" = --supervised-update ]; then
+    supervised_update=1
+    shift
+  fi
   if [ "${1:-}" = update ]; then
     shift
     set -- install "$@"
@@ -162,13 +221,12 @@ main() {
       *) is_piped_script=1 ;;
     esac
   fi
-  url=$(release_url "${MAKINA_REPOSITORY:-$default_repository}") || exit 1
-
   work=$(mktemp -d "${TMPDIR:-/tmp}/makina-install.XXXXXX")
   trap 'rm -rf "$work"' EXIT
   trap 'exit 129' HUP
   trap 'exit 130' INT
   trap 'exit 143' TERM
+  url=$(release_url "${MAKINA_REPOSITORY:-$default_repository}") || exit 1
   mkdir "$work/release" "$work/run"
   if [ "$1" = doctor ]; then
     export MAKINA_DOCTOR_DIRECTORY="$PWD"

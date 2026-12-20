@@ -193,14 +193,18 @@ test("a named update uses that host's channel, a mixed update needs a choice, an
   expect(before).toEqual([`Claude Code: ${basename(dev)}`, `OpenCode: ${basename(stable)}`])
   const active = { ...paths, repository: dev }
   await withEnv({ [MAKINA_VERSION_KEY]: undefined }, async () => {
-    expect(await updateRelease(active, "opencode")).toEqual(["latest install opencode"])
-    expect(await updateRelease(active, "claude")).toEqual(["develop install claude"])
+    expect(await updateRelease(active, "opencode")).toEqual([
+      "latest --supervised-update install opencode",
+    ])
+    expect(await updateRelease(active, "claude")).toEqual([
+      "develop --supervised-update install claude",
+    ])
     await expect(updateRelease(active, "all")).rejects.toThrow(
       "the hosts use different release channels",
     )
   })
   await withEnv({ [MAKINA_VERSION_KEY]: "v1.2.0" }, async () => {
-    expect(await updateRelease(active, "all")).toEqual(["v1.2.0 install all"])
+    expect(await updateRelease(active, "all")).toEqual(["v1.2.0 --supervised-update install all"])
   })
   expect(await installedVersions(paths)).toEqual(before)
   expect(await readlink(launcher)).toBe(join(dev, INSTALL_SCRIPT))

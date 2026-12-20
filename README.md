@@ -1392,6 +1392,9 @@ tampered release), installs the command line's dependencies in that folder from
 the lockfile the release ships (`bun install --frozen-lockfile --production
 --ignore-scripts`), runs the command line from it and removes the folder. Bun
 fetches makina's dependencies from the npm registry.
+A direct install allows 60 seconds to look up the newest `develop` tag and
+ten minutes to install dependencies. The installed `makina update` command
+has a single 30-minute deadline for the entire update.
 
 `MAKINA_VERSION` chooses the release: `latest` (the default), a version such as
 `0.1.0`, or `develop`, the newest pre-release of the `develop` branch, which
