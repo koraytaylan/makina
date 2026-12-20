@@ -10,7 +10,7 @@ import type { DashboardFile, DashboardPlan } from "./dashboardTypes.ts"
 import { unlessMissing } from "./fsPath.ts"
 import { PLAN_SCOPE_DOCUMENT, PLAN_STATUS_DOCUMENT } from "./planPaths.ts"
 
-/** A scheduler verifies both summary documents on every hit. Only passive bands may defer that read. */
+/** Interactive views and schedulers verify both documents on every hit. Only passive bands may defer that read. */
 interface BandHistory {
   readonly root: string
   readonly since: number
@@ -46,14 +46,14 @@ async function bandScan(root: string, now?: number, previous?: BandHistory) {
   return {
     summary: (slug: string) => prior?.plans.get(slug),
     absent: (slug: string) => names !== undefined && !names.has(slug),
-    finish: (plans: readonly DashboardPlan[]): BandHistory => {
+    finish: (plans: readonly DashboardPlan[], taskDetails?: ReadonlySet<string>): BandHistory => {
       const kept = new Map<string, DashboardPlan>()
       for (const plan of plans) {
         if (kept.size >= MAX_CACHED_DOCUMENTS) {
           break
         }
         if (
-          !(plan.staged || plan.readError || plan.checkpointError) &&
+          !(plan.staged || plan.readError || plan.checkpointError || taskDetails?.has(plan.slug)) &&
           (plan.execution === "complete" ||
             (plan.execution === "not started" && plan.status === "completed"))
         ) {

@@ -158,7 +158,7 @@ function planningBatchFields(source: {
   return { planningBranch: source.branch, ...saved, status: "Pending approval" }
 }
 
-/** The latest checkpoint entries kept by one polling reader. */
+/** The latest completed summaries and checkpoint entries kept by one polling reader. */
 interface DashboardPlanPoll {
   pending?: { root: string; repository?: string; plans: Promise<DashboardPlan[]> }
   history?: BandHistory
@@ -204,12 +204,12 @@ function planFileSelection(
 
 async function priorSummary(root: string, slug: string, options: PlanReadOptions) {
   const prior = options.history?.summary(slug)
+  if (!prior || options.live?.taskDetails?.has(slug)) {
+    return
+  }
   if (
-    prior &&
-    (options.live?.detail || options.live?.schedule) &&
-    ((options.live.detail && !prior.summaryOnly) ||
-      options.live.taskDetails?.has(slug) ||
-      prior.dependencies ||
+    options.live?.bandAt === undefined &&
+    (prior.dependencies ||
       !options.summaryScan ||
       !(await summaryUnchanged(planDirPath(root, slug), prior.files, options.summaryScan)))
   ) {
@@ -390,18 +390,18 @@ async function loadDashboardPlansIn(
   live?: LivePlanRead,
 ): Promise<DashboardPlan[]> {
   const poll = live?.poll
-  if (poll && live.schedule) {
-    return scanPlans(root, repository, live, Date.now())
-  }
-  if (!poll || live.detail || live.taskDetails || live.landedTaskCounts) {
+  if (!poll || live.detail || live.landedTaskCounts) {
     return scanPlans(root, repository, live)
   }
-  // A passive band may join a pane's snapshot. A pane always requests fresh documents.
+  if (live.schedule || live.taskDetails) {
+    return scanPlans(root, repository, live, Date.now())
+  }
+  // A passive band may join a pane's snapshot. A pane always revalidates its documents.
   const { pending } = poll
   if (live.bandAt !== undefined && pending?.root === root && pending.repository === repository) {
     return pending.plans
   }
-  const plans = scanPlans(root, repository, live, live.bandAt)
+  const plans = scanPlans(root, repository, live, live.bandAt ?? Date.now())
   poll.pending = { root, repository, plans }
   try {
     return await plans
@@ -416,7 +416,7 @@ async function scanPlans(
   root: string,
   repository?: string,
   live?: LivePlanRead,
-  passiveAt?: number,
+  historyAt?: number,
 ): Promise<DashboardPlan[]> {
   const poll = live?.poll
   const checkpoints: CheckpointPoll | undefined = poll && {
@@ -434,7 +434,7 @@ async function scanPlans(
     listPlanDirectories(plansDirPath(root), UNREADABLE_PUBLISHED_PLANS, live?.schedule),
     listPlanDirectories(draftsDir(root), UNREADABLE_LEGACY_DRAFTS),
     readPendingPlanningRecords(root, repository),
-    bandScan(root, passiveAt, poll?.history),
+    bandScan(root, historyAt, poll?.history),
   ])
   const reads = [
     ...published.slugs.map(
@@ -459,7 +459,7 @@ async function scanPlans(
   summaryScan.publish()
   if (poll && checkpoints) {
     poll.checkpoints = checkpoints.current
-    poll.history = history?.finish(plans)
+    poll.history = history?.finish(plans, live.taskDetails)
   }
   return [...plans, ...published.invalid, ...staged.invalid, ...planning.invalid].sort(
     (left, right) =>
