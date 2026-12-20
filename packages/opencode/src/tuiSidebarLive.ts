@@ -14,6 +14,7 @@ import { errorMessage } from "@makina/core/errorMessage.ts"
 import { ignoreRejection } from "@makina/core/noop.ts"
 import { nowView } from "@makina/core/nowView.ts"
 import { loadNowViewInputs } from "@makina/core/nowViewLoad.ts"
+import { isActiveWork } from "@makina/core/nowViewOpen.ts"
 import type { NowView } from "@makina/core/nowViewTypes.ts"
 import type { StageCard, StageRecord } from "@makina/core/stageRecord.ts"
 import type { TaskLogLine } from "@makina/core/taskLog.ts"
@@ -260,7 +261,7 @@ async function readDetailLog(
 }
 
 function hasLiveClockBlock(view: NowView): boolean {
-  return view.blocks.some((block) => block.state === "working" || block.state === "repairing")
+  return view.blocks.some(isActiveWork)
 }
 
 function sameIdleSnapshot(left: LiveSnapshot, right: LiveSnapshot): boolean {

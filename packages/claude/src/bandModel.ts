@@ -9,6 +9,7 @@
 
 import { parseJsonTextOrError } from "../../core/src/jsonSpans.ts"
 import { MAX_NOW_BLOCKS } from "../../core/src/nowViewBounds.ts"
+import { isActiveWork } from "../../core/src/nowViewOpen.ts"
 import type { NowBand, NowView } from "../../core/src/nowViewTypes.ts"
 import { PANE_NOW_TEXT_CHARACTERS, parseBand } from "./paneNowShapes.ts"
 import { listOf, optional, parseShape, required, type Shape, textOf, wordOf } from "./paneShape.ts"
@@ -88,7 +89,7 @@ function parseBandReading(text: string): BandReading {
 
 /** The redraw pace called for by a view: live while any block is working or repairing, quiet otherwise. */
 function bandPaceOf(view: Pick<NowView, "blocks">): BandPace {
-  if (view.blocks.some((block) => block.state === "working" || block.state === "repairing")) {
+  if (view.blocks.some(isActiveWork)) {
     return "live"
   }
   return "quiet"

@@ -2,7 +2,9 @@
 import { expect, test } from "bun:test"
 import { END_CUT_MARK } from "@makina/core/excerpt.ts"
 import type { NowView } from "@makina/core/nowViewTypes.ts"
+import { WAITING_FOR_CHAT_NOTE } from "@makina/core/planningCard.ts"
 import { inputs, inReview, plan, reading, record, task } from "@makina/core/test/nowViewFixture.ts"
+import { required } from "@makina/core/test/required.ts"
 import { CARD_START, sampleRow } from "@makina/core/test/workCardFixture.ts"
 import { MAX_COMMAND_TEXT_CHARS } from "../src/bridgeProtocol.ts"
 import {
@@ -86,6 +88,32 @@ test("the head and fragments of every state encode, parse and assemble back to t
     const page = parsePaneNowPage(encodePaneNowPage({ digest: head.digest, start: 0, fragments }))
     expect(page?.fragments, name).toEqual(fragments)
     expect(assemblePaneNow(head, fragments)?.view, name).toEqual(view)
+  }
+})
+
+test("planning waiting for its chat retains its wait over the wire and rejects invalid waits", () => {
+  const view = viewOf(
+    inputs({ workCards: [reading({ kind: "planning", note: WAITING_FOR_CHAT_NOTE })] }),
+  )
+  const { head, fragments } = paneNowParts(view, NO_QUEUE, () => undefined)
+  const page = (parts: readonly unknown[]) =>
+    JSON.stringify({ digest: head.digest, start: 0, fragments: parts })
+  const parsed = parsePaneNowPage(page(fragments))
+  expect(parsed?.fragments).toEqual(fragments)
+  expect(assemblePaneNow(head, parsed?.fragments ?? [])?.view).toEqual(view)
+  for (const waits of [true, "x".repeat(LONG)]) {
+    expect(
+      parsePaneNowPage(
+        page(
+          fragments.map((part) => {
+            if (part.part === "block") {
+              return { ...part, block: { ...part.block, waits } }
+            }
+            return part
+          }),
+        ),
+      ),
+    ).toBeUndefined()
   }
 })
 
@@ -206,11 +234,11 @@ test("a refused, unreadable or malformed page is the failure's text and the view
   expect(await readNow(empty, parts.head, NO_HELD_NOW)).toBe(PANE_NOW_CHANGED_TEXT)
   const early = (args: string) => {
     const text = paneNowReply(args) ?? ""
-    const page = parsePaneNowPage(text)
+    const page = required(parsePaneNowPage(text), "the early page")
     const cut = {
       digest: parts.head.digest,
       start: 0,
-      fragments: (page?.fragments ?? []).slice(0, FIRST_PAGE_END),
+      fragments: page.fragments.slice(0, FIRST_PAGE_END),
     }
     return Promise.resolve({ ok: true, text: encodePaneNowPage(cut) })
   }

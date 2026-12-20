@@ -10,6 +10,7 @@ import { RUN_STATE_LABELS, type RunState } from "@makina/core/dashboardTypes.ts"
 import { plainFailureCause } from "@makina/core/errorMessage.ts"
 import { type FactoryProgressSnapshot, loadFactoryProgress } from "@makina/core/factoryProgress.ts"
 import { ignoreRejection } from "@makina/core/noop.ts"
+import { isActiveWork } from "@makina/core/nowViewOpen.ts"
 import type { NowView } from "@makina/core/nowViewTypes.ts"
 import { workLook } from "./footerWork.ts"
 import { createCachedRootResolver } from "./tuiCommand.ts"
@@ -24,7 +25,7 @@ function isActiveNowView(view: NowView | undefined): boolean {
   if (view === undefined || !Array.isArray(view.blocks)) {
     return false
   }
-  return view.blocks.some((block) => block.state === "working" || block.state === "repairing")
+  return view.blocks.some(isActiveWork)
 }
 
 /** True when the progress snapshot represents a live or transitioning run rather than a settled state. */

@@ -78,6 +78,7 @@ import { runApprove } from "@makina/opencode/tuiApprove.ts"
 import { commandScenarios, confirmedItem, retryScenarios } from "./parityCommands.ts"
 import { parityLifecycle } from "./parityHosts.ts"
 import { journalScenarios } from "./parityJournal.ts"
+import { nowPaceScenarios } from "./parityNowPace.ts"
 import { stageScenarios } from "./parityStages.ts"
 
 const { hostFor, approvalRoot } = parityLifecycle()
@@ -486,6 +487,8 @@ for (const hostName of [OPENCODE, SECOND_HOST]) {
     commandScenarios(hostName, hostFor)
   })
 }
+
+nowPaceScenarios()
 
 test("both hosts confirm automatic implementation for a bare approval with --start", async () => {
   const dialogs: string[][] = []

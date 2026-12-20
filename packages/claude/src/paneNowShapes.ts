@@ -205,6 +205,7 @@ const BLOCK_SHAPE: Shape<PaneNowBlockHead> = {
   ),
   headline: required(text),
   sentence: required(text),
+  waits: optional(text),
   clock: optional(text),
   progress: optional(recordOf(PROGRESS_SHAPE)),
   actions: required(actions),

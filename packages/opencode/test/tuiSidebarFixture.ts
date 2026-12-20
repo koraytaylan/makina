@@ -99,8 +99,8 @@ function sidebarClaim(context: TuiContext, path = "session.panel") {
  * Take over the run view's poll timer: the view's own timer never fires, and `run` fires its poll
  * when the test says so. Restored by `mock.restore()`.
  */
-function captureSidebarPoll(): { run: () => void } {
-  const poll = { run: noop }
+function captureSidebarPoll(): { run: () => void; delay?: number } {
+  const poll: { run: () => void; delay?: number } = { run: noop }
   const isSidebarInterval = (interval: unknown): boolean =>
     interval === SIDEBAR_REFRESH_INTERVAL_MS || interval === SIDEBAR_IDLE_REFRESH_INTERVAL_MS
   for (const timerMethod of ["setInterval", "setTimeout"] as const) {
@@ -111,6 +111,9 @@ function captureSidebarPoll(): { run: () => void } {
           const [handler, interval, ...parameters] = args
           if (!isSidebarInterval(interval)) {
             return Reflect.apply(target, receiver, args)
+          }
+          if (typeof interval === "number") {
+            poll.delay = interval
           }
           poll.run = () => {
             if (typeof handler === "function") {

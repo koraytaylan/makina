@@ -212,6 +212,7 @@ test("the settings approve by themselves while the watch covers the item", () =>
   )
   const block = only(view)
   expect([view.state, block.state]).toEqual(["watching", "working"])
+  expect(view.opens).toEqual([])
   expect(view.hint).toBe("Nothing is running: the watch approves the plan once it has checked it.")
   expect(block.headline).toBe("Awaiting automatic approval")
   expect(block.sentence).toBe("The watch will check the plan before approving it.")

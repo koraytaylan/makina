@@ -7,11 +7,16 @@
 import { afterEach, expect, mock, setSystemTime, spyOn, test } from "bun:test"
 import { SESSION_ID_FIELD } from "@makina/core/externalKeys.ts"
 import type { NowViewInputs } from "@makina/core/nowViewInputs.ts"
-import { inputs, NOW } from "@makina/core/test/nowViewFixture.ts"
+import { WAITING_FOR_CHAT_NOTE } from "@makina/core/planningCard.ts"
+import { inputs, NOW, reading } from "@makina/core/test/nowViewFixture.ts"
 import { pollUntil } from "@makina/core/test/timing.ts"
 import type { TestRendererSetup } from "@opentui/core/testing"
 import { testRender } from "@opentui/solid"
 import { TRACKER_LOOK_FRESH_MS } from "../src/tuiSidebarLive.ts"
+import {
+  SIDEBAR_IDLE_REFRESH_INTERVAL_MS,
+  SIDEBAR_REFRESH_INTERVAL_MS,
+} from "../src/tuiSidebarPoll.ts"
 import { NARROW, SCENARIOS, WIDE } from "./nowPanelScenarios.ts"
 import {
   captureSidebarPoll,
@@ -105,6 +110,21 @@ test("the panel reuses its plan cache and accepts tracker data minutes old acros
   expect(await pollUntil(() => load.mock.calls.length > 1, LOAD_WAIT)).toBe(true)
   expect(load.mock.calls[1]?.[1]?.planPoll).toBe(load.mock.calls[0]?.[1]?.planPoll)
   expect(TRACKER_LOOK_FRESH_MS).toBeGreaterThanOrEqual(MINUTE_MS)
+})
+
+test("the panel backs off while planning waits for the chat and returns to live polling when it resumes", async () => {
+  const poll = captureSidebarPoll()
+  const card = reading({ kind: "planning", note: WAITING_FOR_CHAT_NOTE })
+  const load = serveNowInputs().mockResolvedValue(inputs({ workCards: [card] }))
+  const panel = await renderPanel()
+  await waitForFrame(panel, "idle, waiting for this chat")
+  poll.run()
+  expect(await pollUntil(() => poll.delay === SIDEBAR_IDLE_REFRESH_INTERVAL_MS, LOAD_WAIT)).toBe(
+    true,
+  )
+  load.mockResolvedValue(inputs({ workCards: [{ ...card, note: "Writing the plan" }] }))
+  poll.run()
+  expect(await pollUntil(() => poll.delay === SIDEBAR_REFRESH_INTERVAL_MS, LOAD_WAIT)).toBe(true)
 })
 
 test("a failed checkout lookup is displayed and retried at the next poll", async () => {

@@ -187,7 +187,9 @@ test("a model-led planning waiting for the chat is a wait, not work", () => {
     title: "Usage chart",
     note: WAITING_FOR_CHAT_NOTE,
   })
-  const block = only(nowView(inputs({ workCards: [card] }), NOW))
+  const view = nowView(inputs({ workCards: [card] }), NOW)
+  const block = only(view)
+  expect(view.opens).toEqual([])
   expect([block.state, block.headline, block.rail.tone]).toEqual([
     "working",
     "Planning · idle, waiting for this chat",
@@ -195,7 +197,6 @@ test("a model-led planning waiting for the chat is a wait, not work", () => {
   ])
   expect(block.sentence).toBe("No planner is running; the chat's next planning step continues it.")
 })
-
 test("starting hides stale task cards, uses Starting headline, and surfaces preflight witness detail", () => {
   const PreflightAge = 60_000
   const view = nowView(

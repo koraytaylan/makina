@@ -79,6 +79,63 @@ function panelHost() {
   return { panel, focused, host }
 }
 
+/** A controllable timer for the footer and its current delay. */
+function footerTimer() {
+  let tick: () => void = () => undefined
+  let delay: unknown
+  const footerTimers = new Set<unknown>()
+  const restores: Array<() => void> = []
+  const cleared = mock(() => undefined)
+  const isFooterInterval = (interval: unknown): boolean =>
+    interval === REFRESH_INTERVAL_MS || interval === IDLE_REFRESH_INTERVAL_MS
+  for (const timerMethod of ["setInterval", "setTimeout"] as const) {
+    const original = globalThis[timerMethod]
+    const timerSpy = spyOn(globalThis, timerMethod).mockImplementation(
+      new Proxy(original, {
+        apply(target, receiver: unknown, args: unknown[]) {
+          const [handler, interval, ...parameters] = args
+          if (timerMethod === "setTimeout" && !isFooterInterval(interval)) {
+            return Reflect.apply(target, receiver, args)
+          }
+          delay = interval
+          tick = () => {
+            if (typeof handler === "function") {
+              Reflect.apply(handler, receiver, parameters)
+            }
+          }
+          const handle = Reflect.apply(target, receiver, [() => undefined, interval])
+          footerTimers.add(handle)
+          return handle
+        },
+      }),
+    )
+    restores.push(() => timerSpy.mockRestore())
+  }
+  for (const clearMethod of ["clearTimeout", "clearInterval"] as const) {
+    const originalClear = globalThis[clearMethod]
+    const clearSpy = spyOn(globalThis, clearMethod).mockImplementation(
+      new Proxy(originalClear, {
+        apply(target, receiver: unknown, args: unknown[]) {
+          if (footerTimers.delete(args[0])) {
+            cleared()
+          }
+          return Reflect.apply(target, receiver, args)
+        },
+      }),
+    )
+    restores.push(() => clearSpy.mockRestore())
+  }
+  const restore = () => {
+    for (const handle of footerTimers) {
+      clearTimeout(handle as ReturnType<typeof setTimeout>)
+    }
+    for (const restoreSpy of restores) {
+      restoreSpy()
+    }
+  }
+  return { tick: () => tick(), delay: () => delay, cleared, restore }
+}
+
 /** The session the footer harness shows until a test navigates elsewhere. */
 export const FOOTER_SESSION = "first"
 
@@ -120,45 +177,7 @@ export const WORKING_VIEW: NowView = scenarioView("an implementing run")
 export const FAILED_VIEW: NowView = scenarioView("a failed run")
 
 export function footerHarness(sessionRoot = () => "session-root") {
-  let tick: () => void = () => undefined
-  const footerTimers = new Set<unknown>()
-  const cleared = mock(() => undefined)
-  const isFooterInterval = (interval: unknown): boolean =>
-    interval === REFRESH_INTERVAL_MS || interval === IDLE_REFRESH_INTERVAL_MS
-  for (const timerMethod of ["setInterval", "setTimeout"] as const) {
-    const original = globalThis[timerMethod]
-    spyOn(globalThis, timerMethod).mockImplementation(
-      new Proxy(original, {
-        apply(target, receiver: unknown, args: unknown[]) {
-          const [handler, interval, ...parameters] = args
-          if (timerMethod === "setTimeout" && !isFooterInterval(interval)) {
-            return Reflect.apply(target, receiver, args)
-          }
-          tick = () => {
-            if (typeof handler === "function") {
-              Reflect.apply(handler, receiver, parameters)
-            }
-          }
-          const handle = Reflect.apply(target, receiver, [() => undefined, interval])
-          footerTimers.add(handle)
-          return handle
-        },
-      }),
-    )
-  }
-  for (const clearMethod of ["clearTimeout", "clearInterval"] as const) {
-    const originalClear = globalThis[clearMethod]
-    spyOn(globalThis, clearMethod).mockImplementation(
-      new Proxy(originalClear, {
-        apply(target, receiver: unknown, args: unknown[]) {
-          if (footerTimers.delete(args[0])) {
-            cleared()
-          }
-          return Reflect.apply(target, receiver, args)
-        },
-      }),
-    )
-  }
+  const timer = footerTimer()
   const load = spyOn(progressModule, "loadFactoryProgress").mockResolvedValue(INITIAL_PROGRESS)
   const work = spyOn(nowLoadModule, "loadNowView").mockResolvedValue(WORKING_VIEW)
   const resolveRoot = spyOn(gitRepositoryModule, "tryRepositoryRoot").mockImplementation(
@@ -184,5 +203,11 @@ export function footerHarness(sessionRoot = () => "session-root") {
       },
     },
   } as unknown as TuiContext
-  return { context, load, work, resolveRoot, tick: () => tick(), cleared, panel, focused }
+  const restore = () => {
+    timer.restore()
+    load.mockRestore()
+    work.mockRestore()
+    resolveRoot.mockRestore()
+  }
+  return { context, load, work, resolveRoot, ...timer, panel, focused, restore }
 }

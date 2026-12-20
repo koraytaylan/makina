@@ -10,11 +10,16 @@ const OPEN_FOR_WORK = "work"
 /** The reason a block that needs a person gives, after its id. */
 const OPEN_FOR_NEEDS = "needs"
 
-/** The reasons of `blocks`, in their order: none for a block that waits in review. */
+/** Whether a block is at work now, rather than waiting for a chat, the watch or review. */
+function isActiveWork(block: NowBlock): boolean {
+  return block.state === "repairing" || (block.state === "working" && block.waits === undefined)
+}
+
+/** The reasons of `blocks`, in their order: none for blocks that only wait. */
 function openReasons(blocks: readonly NowBlock[]): string[] {
   const reasons: string[] = []
   for (const block of blocks) {
-    if (block.state === "working" || block.state === "repairing") {
+    if (isActiveWork(block)) {
       reasons.push(`${block.id}|${OPEN_FOR_WORK}`)
     } else if (block.state === "needs you") {
       reasons.push(`${block.id}|${OPEN_FOR_NEEDS}`)
@@ -76,4 +81,4 @@ function openDecision(
 }
 
 export type { OpenMemory }
-export { OPEN_FOR_NEEDS, OPEN_FOR_WORK, openDecision, openReasons }
+export { isActiveWork, OPEN_FOR_NEEDS, OPEN_FOR_WORK, openDecision, openReasons }
