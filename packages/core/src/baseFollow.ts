@@ -2,12 +2,14 @@
  * The local base branch following the remote one after a delivered request merged: the only code in
  * makina that moves a base branch to a commit it did not create.
  */
+import { randomUUID } from "node:crypto"
 import {
   forwardBase,
   gitReason,
   heldPathsReason,
   NOTHING_CHANGED,
   staleMoveReason,
+  startRefusal,
 } from "./baseForward.ts"
 import { countOf } from "./countText.ts"
 import { excerpt } from "./excerpt.ts"
@@ -111,9 +113,8 @@ async function stagedRefusal(root: string, remoteBase: string): Promise<string |
  * every commit `local` leaves behind was proven to be part of the merged request. The reset keeps
  * every uncommitted change in the files it does not change, but would unstage a staged one, so a
  * checkout whose index holds a change is refused first. The proof holds for `local` on the base
- * branch only: a reset that moved the checkout from any other commit or branch is undone and refused
- * ({@link staleMoveReason}).
- * @throws {Error} When Git cannot read what the reset moved or cannot undo it, or left HEAD anywhere
+ * branch only. Only a proven stale move can be undone ({@link staleMoveReason}).
+ * @throws {Error} When Git cannot read what the reset moved or cannot undo it, or left the base branch anywhere
  * but the remote base.
  */
 async function provenMove(root: string, local: string, target: FollowTarget): Promise<BaseFollow> {
@@ -125,21 +126,21 @@ async function provenMove(root: string, local: string, target: FollowTarget): Pr
   if (staged !== undefined) {
     return { kind: "refused", reason: staged }
   }
-  const result = await git(root, ["reset", "--keep", remoteBase])
+  const move = { baseBranch, from: local, to: remoteBase }
+  const start = await startRefusal(root, move)
+  if (start !== undefined) {
+    return { kind: "refused", reason: start }
+  }
+  const reflogAction = `reset (${randomUUID()})`
+  const result = await git(root, ["reset", "--keep", remoteBase], { reflogAction })
   if (result.code !== 0) {
-    const held = await heldPathsReason(root, { baseBranch, from: local, to: remoteBase })
+    const held = await heldPathsReason(root, move)
     const reason = held ?? `the move to ${shortOid(remoteBase)} was refused: ${gitReason(result)}`
     return { kind: "refused", reason: `${reason}; ${NOTHING_CHANGED}` }
   }
-  const stale = await staleMoveReason(root, local, baseBranch)
+  const stale = await staleMoveReason(root, move, reflogAction)
   if (stale !== undefined) {
     return { kind: "refused", reason: stale }
-  }
-  const head = await revParse(root, "HEAD")
-  if (head !== remoteBase) {
-    throw new Error(
-      `the base checkout ${root} is at ${shortOid(head)} after its move to ${shortOid(remoteBase)}`,
-    )
   }
   return { kind: "moved", from: local, to: remoteBase, proven }
 }
@@ -154,7 +155,7 @@ async function provenMove(root: string, local: string, target: FollowTarget): Pr
  * person's uncommitted changes are never judged: they stay as they are through either move, which
  * Git refuses whole when it would change a file holding one, and a staged change refuses the proven
  * move. A refusal changes nothing. Git runs without hooks.
- * @throws {Error} When Git fails, or a move left HEAD anywhere but the remote base.
+ * @throws {Error} When Git fails, or a move left the base branch anywhere but the remote base.
  */
 async function followRemoteBase(root: string, target: FollowTarget): Promise<BaseFollow> {
   const refusal = await checkoutRefusal(root, target.baseBranch)

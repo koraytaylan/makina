@@ -11,6 +11,7 @@ import {
   GIT_INDEX_FILE_KEY,
   GIT_NO_REPLACE_OBJECTS_KEY,
   GIT_OPTIONAL_LOCKS_KEY,
+  GIT_REFLOG_ACTION_KEY,
   LC_ALL_KEY,
 } from "./externalKeys.ts"
 import { PRIVATE_DIRECTORY_MODE, PRIVATE_FILE_MODE } from "./fsPath.ts"
@@ -86,10 +87,14 @@ const gitEnvironment = (environment: HostEnvironment = hostEnvironment()): NodeJ
 /** The environment of one Git invocation, with its private index if it has one. */
 function invocationEnvironment({
   indexFile,
+  reflogAction,
   committedParents,
   cLocale,
 }: GitOptions): NodeJS.ProcessEnv {
   const environment = gitEnvironment()
+  if (reflogAction !== undefined) {
+    environment[GIT_REFLOG_ACTION_KEY] = reflogAction
+  }
   if (cLocale) {
     environment[LC_ALL_KEY] = "C"
   }
@@ -105,6 +110,8 @@ function invocationEnvironment({
 
 /** Optional per-invocation Git process inputs. */
 interface GitOptions {
+  /** Identify this invocation in the reflog when judging whether a move is safe to undo. */
+  reflogAction?: string
   /** Use Git's untranslated diagnostics when the caller distinguishes exact outcomes. */
   cLocale?: boolean
   /** Judge ancestry by the stored commits, ignoring local grafts and replacement refs. */

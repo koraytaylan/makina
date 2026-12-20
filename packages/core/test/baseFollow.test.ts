@@ -2,6 +2,8 @@ import { expect, test } from "bun:test"
 import { readFile, writeFile } from "node:fs/promises"
 import { join } from "node:path"
 import { type BaseFollow, followRemoteBase, provenMove } from "../src/baseFollow.ts"
+import { shellQuote } from "../src/execution.ts"
+import { GIT_REFLOG_ACTION_KEY } from "../src/externalKeys.ts"
 import { gitOk, shortOid } from "../src/git.ts"
 import { fetchRemoteCommit } from "../src/gitRemote.ts"
 import { currentBranch, revParse } from "../src/gitRepository.ts"
@@ -16,6 +18,8 @@ import {
   reaches,
   repositoryState,
 } from "./deliveryFixtures.ts"
+import { sh } from "./execution.ts"
+import { withProgramStub } from "./programStub.ts"
 
 const BASE_REF = `refs/heads/${BASE}`
 
@@ -83,6 +87,52 @@ test("a squash merge moves the local base to the remote base once its approval c
   expect(await statusClean(fixture.root)).toBe(true)
   expect(await droppedUnmerged(fixture, fixture.approval)).toEqual([])
 })
+
+/** Run a real Git command in the window between the base move and the host's next Git read. */
+async function afterBaseMove(root: string, command: string, check: () => Promise<void>) {
+  const git = shellQuote((await sh(root, "command -v git")).output.trim())
+  const script = [
+    'case "$*" in',
+    `  *" merge --ff-only "*|*" reset --keep "*) ${git} "$@" || exit`,
+    `    unset ${GIT_REFLOG_ACTION_KEY} && exec ${git} ${command} ;;`,
+    "esac",
+    `exec ${git} "$@"`,
+  ]
+  await withProgramStub("git", script.join("\n"), check)
+}
+
+for (const [method, kind] of [
+  ["merge", "forwarded"],
+  ["squash", "moved"],
+] as const) {
+  test(`a switch after a ${method} leaves the new checkout intact and reports the moved base`, async () => {
+    const fixture = await deliveredPlan()
+    const { root, base } = fixture
+    const remoteBase = await mergedRemoteBase(fixture, method)
+    await gitOk(root, ["branch", "personal", base])
+    await afterBaseMove(root, "switch -q personal", async () => {
+      expect(await follow(fixture, remoteBase)).toMatchObject({ kind, to: remoteBase })
+    })
+    expect(await revParse(root, BASE_REF)).toBe(remoteBase)
+    expect(await currentBranch(root)).toBe("personal")
+    expect(await revParse(root, "HEAD")).toBe(base)
+    expect(await statusClean(root)).toBe(true)
+  })
+
+  test(`a user commit after a ${method} stays in place and the changed base is reported`, async () => {
+    const fixture = await deliveredPlan()
+    const { root } = fixture
+    const remoteBase = await mergedRemoteBase(fixture, method)
+    await afterBaseMove(root, "commit -q --allow-empty -m personal", async () => {
+      await expect(follow(fixture, remoteBase)).rejects.toThrow(
+        `after its move to ${shortOid(remoteBase)}`,
+      )
+    })
+    expect(await revParse(root, "HEAD^")).toBe(remoteBase)
+    expect(await gitOk(root, ["log", "-1", "--format=%s"])).toBe("personal\n")
+    expect(await statusClean(root)).toBe(true)
+  })
+}
 
 test("a rebase merge moves the local base to the remote base once its approval commit is proven merged", async () => {
   const fixture = await deliveredPlan()
@@ -223,27 +273,27 @@ async function staleMove(fixture: DeliveredPlan, judged: string, remoteBase: str
   return { outcome, unchanged: (await repositoryState(fixture.root)) === before }
 }
 
-test("a commit made on the base after its commits were proven is never moved past: the move is undone and refused", async () => {
+test("a commit made on the base after its commits were proven refuses the reset before it runs", async () => {
   const fixture = await deliveredPlan()
   const remoteBase = await mergedRemoteBase(fixture, "squash")
   const later = await commitFile(fixture.root, "second.txt", "approve 0002-other")
   expect(await staleMove(fixture, fixture.approval, remoteBase)).toEqual({
     outcome: {
       kind: "refused",
-      reason: `the base checkout ${fixture.root} was at ${shortOid(later)} on branch main when it was moved, not at the ${shortOid(fixture.approval)} of main that was judged, so the move was undone; nothing changed`,
+      reason: `main moved from ${shortOid(fixture.approval)} to ${shortOid(later)} in the base checkout ${fixture.root}; nothing changed`,
     },
     unchanged: true,
   })
 })
 
-test("a checkout that left the base branch after its commits were proven is put back, and the move refused", async () => {
+test("a checkout that left the base branch after its commits were proven refuses the reset before it runs", async () => {
   const fixture = await deliveredPlan()
   const remoteBase = await mergedRemoteBase(fixture, "squash")
   await gitOk(fixture.root, ["switch", "-q", "-c", "elsewhere"])
   const { outcome, unchanged } = await staleMove(fixture, fixture.approval, remoteBase)
   expect(outcome).toEqual({
     kind: "refused",
-    reason: `the base checkout ${fixture.root} was at ${shortOid(fixture.approval)} on branch elsewhere when it was moved, not at the ${shortOid(fixture.approval)} of main that was judged, so the move was undone; nothing changed`,
+    reason: `the base checkout ${fixture.root} is on branch elsewhere, not main; nothing changed`,
   })
   expect(unchanged).toBe(true)
 })

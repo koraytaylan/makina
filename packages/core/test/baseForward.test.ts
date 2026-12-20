@@ -12,6 +12,7 @@ const directories = scratchDirectories("makina-base-forward-")
 
 /** The base branch of every fixture. */
 const BASE = "main"
+const ACTION = "merge test"
 
 /** The most files the move of a fixture changes when a test asks for many. */
 const MANY_FILES = 7
@@ -227,14 +228,25 @@ test("a commit that does not descend from the judged one is refused with Git's r
   expect(await repositoryState(fixture.root)).toBe(before)
 })
 
+test("another checkout at the same target is never taken as evidence for a rollback", async () => {
+  const { root, from, to } = await moveFixture(["a.txt"])
+  await gitOk(root, ["switch", "-q", "-c", "elsewhere"])
+  await gitOk(root, ["merge", "--ff-only", to], { reflogAction: ACTION })
+  await gitOk(root, ["switch", "-q", "side"])
+  const before = await repositoryState(root)
+  await expect(staleMoveReason(root, { baseBranch: BASE, from, to }, ACTION)).rejects.toThrow(
+    `is on branch side at ${shortOid(to)}. The move could not be verified and no rollback was attempted`,
+  )
+  expect(await repositoryState(root)).toBe(before)
+})
+
 test("a move that started on another commit is undone and refused", async () => {
-  const fixture = await moveFixture(["a.txt"])
-  const { root, from, to } = fixture
+  const { root, from, to } = await moveFixture(["a.txt"])
   // The merge ran at `from`; the judgement it is compared with was made for another commit.
-  await gitOk(root, ["merge", "--ff-only", "--no-stat", to])
+  await gitOk(root, ["merge", "--ff-only", "--no-stat", to], { reflogAction: ACTION })
   const judged = await revParse(root, "ORIG_HEAD")
   expect(judged).toBe(from)
-  expect(await staleMoveReason(root, to, BASE)).toBe(
+  expect(await staleMoveReason(root, { from: to, to, baseBranch: BASE }, ACTION)).toBe(
     `the base checkout ${root} was at ${shortOid(from)} on branch ${BASE} when it was moved, not at the ${shortOid(to)} of ${BASE} that was judged, so the move was undone; nothing changed`,
   )
   expect(await revParse(root, "HEAD")).toBe(from)
@@ -243,11 +255,10 @@ test("a move that started on another commit is undone and refused", async () => 
 })
 
 test("a move that started on another branch is undone and refused, and that branch is put back", async () => {
-  const fixture = await moveFixture(["a.txt"])
-  const { root, from, to } = fixture
+  const { root, from, to } = await moveFixture(["a.txt"])
   await gitOk(root, ["switch", "-q", "-c", "elsewhere"])
-  await gitOk(root, ["merge", "--ff-only", "--no-stat", to])
-  expect(await staleMoveReason(root, from, BASE)).toBe(
+  await gitOk(root, ["merge", "--ff-only", "--no-stat", to], { reflogAction: ACTION })
+  expect(await staleMoveReason(root, { from, to, baseBranch: BASE }, ACTION)).toBe(
     `the base checkout ${root} was at ${shortOid(from)} on branch elsewhere when it was moved, not at the ${shortOid(from)} of ${BASE} that was judged, so the move was undone; nothing changed`,
   )
   expect(await revParse(root, "refs/heads/elsewhere")).toBe(from)
@@ -255,10 +266,9 @@ test("a move that started on another branch is undone and refused, and that bran
 })
 
 test("a move that started where it was judged stands", async () => {
-  const fixture = await moveFixture(["a.txt"])
-  const { root, from, to } = fixture
-  await gitOk(root, ["merge", "--ff-only", "--no-stat", to])
-  expect(await staleMoveReason(root, from, BASE)).toBeUndefined()
+  const { root, from, to } = await moveFixture(["a.txt"])
+  await gitOk(root, ["merge", "--ff-only", "--no-stat", to], { reflogAction: ACTION })
+  expect(await staleMoveReason(root, { from, to, baseBranch: BASE }, ACTION)).toBeUndefined()
   expect(await revParse(root, "HEAD")).toBe(to)
 })
 
@@ -274,13 +284,12 @@ test("a no-op forward returns moved without inspecting stale ORIG_HEAD", async (
 })
 
 test("a stale move undone with staged unrelated changes preserves what was staged", async () => {
-  const fixture = await moveFixture(["a.txt"])
-  const { root, from, to } = fixture
+  const { root, from, to } = await moveFixture(["a.txt"])
   await write(root, "staged.txt", "staged\n")
   await gitOk(root, ["add", "staged.txt"])
   await write(root, "staged.txt", "unstaged\n")
-  await gitOk(root, ["merge", "--ff-only", "--no-stat", to])
-  expect(await staleMoveReason(root, to, BASE)).toStartWith(
+  await gitOk(root, ["merge", "--ff-only", "--no-stat", to], { reflogAction: ACTION })
+  expect(await staleMoveReason(root, { from: to, to, baseBranch: BASE }, ACTION)).toStartWith(
     `the base checkout ${root} was at ${shortOid(from)}`,
   )
   expect(await revParse(root, "HEAD")).toBe(from)

@@ -3,12 +3,20 @@
  * of its own. The uncommitted changes in that checkout are the person's: Git carries them across the
  * move, staged or not, or refuses the move whole, and a refused move changes nothing.
  */
+import { randomUUID } from "node:crypto"
 import { namedPaths } from "./baseCheckout.ts"
 import { countOf } from "./countText.ts"
 import { excerpt } from "./excerpt.ts"
 import { branchLabel } from "./factoryContext.ts"
 import { git, gitOk, shortOid } from "./git.ts"
-import { BRANCH_REF_PREFIX, currentBranch, isAncestor, revParse } from "./gitRepository.ts"
+import {
+  BRANCH_REF_PREFIX,
+  branchHead,
+  currentBranch,
+  headAndBranch,
+  isAncestor,
+  revParse,
+} from "./gitRepository.ts"
 import { diffNameOnly, uncommittedPaths } from "./gitStatus.ts"
 
 /** Bound on a Git message quoted in a refusal. */
@@ -22,7 +30,7 @@ const FAST_FORWARD_RANGE = /[0-9a-f]{4,}\.\.[0-9a-f]{4,}/u
 
 /** What a fast-forward of the base checkout did. */
 type BaseForward =
-  /** The base branch and its checkout are at `to`; every uncommitted change is as it was. */
+  /** The named base branch reached `to`; every uncommitted change is as it was. */
   | { kind: "forwarded"; to: string }
   /** Nothing changed, for `reason`. */
   | { kind: "refused"; reason: string }
@@ -75,39 +83,65 @@ async function refusedReason(
   return `the fast-forward to ${shortOid(target.to)} was refused: ${gitReason(result)}`
 }
 
+/** The last update of this ref must be this invocation's, including both ends of the move. */
+async function recordedMove(
+  root: string,
+  ref: string,
+  { action, moved, to }: { action: string; moved: string; to: string },
+) {
+  const log = await gitOk(root, ["reflog", "show", "-2", "-z", "--format=%H %gs", ref])
+  const [latest, prior] = log.split("\0")
+  return latest?.startsWith(`${to} ${action}`) && prior?.startsWith(`${moved} `)
+}
+
 /**
- * The reason a move that did not start at `from` on the base branch is refused, after undoing it, or
- * undefined when the move stands. What was judged holds for `from` on the base branch only, and a
- * person may have committed or switched branches since: Git's `ORIG_HEAD`, which a merge and a
- * reset both set to the commit they ran on, even when they move nothing, and the current branch
- * show where the move started, and a reset that keeps local changes puts the checkout back there.
- * That reset keeps every uncommitted change but leaves a staged one unstaged.
- * @throws {Error} When Git cannot read what was moved or cannot undo it.
+ * Judge the named base, even if a person switched away after the move. ORIG_HEAD alone cannot
+ * authorize an undo: the branch and HEAD must both still record our move to the exact target.
+ * @throws {Error} When the move cannot be verified or safely undone.
  */
 async function staleMoveReason(
   root: string,
-  from: string,
-  baseBranch: string,
+  { from, to, baseBranch }: ForwardTarget,
+  action: string,
 ): Promise<string | undefined> {
   const moved = await revParse(root, "ORIG_HEAD")
-  const branch = await currentBranch(root)
-  if (moved === from && branch === baseBranch) {
+  const base = await branchHead(root, baseBranch)
+  if (moved === from && base === to) {
     return undefined
   }
-  // Inverse 2-way merge + soft reset restores HEAD and moved paths while preserving unrelated staged changes.
-  await gitOk(root, ["read-tree", "-m", "-u", "HEAD", moved])
-  await gitOk(root, ["reset", "--soft", moved])
+  const branch = await currentBranch(root)
+  const ref = `${BRANCH_REF_PREFIX}${branch}`
+  const evidence = { action, moved, to }
+  const recorded =
+    branch !== "" &&
+    moved !== to &&
+    (await recordedMove(root, ref, evidence)) &&
+    (await recordedMove(root, "HEAD", evidence))
+  const checkout = await headAndBranch(root)
+  if (!recorded || checkout?.branch !== branch || checkout.head !== to) {
+    let observed = "an unknown HEAD"
+    if (checkout !== undefined) {
+      observed = `${branchLabel(checkout.branch)} at ${shortOid(checkout.head)}`
+    }
+    throw new Error(
+      `the base checkout ${root} has ${baseBranch} at ${shortOid(base)} after its move to ${shortOid(to)} and is on ${observed}. The move could not be verified and no rollback was attempted`,
+    )
+  }
+  // Preserve unrelated staged changes and never reset a new HEAD that appeared since the check.
+  await gitOk(root, ["read-tree", "-m", "-u", to, moved])
+  await gitOk(root, ["update-ref", "--no-deref", ref, moved, to])
   return `the base checkout ${root} was at ${shortOid(moved)} on ${branchLabel(branch)} when it was moved, not at the ${shortOid(from)} of ${baseBranch} that was judged, so the move was undone; ${NOTHING_CHANGED}`
 }
 
 /** The refusal of a checkout that is not on the base branch at `from`, or undefined. */
 async function startRefusal(root: string, target: ForwardTarget): Promise<string | undefined> {
   const { baseBranch, from } = target
-  const branch = await currentBranch(root)
+  const checkout = await headAndBranch(root)
+  const branch = checkout?.branch ?? (await currentBranch(root))
   if (branch !== baseBranch) {
     return `the base checkout ${root} is on ${branchLabel(branch)}, not ${baseBranch}; ${NOTHING_CHANGED}`
   }
-  const head = await revParse(root, "HEAD")
+  const head = checkout?.head ?? (await revParse(root, "HEAD"))
   if (head !== from) {
     return `${baseBranch} moved from ${shortOid(from)} to ${shortOid(head)} in the base checkout ${root}; ${NOTHING_CHANGED}`
   }
@@ -118,9 +152,8 @@ async function startRefusal(root: string, target: ForwardTarget): Promise<string
  * Fast-forward the base checkout at `root` from `target.from` to `target.to`, and nothing else: Git
  * refuses anything that is not a fast-forward, and a move that would overwrite an uncommitted
  * change, even one Git ignores. Changes in other files, staged ones and untracked files
- * included, stay exactly as they are. A move that started at any other commit or on any other branch
- * is undone and refused ({@link staleMoveReason}), so no branch but the base is ever forwarded. Git
- * runs without hooks.
+ * included, stay exactly as they are. Only a proven stale move can be undone ({@link staleMoveReason}).
+ * Git runs without hooks.
  * @returns What happened; a refusal changed nothing and says why.
  * @throws {Error} When Git cannot read what the merge moved, cannot undo a stale move, or left the
  * base branch anywhere but `target.to`.
@@ -134,7 +167,10 @@ async function forwardBase(root: string, target: ForwardTarget): Promise<BaseFor
   if (from === to) {
     return { kind: "forwarded", to }
   }
-  const result = await git(root, ["merge", "--ff-only", "--no-overwrite-ignore", "--no-stat", to])
+  const reflogAction = `merge ${to} (${randomUUID()})`
+  const result = await git(root, ["merge", "--ff-only", "--no-overwrite-ignore", "--no-stat", to], {
+    reflogAction,
+  })
   if (result.code !== 0) {
     const reason = await refusedReason(root, target, result)
     return { kind: "refused", reason: `${reason}; ${NOTHING_CHANGED}` }
@@ -150,18 +186,12 @@ async function forwardBase(root: string, target: ForwardTarget): Promise<BaseFor
       reason: `${baseBranch} was already at ${shortOid(headNow)} instead of moving from ${shortOid(from)}; ${NOTHING_CHANGED}`,
     }
   }
-  const stale = await staleMoveReason(root, from, baseBranch)
+  const stale = await staleMoveReason(root, target, reflogAction)
   if (stale !== undefined) {
     return { kind: "refused", reason: stale }
-  }
-  const head = await revParse(root, `${BRANCH_REF_PREFIX}${baseBranch}`)
-  if (head !== to) {
-    throw new Error(
-      `the base checkout ${root} has ${baseBranch} at ${shortOid(head)} after its move to ${shortOid(to)}`,
-    )
   }
   return { kind: "forwarded", to }
 }
 
 export type { BaseForward, ForwardTarget }
-export { forwardBase, gitReason, heldPathsReason, NOTHING_CHANGED, staleMoveReason }
+export { forwardBase, gitReason, heldPathsReason, NOTHING_CHANGED, staleMoveReason, startRefusal }

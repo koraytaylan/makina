@@ -1240,6 +1240,11 @@ a missing planning or task checkout target that checkout alone.
   nothing moves and the refusal names the files: commit, stash or move them,
   then run the command again. A finished run that could not land keeps its
   plan branch and lands when you start the plan again.
+- If you switch branches after a move, makina checks the named base branch
+  and leaves your new checkout alone. It undoes an unexpected move only
+  when the checkout and branch still record that exact operation. If it
+  cannot verify the move, it reports what it found so you can inspect the
+  branch before continuing.
 - A run starts from the commit your base branch is at. What you have not
   committed is not part of it.
 
