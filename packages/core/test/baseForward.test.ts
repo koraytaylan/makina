@@ -96,9 +96,11 @@ test("unstaged, staged and untracked changes elsewhere are exactly as they were 
   expect(await currentBranch(root)).toBe(BASE)
 })
 
-test("a clean base checkout is forwarded to the commit", async () => {
+test("a quiet merge reports the verified forward even when Git prints no range", async () => {
   const fixture = await moveFixture(["a.txt", "e.txt"])
+  await gitOk(fixture.root, ["config", `branch.${BASE}.mergeOptions`, "--quiet"])
   expect(await forward(fixture)).toEqual({ kind: "forwarded", to: fixture.to })
+  expect(await revParse(fixture.root, "HEAD")).toBe(fixture.to)
   expect(await porcelain(fixture.root)).toBe("")
   expect(await readFile(join(fixture.root, "e.txt"), "utf8")).toBe("e.txt moved\n")
 })
@@ -265,16 +267,18 @@ test("a move that started on another branch is undone and refused, and that bran
   expect(await revParse(root, `refs/heads/${BASE}`)).toBe(from)
 })
 
-test("a move that started where it was judged stands", async () => {
+test("merging an ancestor never reports a forward or rolls the base back", async () => {
   const { root, from, to } = await moveFixture(["a.txt"])
-  await gitOk(root, ["merge", "--ff-only", "--no-stat", to], { reflogAction: ACTION })
-  expect(await staleMoveReason(root, { from, to, baseBranch: BASE }, ACTION)).toBeUndefined()
-  expect(await revParse(root, "HEAD")).toBe(to)
+  await gitOk(root, ["merge", "--ff-only", to])
+  const before = await repositoryState(root)
+  expect(await refusalOf({ root, from: to, to: from })).toContain(
+    `already contains ${shortOid(from)}`,
+  )
+  expect(await repositoryState(root)).toBe(before)
 })
 
 test("a no-op forward returns moved without inspecting stale ORIG_HEAD", async () => {
-  const fixture = await moveFixture(["a.txt"])
-  const { root, from } = fixture
+  const { root, from } = await moveFixture(["a.txt"])
   const before = await repositoryState(root)
   expect(await forwardBase(root, { baseBranch: BASE, from, to: from })).toEqual({
     kind: "forwarded",

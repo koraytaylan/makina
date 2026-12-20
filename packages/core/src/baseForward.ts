@@ -25,9 +25,6 @@ const MAX_QUOTED_CHARACTERS = 200
 /** What every refusal adds: the person learns that the base checkout is as it was. */
 const NOTHING_CHANGED = "nothing changed"
 
-/** Output printed by a real `git merge --ff-only` that moved HEAD (never by an up-to-date no-op). */
-const FAST_FORWARD_RANGE = /[0-9a-f]{4,}\.\.[0-9a-f]{4,}/u
-
 /** What a fast-forward of the base checkout did. */
 type BaseForward =
   /** The named base branch reached `to`; every uncommitted change is as it was. */
@@ -109,6 +106,9 @@ async function staleMoveReason(
   if (moved === from && base === to) {
     return undefined
   }
+  if (moved === from && base === from && (await isAncestor(root, to, from))) {
+    return `${baseBranch} at ${shortOid(from)} already contains ${shortOid(to)}; ${NOTHING_CHANGED}`
+  }
   const branch = await currentBranch(root)
   const ref = `${BRANCH_REF_PREFIX}${branch}`
   const evidence = { action, moved, to }
@@ -159,7 +159,7 @@ async function startRefusal(root: string, target: ForwardTarget): Promise<string
  * base branch anywhere but `target.to`.
  */
 async function forwardBase(root: string, target: ForwardTarget): Promise<BaseForward> {
-  const { baseBranch, from, to } = target
+  const { from, to } = target
   const start = await startRefusal(root, target)
   if (start !== undefined) {
     return { kind: "refused", reason: start }
@@ -174,17 +174,6 @@ async function forwardBase(root: string, target: ForwardTarget): Promise<BaseFor
   if (result.code !== 0) {
     const reason = await refusedReason(root, target, result)
     return { kind: "refused", reason: `${reason}; ${NOTHING_CHANGED}` }
-  }
-  if (!FAST_FORWARD_RANGE.test(result.stdout)) {
-    const concurrent = await startRefusal(root, target)
-    if (concurrent !== undefined) {
-      return { kind: "refused", reason: concurrent }
-    }
-    const headNow = await revParse(root, "HEAD")
-    return {
-      kind: "refused",
-      reason: `${baseBranch} was already at ${shortOid(headNow)} instead of moving from ${shortOid(from)}; ${NOTHING_CHANGED}`,
-    }
   }
   const stale = await staleMoveReason(root, target, reflogAction)
   if (stale !== undefined) {
