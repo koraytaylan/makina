@@ -88,7 +88,11 @@ function stateOf(
     return "needs you"
   }
   for (const state of ["repairing", "working", "in review"] as const) {
-    if (blocks.some((block) => block.state === state)) {
+    if (
+      blocks.some(
+        (block) => block.state === state && (state !== "working" || block.waits === undefined),
+      )
+    ) {
       return state
     }
   }
@@ -139,6 +143,13 @@ function reviewHint(watch: NowWatch): string {
 
 /** The one line under the view, told from what the view shows and not from its state word alone. */
 function hintOf(state: NowState, blocks: readonly NowBlock[], watch: NowWatch): string {
+  const waiting = blocks.find((block) => block.waits !== undefined)
+  if (waiting !== undefined && (state === "idle" || state === "watching" || state === "auto")) {
+    return `Nothing is running: ${waiting.waits}.`
+  }
+  if (state === "auto" && (watch.kind === "unverified" || watch.kind === "unreadable")) {
+    return idleHint(watch)
+  }
   switch (state) {
     case "needs you": {
       const first = blocks.find((block) => block.state === "needs you")

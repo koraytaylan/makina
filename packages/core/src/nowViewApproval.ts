@@ -86,6 +86,7 @@ const APPROVAL_BLOCKS: Readonly<
     {
       headline: string
       sentence?: string
+      waits?: string
       tone: NowTone
       state: NowBlockState
       group: NowGroup
@@ -103,6 +104,7 @@ const APPROVAL_BLOCKS: Readonly<
   automatic: {
     headline: "Awaiting automatic approval",
     sentence: "The watch will check the plan before approving it.",
+    waits: "the watch approves the plan once it has checked it",
     tone: "wait",
     state: "working",
     group: "working",
@@ -170,6 +172,7 @@ function approvalDraft(
       rail: railOf(ctx, approvalKind(owner), "approve", words.tone),
       headline: words.headline,
       sentence: words.sentence ?? approvalSentence(plans.length, rows.length, owner),
+      ...(words.waits !== undefined && { waits: words.waits }),
       ...(waited !== undefined && { clock: waited }),
       sections: [
         ...cardsSection(words.section, [card]),

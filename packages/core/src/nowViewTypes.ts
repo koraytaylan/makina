@@ -216,6 +216,8 @@ interface NowBlock {
   readonly rail: NowRail
   readonly headline: string
   readonly sentence: string
+  /** Why nothing runs for this block yet, as `the chat's next planning step continues it`; absent while it runs or needs a person. */
+  readonly waits?: string
   readonly clock?: string
   readonly progress?: NowProgress
   readonly sections: readonly NowSection[]

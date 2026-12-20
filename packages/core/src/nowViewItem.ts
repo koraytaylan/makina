@@ -21,7 +21,10 @@ import type { StoredWorkCard } from "./workCards.ts"
 const PLANNING_SENTENCE = "Writing the plan with the architects."
 /** What a planning between two steps says: nothing runs until the chat takes the next one. */
 const PLANNING_IDLE_SENTENCE = "No planner is running; the chat's next planning step continues it."
+const PLANNING_IDLE_WAITS = "the chat's next planning step continues it"
 const BLOCKED_SENTENCE = "The item could not be worked."
+/** Said first when the same item also has a staged plan, which is approved in its own block. */
+const BLOCKED_STAGED_SENTENCE = "Its staged plan awaits approval in its own block."
 const BLOCKED_AGAIN_SENTENCE = "Read it again as it is, or change it on the tracker first."
 const BLOCKED_WATCHED_SENTENCE = "The watch reads it again once it changes on the tracker."
 const BLOCKED_BUSY_SENTENCE = "It can be read again once the watch or auto mode has stopped."
@@ -64,12 +67,14 @@ function planningWords(card: StoredWorkCard): {
   headline: string
   sentence: string
   tone: NowTone
+  waits?: string
 } {
   if (card.note === WAITING_FOR_CHAT_NOTE) {
     return {
       headline: "Planning \u00b7 idle, waiting for this chat",
       sentence: PLANNING_IDLE_SENTENCE,
       tone: "wait",
+      waits: PLANNING_IDLE_WAITS,
     }
   }
   return { headline: "Planning", sentence: card.note ?? PLANNING_SENTENCE, tone: "work" }
@@ -77,7 +82,7 @@ function planningWords(card: StoredWorkCard): {
 
 /** The block of a host-driven planning. */
 function planningDraft(ctx: NowContext, card: StoredWorkCard): NowDraft {
-  const { headline, sentence, tone } = planningWords(card)
+  const { headline, sentence, tone, waits } = planningWords(card)
   return {
     block: {
       id: `planning:${card.id}`,
@@ -86,6 +91,7 @@ function planningDraft(ctx: NowContext, card: StoredWorkCard): NowDraft {
       rail: railOf(ctx, "proposal", "plan", tone),
       headline,
       sentence: oneLine(sentence, NOW_NOTE_CHARACTERS),
+      ...(waits !== undefined && { waits }),
       clock: clockText(ctx.now, card.startedAt),
       sections: cardsSection("working", [planningCard(card, ctx.now)]),
       actions: [],
@@ -119,7 +125,11 @@ function blockedActions(ctx: NowContext, { key, destination }: NowIntake): NowAc
 }
 
 /** The block of an item that is blocked and waits for a person. */
-function blockedDraft(ctx: NowContext, record: NowIntake): NowDraft {
+function blockedDraft(ctx: NowContext, record: NowIntake, planStaged: boolean): NowDraft {
+  let sentence = blockedSentence(ctx, record.key)
+  if (planStaged) {
+    sentence = `${BLOCKED_STAGED_SENTENCE} ${sentence}`
+  }
   const cause = oneLine(record.cause ?? BLOCKED_SENTENCE, NOW_CAUSE_CHARACTERS)
   const card: NowCard = {
     id: `item:${record.key}/blocked`,
@@ -141,7 +151,7 @@ function blockedDraft(ctx: NowContext, record: NowIntake): NowDraft {
       subject: itemSubject(record),
       rail: railOf(ctx, "item", "read", "failed"),
       headline: "Blocked",
-      sentence: blockedSentence(ctx, record.key),
+      sentence,
       sections: [
         ...cardsSection("needs-you", [card]),
         ...rowsSection("left-out", leftRows(leftEntries(record, undefined), record.key)),
@@ -164,10 +174,18 @@ function itemDrafts(ctx: NowContext): NowDraft[] {
       drafts.push(planningDraft(ctx, card))
     }
   }
-  drafts.push(...approvalDrafts(ctx))
+  const approvals = approvalDrafts(ctx)
+  drafts.push(...approvals)
+  const staged = new Set<string>()
+  for (const { block } of approvals) {
+    const owner = ctx.branches.get(block.id.slice("approve:".length))
+    if (owner !== undefined) {
+      staged.add(owner.key)
+    }
+  }
   for (const record of ctx.inputs.intake) {
     if (record.state === "blocked") {
-      drafts.push(blockedDraft(ctx, record))
+      drafts.push(blockedDraft(ctx, record, staged.has(record.key)))
     }
   }
   return drafts

@@ -264,3 +264,19 @@ test("blocked intake records and unowned planning approvals sort by savedAt and 
     "plans/b",
   ])
 })
+
+test("a blocked item whose plan is staged says that the plan is approved in its own block", () => {
+  const view = nowView(
+    inputs({
+      plans: [plan("0001-a", { staged: true, planningBranch: "plans/usage", tasks: [task("t1")] })],
+      intake: [record("128", { state: "blocked", branch: "plans/usage", plans: ["0001-a"] })],
+    }),
+    NOW,
+  )
+  const blocked = view.blocks.find((block) => block.headline === "Blocked")
+  expect(blocked?.sentence.startsWith("Its staged plan awaits approval in its own block. ")).toBe(
+    true,
+  )
+  const alone = nowView(inputs({ intake: [record("128", { state: "blocked" })] }), NOW)
+  expect(alone.blocks[0]?.sentence.startsWith("Its staged plan")).toBe(false)
+})
