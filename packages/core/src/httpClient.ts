@@ -127,17 +127,32 @@ function serviceRequest(
     .map(([, value]) => value)
   const key = sha256Hex(JSON.stringify([url.origin, ...credentials]))
   const waitSignal = request.signal ?? new AbortController().signal
+  let lastFailure: HttpRequestError | undefined
   return repeatSequentially(async (attempt): Promise<ServiceReply | typeof REPEAT> => {
     waitSignal.throwIfAborted()
     const held = COOLDOWNS.get(key)
     if (held && held.retryAt > Date.now()) {
-      const message = `${label.service} request ${namedRequest(label)} was not sent; ${label.service} allows the next request at ${new Date(held.retryAt).toISOString()}`
-      throw new HttpRequestError(label.service, "status", message, held)
+      const next = `${label.service} allows the next request at ${new Date(held.retryAt).toISOString()}`
+      if (lastFailure !== undefined) {
+        // A sibling can impose a longer wait between attempts. Keep the evidence of our own attempt.
+        throw new HttpRequestError(
+          label.service,
+          lastFailure.kind,
+          `${lastFailure.message}. The retry was not sent; ${next}`,
+          {
+            status: lastFailure.status,
+            retryAt: held.retryAt,
+          },
+        )
+      }
+      const message = `${label.service} request ${namedRequest(label)} was not sent; ${next}`
+      throw new HttpRequestError(label.service, "cooldown", message, held)
     }
     const outcome = await attemptOnce(request, label, limits)
     if (!("error" in outcome)) {
       return outcome
     }
+    lastFailure = outcome.error
     rememberWait(key, outcome.error)
     await abortableDelay(retryWaitMs(outcome, attempt + 1, limits), waitSignal)
     waitSignal.throwIfAborted()

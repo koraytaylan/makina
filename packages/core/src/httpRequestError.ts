@@ -3,6 +3,7 @@ export type HttpFailureKind =
   | "network"
   | "certificate"
   | "timeout"
+  | "cooldown"
   | "status"
   | "redirect"
   | "oversize"
@@ -23,8 +24,9 @@ export class HttpRequestError extends Error {
 
   /** The service's name as a person reads it: "GitHub", "GitLab", "Azure DevOps" or "Jira". */
   readonly service: string
+  /** A "cooldown" means no attempt of this request was sent. */
   readonly kind: HttpFailureKind
-  /** The HTTP status, for a "status" or "redirect" failure. */
+  /** The HTTP status of the reply, or of the earlier reply that imposed a cooldown. */
   readonly status: number | undefined
 
   /** Earliest retry permitted by the service, in epoch milliseconds. */
@@ -34,7 +36,7 @@ export class HttpRequestError extends Error {
     service: string,
     kind: HttpFailureKind,
     message: string,
-    response?: number | { status: number; retryAt?: number },
+    response?: number | { status: number | undefined; retryAt?: number },
   ) {
     super(message)
     this.name = "HttpRequestError"

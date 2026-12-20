@@ -11,6 +11,7 @@ import {
   nameOf,
   noticeOnce,
   recordItem,
+  type TrackerFailure,
   tell,
 } from "./intakeContext.ts"
 import { saveIntakeRecord } from "./intakeRecord.ts"
@@ -25,9 +26,8 @@ const HTTP_SERVER_ERROR_MIN = 500
 const HTTP_REQUEST_TIMEOUT = 408
 
 /** A call of a close that the tracker refused: what was asked of it, and why it failed. */
-interface CloseFailure {
+interface CloseFailure extends TrackerFailure {
   readonly what: string
-  readonly cause: string
 }
 
 /** One call of an item's close: a refusal is logged, never noticed here, and returned. */
@@ -37,11 +37,11 @@ async function closeCall(
   what: string,
   call: (signal: AbortSignal) => Promise<void>,
 ): Promise<CloseFailure | undefined> {
-  const cause = await askedTracker(context, item, what, call)
-  if (cause === undefined) {
+  const failure = await askedTracker(context, item, what, call)
+  if (failure === undefined) {
     return undefined
   }
-  return { what, cause }
+  return { what, ...failure }
 }
 
 /**
@@ -76,7 +76,7 @@ async function closeParts(
 /**
  * Post that the item's plans are complete, at most once: the record says so before anything is
  * posted, so a close that is tried again never posts the comment twice, and a comment the tracker
- * refused is lost. Answers the record as saved, and the refusal of a comment posted now.
+ * refused is lost. A cooldown before the first attempt leaves the comment pending.
  */
 async function postCompletion(
   context: IntakeContext,
@@ -92,20 +92,20 @@ async function postCompletion(
   }
   await saveIntakeRecord(context.root, marked)
   const what = "post that its plans are complete"
-  const {
-    record: attempted,
-    cause,
-    error,
-  } = await askedComment(context, marked, {
+  const { record: attempted, failure } = await askedComment(context, marked, {
     target: recordItem(record),
     what,
     text: completionComment(record.plans ?? [], record.parts ?? [], record.left ?? []),
   })
   let posted = attempted
-  if (cause === undefined) {
+  if (failure === undefined) {
     posted = { ...attempted, completionDelivery: "acknowledged" }
     await saveIntakeRecord(context.root, posted)
     return { posted, failure: undefined }
+  }
+  const { error } = failure
+  if (error instanceof HttpRequestError && error.kind === "cooldown") {
+    return { posted: record, failure: { what, ...failure } }
   }
   if (
     error instanceof HttpRequestError &&
@@ -117,7 +117,7 @@ async function postCompletion(
   ) {
     posted = { ...attempted, completionDelivery: "refused" }
   }
-  return { posted, failure: { what, cause } }
+  return { posted, failure: { what, ...failure } }
 }
 
 /** The step of a close the tracker refused: the item stays approved, and the refusal is noticed once. */
@@ -133,7 +133,10 @@ async function closeRefused(
   await noticeOnce(context, record, `Intake: closing ${nameOf(context, item)} failed: ${reason}`, {
     closeRetry: {
       failures,
-      at: Date.now() + trackerBackoffMs(failures),
+      at: Math.max(
+        Date.now() + trackerBackoffMs(failures),
+        HttpRequestError.retryTime(failure.error) ?? 0,
+      ),
       cause: reason,
     },
   })

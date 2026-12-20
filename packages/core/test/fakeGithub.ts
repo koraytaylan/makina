@@ -81,6 +81,8 @@ interface FakeGithubOptions {
   readonly apiPath?: string
   /** The REST API versions served; a request for another is refused as GitHub refuses it. Default: any. */
   readonly apiVersions?: readonly string[]
+  /** An optional service refusal for a request before the repository handles it. */
+  readonly refusal?: (request: FakeRequest) => Response | undefined
 }
 
 /** One request the fake received. */
@@ -241,7 +243,10 @@ async function served(
   }
   const path = received.path.slice(prefix.length)
   const url = new URL(request.url)
-  return answer({ method: request.method, path, url, body: received.body }, context())
+  return (
+    options.refusal?.(received) ??
+    answer({ method: request.method, path, url, body: received.body }, context())
+  )
 }
 
 /** Start a loopback GitHub holding one empty repository; stop it with `stop()`. */

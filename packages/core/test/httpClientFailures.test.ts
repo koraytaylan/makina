@@ -6,6 +6,8 @@ import {
   jsonReply,
   MOVED_PERMANENTLY,
   rejectionOf,
+  SERVICE_UNAVAILABLE,
+  TOO_MANY_REQUESTS,
   withService,
 } from "./httpServer.ts"
 import { pollUntil, within } from "./timing.ts"
@@ -220,6 +222,30 @@ test("a caller's abort during an attempt rejects with its reason and is not retr
       )
       expect(error).toBe(reason)
       expect(service.requests).toHaveLength(1)
+    },
+  )
+})
+
+test("a cooldown imposed between attempts retains the status of the request that was sent", async () => {
+  await withService(
+    async (request, service) => {
+      if (new URL(request.url).pathname === "/limited") {
+        return jsonReply({}, TOO_MANY_REQUESTS, { "retry-after": "300" })
+      }
+      await rejectionOf(serviceRequest(get(service.url("/limited")), FAST_LIMITS), "rate limit")
+      return jsonReply({}, SERVICE_UNAVAILABLE)
+    },
+    async (service) => {
+      const error = await rejectionOf(
+        serviceRequest(get(service.url("/comment"), { method: "POST" }), FAST_LIMITS),
+        "held retry",
+      )
+      expect(error).toMatchObject({
+        kind: "status",
+        status: SERVICE_UNAVAILABLE,
+        retryAt: expect.any(Number),
+      })
+      expect(service.requests.map(({ target }) => target)).toEqual(["/comment", "/limited"])
     },
   )
 })

@@ -82,6 +82,11 @@ async function tell(context: IntakeContext, text: string): Promise<void> {
   }
 }
 
+interface TrackerFailure {
+  readonly error: unknown
+  readonly cause: string
+}
+
 /**
  * Tell the tracker something about `item` through `call`. A failure is logged and its cause
  * returned, since the record, not the tracker, holds what makina did; a stop is rethrown. The cause
@@ -93,7 +98,7 @@ async function askedTracker(
   item: Pick<WorkItem, "key" | "title">,
   what: string,
   call: (signal: AbortSignal) => Promise<void>,
-): Promise<string | undefined> {
+): Promise<TrackerFailure | undefined> {
   try {
     await call(context.signal)
     return undefined
@@ -101,7 +106,7 @@ async function askedTracker(
     context.signal.throwIfAborted()
     const cause = toldText(errorMessage(error))
     context.log(`intake could not ${what} on ${context.source.name} item ${item.key}: ${cause}`)
-    return cause
+    return { error, cause }
   }
 }
 
@@ -111,12 +116,12 @@ async function toldTracker(
   item: Pick<WorkItem, "key" | "title">,
   what: string,
   call: (signal: AbortSignal) => Promise<void>,
-): Promise<string | undefined> {
-  const cause = await askedTracker(context, item, what, call)
-  if (cause !== undefined) {
-    await tell(context, `Intake: could not ${what} on ${nameOf(context, item)}: ${cause}`)
+): Promise<TrackerFailure | undefined> {
+  const failure = await askedTracker(context, item, what, call)
+  if (failure !== undefined) {
+    await tell(context, `Intake: could not ${what} on ${nameOf(context, item)}: ${failure.cause}`)
   }
-  return cause
+  return failure
 }
 
 /** The item a comment is posted on: only its key is read, and a sub-item is named by it alone. */
@@ -131,9 +136,8 @@ interface CommentRequest {
 
 /** What a comment's posting came to: the record, with the comment's id when the tracker gave one, and a refusal's cause. */
 interface PostedComment {
-  readonly error?: unknown
   readonly record: IntakeRecord
-  readonly cause: string | undefined
+  readonly failure: TrackerFailure | undefined
 }
 
 /**
@@ -145,25 +149,20 @@ async function postComment(
   context: IntakeContext,
   record: IntakeRecord,
   comment: Pick<CommentRequest, "target" | "text">,
-  ask: (call: (signal: AbortSignal) => Promise<void>) => Promise<string | undefined>,
+  ask: (call: (signal: AbortSignal) => Promise<void>) => Promise<TrackerFailure | undefined>,
 ): Promise<PostedComment> {
-  const answer: { id?: string | undefined; error?: unknown } = {}
-  const cause = await ask(async (signal) => {
-    try {
-      answer.id = await context.source.comment(comment.target, comment.text, signal)
-    } catch (error) {
-      answer.error = error
-      throw error
-    }
+  let id: string | undefined
+  const failure = await ask(async (signal) => {
+    id = await context.source.comment(comment.target, comment.text, signal)
   })
-  if (cause !== undefined || answer.id === undefined) {
-    return { record, cause, error: answer.error }
+  if (failure !== undefined || id === undefined) {
+    return { record, failure }
   }
-  const posted = withPostedId(record, answer.id)
+  const posted = withPostedId(record, id)
   if (posted !== record) {
     await saveIntakeRecord(context.root, posted)
   }
-  return { record: posted, cause }
+  return { record: posted, failure }
 }
 
 /**
@@ -275,7 +274,7 @@ async function blockItem(
   return { kind: "blocked", item, cause: postable }
 }
 
-export type { CommentRequest, CommentTarget, IntakeContext, PostedComment }
+export type { CommentRequest, CommentTarget, IntakeContext, PostedComment, TrackerFailure }
 export {
   askedComment,
   askedTracker,

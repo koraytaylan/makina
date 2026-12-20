@@ -3581,10 +3581,12 @@ asked of anyone.
    If the tracker refuses a close, the item stays approved. The watch gives
    other work a turn and retries the close on a later pass. The first retry
    waits at least one minute. Each further refusal doubles the delay up to
-   ten minutes. After each successful sub-issue close, makina saves its progress.
+   ten minutes. If the tracker asks for a longer wait, the watch saves that
+   later retry time. After each successful sub-issue close, makina saves its progress.
    A retry resumes at the first close without a saved acknowledgement. Both
    progress and the delay survive a restart. The watch status and dashboard
-   show the failure, and a retry never repeats the completion comment.
+   show the failure. When a tracker cooldown prevents makina from sending
+   the completion comment, the comment stays pending for the next retry.
    If the tracker refused that comment or delivery is unconfirmed, the
    warning remains in status, the dashboard and the item command after
    closure. Check the tracker before posting a missing comment yourself.
