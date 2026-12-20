@@ -138,6 +138,21 @@ test("a redeploy refused for an earlier snapshot it reused keeps that snapshot f
   expect(await pathPresent(join(first, COMPLETE_MARKER))).toBe(true)
 })
 
+test("a validator that fails after printing a clean report leaves the installation untouched", async () => {
+  const paths = await checkout(fixture)
+  await writeSettings(paths, {})
+  const original = await readFile(paths.claudeSettings, "utf8")
+  const report = JSON.stringify({ manifest: { errors: [] }, contents: [] })
+  const bin = await programStub("claude", `printf '%s' '${report}'\necho interrupted >&2\nexit 124`)
+  const validatePlugin = (dir: string) =>
+    claudePluginErrors(dir, (program) => Promise.resolve(join(bin, program)))
+  await expect(installSnapshot({ ...paths, validatePlugin })).rejects.toThrow(
+    "claude plugin validate exited with status 124: interrupted",
+  )
+  expect(await readFile(paths.claudeSettings, "utf8")).toBe(original)
+  expect(await deployLeftovers(paths)).toEqual([])
+})
+
 test("unreadable validator report keeps the unreadable prefix and includes exit status and stderr", async () => {
   const folder = await fixture()
   const bin = await programStub("claude", "echo validator exploded >&2\nexit 7")

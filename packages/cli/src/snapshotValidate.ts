@@ -113,6 +113,10 @@ async function claudePluginErrors(
       }
       return [`${UNREADABLE_REPORT} (exit ${result.code})`]
     }
+    if (result.code !== 0 && errors.length === 0) {
+      const detail = excerpt(result.output.trim(), UNREADABLE_OUTPUT_EXCERPT)
+      return [`claude plugin validate exited with status ${result.code}${detail && `: ${detail}`}`]
+    }
     return errors
   } finally {
     await scratch.dispose()
