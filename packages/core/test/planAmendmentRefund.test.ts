@@ -2,11 +2,12 @@ import { expect, test } from "bun:test"
 import { mkdir, realpath, writeFile } from "node:fs/promises"
 import { join } from "node:path"
 import { checkoutState } from "../src/checkoutSnapshot.ts"
-import type { Checkpoint, TaskCheckpoint } from "../src/checkpointTypes.ts"
+import type { TaskCheckpoint } from "../src/checkpointTypes.ts"
 import { parseFactoryConfig } from "../src/config.ts"
 import { INVOKING_SESSION_ID_KEY, SESSION_ID_FIELD } from "../src/externalKeys.ts"
 import type { FactoryDeps } from "../src/factoryTypes.ts"
 import { commitAll } from "../src/gitTree.ts"
+import { withJournal } from "../src/journal.ts"
 import { loadPlan } from "../src/plan.ts"
 import { amendPlanForTask } from "../src/planAmendment.ts"
 import {
@@ -20,12 +21,28 @@ import { SessionStallError } from "../src/sessionStallError.ts"
 import type { SessionApi } from "../src/sessions.ts"
 import type { Plan } from "../src/types.ts"
 import { UnrestoredCheckoutError } from "../src/unrestoredCheckoutError.ts"
+import { baseCheckpoint } from "./checkpointFixtures.ts"
 import { withStateHome } from "./env.ts"
 import { initTestRepository, scratchDirectories } from "./execution.ts"
+import { testJournal } from "./journalFixture.ts"
 import { packetBody, packetFrontmatter, writePlanDirectory } from "./planFixture.ts"
 
 const PLAN = "docs/plans/01-x"
 const scratch = scratchDirectories("makina-plan-refund-")
+
+function refundCheckpoint(root: string) {
+  return baseCheckpoint(root, {
+    slug: "01-x",
+    planDir: PLAN,
+    planBranch: "plan/01-x",
+    integrationWorktree: root,
+  })
+}
+
+async function withRefundState(prefix: string, run: () => Promise<void>): Promise<void> {
+  const journal = await testJournal()
+  await withStateHome(prefix, () => withJournal(journal, run))
+}
 
 test("a toolchain-only amendment past its refund budget leaves the task's one escalation spent", async () => {
   const root = await realpath(await scratch())
@@ -47,7 +64,8 @@ test("a toolchain-only amendment past its refund budget leaves the task's one es
     logs: string[],
   ): Promise<{ attempts: number | undefined; refunded: number | undefined }> => {
     const tstate = { amendmentAttempts: 1, toolchainAmendments: refunded } as TaskCheckpoint
-    const checkpoint = { slug: "01-x", updatedAt: 0 } as unknown as Checkpoint
+    const checkpoint = refundCheckpoint(root)
+    checkpoint.tasks["0101"] = tstate
     const deps = { root, plan: previous, log: (line: string) => logs.push(line) }
     return refundToolchainAmendment(
       deps as unknown as Parameters<typeof refundToolchainAmendment>[0],
@@ -59,7 +77,7 @@ test("a toolchain-only amendment past its refund budget leaves the task's one es
       },
     ).then(() => ({ attempts: tstate.amendmentAttempts, refunded: tstate.toolchainAmendments }))
   }
-  await withStateHome("makina-refund-", async () => {
+  await withRefundState("makina-refund-", async () => {
     const granted: string[] = []
     expect(await refund(MAX_TOOLCHAIN_AMENDMENTS - 1, granted)).toEqual({
       attempts: 0,
@@ -109,13 +127,9 @@ test("refundInterruptedEscalation refunds amendment attempts on SessionStallErro
   await commitAll(root, "test: seed plan")
   const before = await checkoutState(root)
   let refunded = false
-  await withStateHome("makina-stall-refund-", async () => {
-    const checkpoint = {
-      slug: "01-x",
-      integrationWorktree: root,
-      planCorrection: { kept: before.head, amendment: true },
-      updatedAt: 0,
-    } as unknown as Checkpoint
+  await withRefundState("makina-stall-refund-", async () => {
+    const checkpoint = refundCheckpoint(root)
+    checkpoint.planCorrection = { kept: before.head, amendment: true }
     const deps = {
       root,
       [INVOKING_SESSION_ID_KEY]: "parent-1",
@@ -200,14 +214,10 @@ test("amendPlanForTask clears planCorrection when drafted cherry-pick is a no-op
   }
   const plan = await loadPlan(join(root, PLAN))
   plan.relPath = PLAN
-  await withStateHome("makina-noop-amend-", async () => {
-    const checkpoint = {
-      slug: "01-x",
-      integrationWorktree: root,
-      updatedAt: 0,
-      tasks: {},
-    } as unknown as Checkpoint
+  await withRefundState("makina-noop-amend-", async () => {
+    const checkpoint = refundCheckpoint(root)
     const tstate = { amendmentAttempts: 0 } as TaskCheckpoint
+    checkpoint.tasks.a = tstate
     const deps = {
       root,
       plan,
