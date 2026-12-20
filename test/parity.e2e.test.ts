@@ -174,6 +174,7 @@ async function approvalHandoff(hostName: string, onOutcome: (root: string) => Pr
   const { root, api, calls } = await hostFor(hostName, true)
   await stageDraft(root, DRAFT_NAME)
   const notices: string[] = []
+  const logs: string[] = []
   const lifetime = new PluginLifetime()
   const command = approvalCommandDefinition({
     ...supervisionOf(lifetime, () => Promise.reject(new Error("unexpected repair"))),
@@ -189,7 +190,7 @@ async function approvalHandoff(hostName: string, onOutcome: (root: string) => Pr
         await api.synthetic?.(input)
       },
     },
-    log: noop,
+    log: (line) => logs.push(line),
     onTaskStage: undefined,
     toolCalling: "code-mode",
   })
@@ -203,10 +204,24 @@ async function approvalHandoff(hostName: string, onOutcome: (root: string) => Pr
   } finally {
     lifetime.end()
   }
-  return { root, calls, notices }
+  return { root, calls, notices, logs }
 }
 
 function approvalHandoffScenarios(hostName: string): void {
+  test(
+    "a rejected approval outcome is logged and the authorized --start still attempts admission once",
+    async () => {
+      const { notices, logs } = await approvalHandoff(hostName, () =>
+        Promise.reject(new Error("conversation unavailable")),
+      )
+      expect(logs).toContain("plan approval report delivery failed: conversation unavailable")
+      expect(notices.filter((text) => text === implementingLine(DRAFT_NAME))).toHaveLength(1)
+      expect(notices.at(-1)).toContain("is unavailable")
+      expect(notices.join("\n")).not.toContain("implementation was not started")
+    },
+    PARITY_TEST_TIMEOUT_MS,
+  )
+
   test(
     "a stop while the approval outcome is being delivered keeps the commit and cancels --start",
     async () => {

@@ -38,14 +38,18 @@ const APPROVAL_START_MANY_TEXT = `Start them one after another with /${IMPLEMENT
 /** How the report of a landed approval ends: the approval itself starts no run. */
 const APPROVAL_NOT_STARTED_CLAUSE = "; implementation not started."
 
+/** A legacy draft's publication note precedes any cleanup warning. */
+const LEGACY_APPROVAL_NOTE =
+  "Approval only publishes and commits the plan; implementation was not started."
+
 /**
  * The report of an approval that starts the run of its one published plan next: it ends at the
  * landing, since the start line that follows says the rest and a report that said nothing was started
- * would be contradicted by it. A report that does not end in that clause is returned as it is.
+ * would be contradicted by it. Keep a legacy draft's cleanup warning when removing its note.
  */
 function reportBeforeStart(report: string): string {
   if (!report.endsWith(APPROVAL_NOT_STARTED_CLAUSE)) {
-    return report
+    return report.replace(`\n\n${LEGACY_APPROVAL_NOTE}`, "")
   }
   return `${report.slice(0, -APPROVAL_NOT_STARTED_CLAUSE.length)}.`
 }
@@ -91,6 +95,7 @@ export {
   APPROVE_COMMAND_TEXT,
   approvalArguments,
   approvalConfirmation,
+  LEGACY_APPROVAL_NOTE,
   LEGACY_APPROVAL_PREFIX,
   reportBeforeStart,
 }

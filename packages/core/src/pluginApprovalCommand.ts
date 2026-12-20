@@ -41,7 +41,7 @@ function approvalCommandDefinition(dependencies: ApprovalDependencies): MakinaCo
  * the approval. A selection or registration refusal is reported directly,
  * without a "started" notice, and the started notice always precedes the outcome.
  * With `--start` after the target, an approval that landed exactly one plan then starts its run as a
- * typed `/makina-implement` does, after the outcome notice, which then ends at the landing and does
+ * typed `/makina-implement` does, after attempting the outcome notice, which ends at the landing and does
  * not say that nothing was started; one that landed several says how to start them, and one that
  * failed, was stopped or halted starts nothing.
  */
@@ -203,7 +203,9 @@ async function settleApproval(
   } else if (starts) {
     outcome = reportBeforeStart(report)
   }
-  await notifier(api, sessionID).outcome(outcome)
+  await notifier(api, sessionID)
+    .outcome(outcome)
+    .catch((error: unknown) => log(`plan approval report delivery failed: ${errorMessage(error)}`))
   if (starts) {
     if (await control.checkStop()) {
       await notifier(api, sessionID).outcome(

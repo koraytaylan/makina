@@ -76,6 +76,27 @@ test("an approval that landed one plan starts its run after the outcome, as a ty
   })
 })
 
+test("a failed approval outcome notice still leaves one run and its final report", async () => {
+  await repository()
+  await withStateHome(COMMAND_STATE_PREFIX, async () => {
+    await reviewedPlanningBranch()
+    const api = new CommandSessions(() => root)
+    const deliver = api.synthetic.bind(api)
+    let attempts = 0
+    api.synthetic = (input) => {
+      if (String(input.description).includes("squash-merged")) {
+        attempts += 1
+        return Promise.reject(new Error("notice delivery unavailable"))
+      }
+      return deliver(input)
+    }
+    expect(await approve(api, `${BRANCH} --start`, implementingLine(FIRST_PLAN))).toBe(true)
+    expect(await api.waitForReportContaining(FIRST_PLAN)).toContain(FIRST_PLAN)
+    expect(attempts).toBe(1)
+    expect(told(api).filter((text) => text === implementingLine(FIRST_PLAN))).toHaveLength(1)
+  })
+})
+
 test("a stop at the last admission notice of --start keeps the approval without starting a role", async () => {
   await repository()
   await withStateHome(COMMAND_STATE_PREFIX, async () => {

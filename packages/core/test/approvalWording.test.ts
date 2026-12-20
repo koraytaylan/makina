@@ -77,10 +77,15 @@ test("the report of an approval that starts its plan next ends at the landing an
   expect(reportBeforeStart(`${landed}${APPROVAL_NOT_STARTED_CLAUSE}`)).toBe(`${landed}.`)
 })
 
-test("a report that does not end by saying nothing was started is returned as it is", () => {
-  const legacy =
-    "approved: plan 0002-widgets published at docs/plans/0002-widgets and committed as abc123\n\nApproval only publishes and commits the plan; implementation was not started."
-  expect(reportBeforeStart(legacy)).toBe(legacy)
+test("a legacy approval starting a run keeps its cleanup warning and omits the no-start note", () => {
+  const published =
+    "approved: plan 0002-widgets published at docs/plans/0002-widgets and committed as abc123"
+  const legacy = `${published}\n\nApproval only publishes and commits the plan; implementation was not started.`
+  expect(reportBeforeStart(legacy)).toBe(published)
+  expect(reportBeforeStart(`${legacy}\n\ncleanup warning`)).toBe(`${published}\n\ncleanup warning`)
+})
+
+test("a report without a no-start conclusion is returned as it is", () => {
   expect(reportBeforeStart("")).toBe("")
   const inside = `first${APPROVAL_NOT_STARTED_CLAUSE}\nsecond line`
   expect(reportBeforeStart(inside)).toBe(inside)

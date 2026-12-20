@@ -1,5 +1,6 @@
 import { rm } from "node:fs/promises"
 import { join } from "node:path"
+import { LEGACY_APPROVAL_NOTE } from "./approvalWording.ts"
 import {
   type PublicationProof,
   publicationName,
@@ -146,7 +147,7 @@ async function approvePlan(deps: ApproveDeps): Promise<string> {
     "",
     ...plan.tasks.map((task) => `- ${task.id}: ${task.title}`),
     "",
-    "Approval only publishes and commits the plan; implementation was not started.",
+    LEGACY_APPROVAL_NOTE,
     ...leftoverLines,
   ].join("\n")
 }
