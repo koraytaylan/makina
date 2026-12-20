@@ -144,6 +144,23 @@ for (const { title, changed, hold } of HOLDS) {
   })
 }
 
+for (const path of ["private", "private/notes.txt"]) {
+  test(`the forward refuses to overwrite ignored ${path} and leaves the checkout intact`, async () => {
+    const fixture = await moveFixture(["a.txt", "private"])
+    const { root, from } = fixture
+    await write(root, ".gitignore", "/private\n")
+    await write(root, path, "mine\n")
+    await gitOk(root, ["check-ignore", path])
+    const before = await repositoryState(root)
+    const reason = await refusalOf(fixture)
+    expect(reason).toContain("private")
+    expect(reason).toEndWith("; nothing changed")
+    expect(await readFile(join(root, path), "utf8")).toBe("mine\n")
+    expect(await repositoryState(root)).toBe(before)
+    expect(await revParse(root, "HEAD")).toBe(from)
+  })
+}
+
 test("held files past the first five are counted, not named, and nothing changes", async () => {
   const files = Array.from({ length: MANY_FILES }, (_unused, index) => `many/f${index}.txt`)
   const fixture = await moveFixture(files)

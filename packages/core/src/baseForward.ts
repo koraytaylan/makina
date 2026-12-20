@@ -116,8 +116,8 @@ async function startRefusal(root: string, target: ForwardTarget): Promise<string
 
 /**
  * Fast-forward the base checkout at `root` from `target.from` to `target.to`, and nothing else: Git
- * refuses by itself anything that is not a fast-forward, and a move that would change a file holding
- * an uncommitted change. Uncommitted changes in other files, staged ones and untracked files
+ * refuses anything that is not a fast-forward, and a move that would overwrite an uncommitted
+ * change, even one Git ignores. Changes in other files, staged ones and untracked files
  * included, stay exactly as they are. A move that started at any other commit or on any other branch
  * is undone and refused ({@link staleMoveReason}), so no branch but the base is ever forwarded. Git
  * runs without hooks.
@@ -134,7 +134,7 @@ async function forwardBase(root: string, target: ForwardTarget): Promise<BaseFor
   if (from === to) {
     return { kind: "forwarded", to }
   }
-  const result = await git(root, ["merge", "--ff-only", "--no-stat", to])
+  const result = await git(root, ["merge", "--ff-only", "--no-overwrite-ignore", "--no-stat", to])
   if (result.code !== 0) {
     const reason = await refusedReason(root, target, result)
     return { kind: "refused", reason: `${reason}; ${NOTHING_CHANGED}` }

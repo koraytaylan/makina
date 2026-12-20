@@ -1234,7 +1234,8 @@ a missing planning or task checkout target that checkout alone.
 - When makina moves your base branch (an approved plan, a landed plan, a merged
   request), it builds the commit in a checkout of its own and fast-forwards
   yours to it. Git carries your changes across the move, staged ones and
-  untracked files included.
+  untracked files included. A fast-forward also stops before overwriting a
+  local file or directory that Git ignores.
 - When that commit changes a file that holds an uncommitted change of yours,
   nothing moves and the refusal names the files: commit, stash or move them,
   then run the command again. A finished run that could not land keeps its
