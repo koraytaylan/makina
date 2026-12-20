@@ -19,6 +19,8 @@ import type { StoredWorkCard } from "./workCards.ts"
 
 /** The invented sentences of an item's block. */
 const PLANNING_SENTENCE = "Writing the plan with the architects."
+/** What a planning between two steps says: nothing runs until the chat takes the next one. */
+const PLANNING_IDLE_SENTENCE = "No planner is running; the chat's next planning step continues it."
 const BLOCKED_SENTENCE = "The item could not be worked."
 const BLOCKED_AGAIN_SENTENCE = "Read it again as it is, or change it on the tracker first."
 const BLOCKED_WATCHED_SENTENCE = "The watch reads it again once it changes on the tracker."
@@ -58,16 +60,24 @@ function readingDraft(ctx: NowContext, card: StoredWorkCard): NowDraft {
 }
 
 /** The headline and rail tone of a planning: it waits when its card says the model has the turn. */
-function planningWords(card: StoredWorkCard): { headline: string; tone: NowTone } {
+function planningWords(card: StoredWorkCard): {
+  headline: string
+  sentence: string
+  tone: NowTone
+} {
   if (card.note === WAITING_FOR_CHAT_NOTE) {
-    return { headline: "Planning \u00b7 waiting for this chat", tone: "wait" }
+    return {
+      headline: "Planning \u00b7 idle, waiting for this chat",
+      sentence: PLANNING_IDLE_SENTENCE,
+      tone: "wait",
+    }
   }
-  return { headline: "Planning", tone: "work" }
+  return { headline: "Planning", sentence: card.note ?? PLANNING_SENTENCE, tone: "work" }
 }
 
 /** The block of a host-driven planning. */
 function planningDraft(ctx: NowContext, card: StoredWorkCard): NowDraft {
-  const { headline, tone } = planningWords(card)
+  const { headline, sentence, tone } = planningWords(card)
   return {
     block: {
       id: `planning:${card.id}`,
@@ -75,7 +85,7 @@ function planningDraft(ctx: NowContext, card: StoredWorkCard): NowDraft {
       subject: { title: oneLine(card.title, NOW_NOTE_CHARACTERS) },
       rail: railOf(ctx, "proposal", "plan", tone),
       headline,
-      sentence: oneLine(card.note ?? PLANNING_SENTENCE, NOW_NOTE_CHARACTERS),
+      sentence: oneLine(sentence, NOW_NOTE_CHARACTERS),
       clock: clockText(ctx.now, card.startedAt),
       sections: cardsSection("working", [planningCard(card, ctx.now)]),
       actions: [],
