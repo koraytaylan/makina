@@ -50,7 +50,7 @@ async function hashedInputs(
   const closure = await inputClosure(matches, directory, signal, inventory?.validated)
   const pending: { entry: InputEntry; info: Stats }[] = []
   const entries: InputEntry[] = []
-  for (const [path, info] of closure) {
+  for (const { path, info } of closure) {
     const entry: InputEntry = { path, mode: info.mode }
     entries.push(entry)
     if (info.isFile()) {
@@ -65,12 +65,14 @@ async function hashedInputs(
       }
     }
   }
+  const buffers: Buffer[] = []
   await mapBounded(
     pending,
     SNAPSHOT_HASH_CONCURRENCY,
     async ({ entry, info }, _, childSignal) => {
       const { path } = entry
-      const measured = await fileHash(resolve(directory, path), path, info, childSignal)
+      const options = { expected: info, signal: childSignal, buffers }
+      const measured = await fileHash(directory, path, options)
       onFile?.(path, measured)
       entry.digest = measured.digest
     },
@@ -83,40 +85,34 @@ async function hashedInputs(
   return entries
 }
 
-/**
- * Expand matched inputs into their complete closure: every matched directory
- * contributes all of its descendants, so editing, adding or deleting a file inside
- * a declared directory changes the proof key. Each entry is validated before any
- * descent, so nothing outside the checkout or behind a symlink is ever read.
- */
+/** Matched roots are disjoint. Validate each entry before descending. */
 async function inputClosure(
   matches: ReadonlyMap<string, "glob" | "literal">,
   directory: string,
   signal?: AbortSignal,
   validated?: ReadonlyMap<string, Stats>,
-): Promise<Map<string, Stats>> {
+) {
   const root = resolve(directory)
   const checkout = {
     root,
     canonical: await realpath(directory),
     parents: new Map<string, Promise<boolean>>(),
   }
-  const closure = new Map<string, Stats>()
+  const closure: { path: string; info: Stats }[] = []
   const expandDirectory = async (dirPath: string): Promise<void> => {
     signal?.throwIfAborted()
-    const entries = (await readdir(resolve(root, dirPath))).sort()
-    const unseen = entries.filter((entry) => !closure.has(join(dirPath, entry)))
-    const checked = await mapBounded(unseen, INPUT_PATH_CONCURRENCY, async (entry) => {
+    const entries = await readdir(resolve(root, dirPath))
+    const checked = await mapBounded(entries, INPUT_PATH_CONCURRENCY, async (entry) => {
       signal?.throwIfAborted()
       const childPath = join(dirPath, entry)
       const info = validated?.get(childPath) ?? (await checkedDirectChild(childPath, root))
-      return { childPath, info }
+      return { path: childPath, info }
     })
     const subdirs: string[] = []
-    for (const { childPath, info } of checked) {
-      closure.set(childPath, info)
-      if (info.isDirectory()) {
-        subdirs.push(childPath)
+    for (const entry of checked) {
+      closure.push(entry)
+      if (entry.info.isDirectory()) {
+        subdirs.push(entry.path)
       }
     }
     await forEachSequentially(subdirs, expandDirectory)
@@ -132,7 +128,7 @@ async function inputClosure(
     }
     const known = validated?.get(path)
     if (kind === "glob" && known) {
-      closure.set(path, known)
+      closure.push({ path, info: known })
       return false
     }
     return true
@@ -140,16 +136,14 @@ async function inputClosure(
   const entries = await mapBounded(
     roots,
     INPUT_PATH_CONCURRENCY,
-    async ([path, kind]) => ({
-      path,
-      info: await checkedInput(path, checkout, kind === "literal"),
-    }),
+    ([path, kind]) => checkedInput(path, checkout, kind === "literal"),
     { parent: signal },
   )
   const directories: string[] = []
-  for (const { path, info } of entries) {
+  for (const [index, info] of entries.entries()) {
     if (info) {
-      closure.set(path, info)
+      const [path] = roots[index]
+      closure.push({ path, info })
       if (info.isDirectory()) {
         directories.push(path)
       }
@@ -161,7 +155,6 @@ async function inputClosure(
 
 function assertValidInputStat(path: string, info: Stats): Stats {
   if (info.isSymbolicLink()) {
-    // Symlink targets may be outside the declared closure; refuse unsafe reuse.
     throw new Error(
       `verification input '${path}' is a symlink; declare regular-file inputs instead`,
     )
@@ -203,8 +196,7 @@ async function checkedInput(
     if (allowAbsent) {
       canonical = (await realpath(absolute)) === join(checkout.canonical, path)
     } else {
-      // Globs enumerate the entry itself. As with readdir, lstat rejects a
-      // final link and siblings share the check of their parent directory.
+      // lstat rejects a final link. Siblings share the parent check.
       const parent = dirname(path)
       let actual = checkout.parents.get(parent)
       if (!actual) {
@@ -278,26 +270,22 @@ function normalizedGlob(pattern: string, normalized: string): string {
   if (!glob.endsWith("/") && TRAILING_DOT_SEGMENT.test(pattern)) {
     glob += "/"
   }
+  // A matched directory already expands recursively. A terminal ** only
+  // needs the same direct children as * and can share its expansion.
+  if (glob === "**" || glob.endsWith("/**")) {
+    return glob.slice(0, -1)
+  }
   return glob
 }
 
-/**
- * Hash the bytes of the regular file `checked` describes at `absolute` without
- * following links or blocking on special files: the opened handle must still be that
- * same regular file, so an input swapped for a symlink, FIFO or other file after
- * validation fails closed. Errors name the `declared` checkout-relative input, like
- * every other input diagnostic, so fingerprints never embed the checkout location.
- * @throws When the file vanished, became a link or special file, or changed identity,
- * or when `signal` aborts.
- */
+/** Name a swapped input by its declared path so fingerprints omit the checkout location. */
 async function fileHash(
-  absolute: string,
+  directory: string,
   declared: string,
-  checked: Stats,
-  signal?: AbortSignal,
+  options: { expected: Stats; signal: AbortSignal; buffers: Buffer[] },
 ): Promise<RegularFileHash> {
   try {
-    return await hashRegularFile(absolute, { expected: checked, signal })
+    return await hashRegularFile(resolve(directory, declared), options)
   } catch (error) {
     if (!(error instanceof RegularFileMismatchError)) {
       throw error

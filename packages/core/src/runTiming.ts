@@ -23,23 +23,23 @@ function newTiming(plan: string) {
 
 type Timing = ReturnType<typeof newTiming>
 
-const VERIFICATION_FIELDS = [
-  "scans",
-  "scanMs",
-  "commands",
-  "commandMs",
-  "waitMs",
-  "reused",
-] as const
+const LEGACY_FIELDS = ["scans", "scanMs", "commands", "commandMs", "waitMs", "reused"] as const
+const VERIFICATION_FIELDS = [...LEGACY_FIELDS, "inputMs", "lookupMs"] as const
 
 /** Completed verification work during one invocation, with overlapping times in milliseconds. */
-type VerificationTotals = Pick<Timing, (typeof VERIFICATION_FIELDS)[number]>
+type VerificationTotals = Pick<Timing, (typeof LEGACY_FIELDS)[number]> &
+  Partial<Pick<Timing, "inputMs" | "lookupMs">>
 
 function validVerificationTotals(value: unknown): value is VerificationTotals {
+  if (!isPlainRecord(value)) {
+    return false
+  }
+  let fields: readonly string[] = LEGACY_FIELDS
+  if (Object.hasOwn(value, "inputMs")) {
+    fields = VERIFICATION_FIELDS
+  }
   return (
-    isPlainRecord(value) &&
-    hasExactKeys(value, VERIFICATION_FIELDS) &&
-    VERIFICATION_FIELDS.every((field) => isNonNegativeSafeInteger(value[field]))
+    hasExactKeys(value, fields) && fields.every((field) => isNonNegativeSafeInteger(value[field]))
   )
 }
 
@@ -81,6 +81,8 @@ function runVerificationTotals(plan: string): VerificationTotals | undefined {
   return {
     scans: timing.scans,
     scanMs: Math.round(timing.scanMs),
+    inputMs: Math.round(timing.inputMs),
+    lookupMs: Math.round(timing.lookupMs),
     commands: timing.commands,
     commandMs: Math.max(0, timing.commandMs),
     waitMs: timing.waitMs,

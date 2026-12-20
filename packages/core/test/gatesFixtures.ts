@@ -1,7 +1,12 @@
 import { writeFile } from "node:fs/promises"
 import { join } from "node:path"
+import { parseFactoryConfig } from "../src/config.ts"
+import { INVOKING_SESSION_ID_KEY } from "../src/externalKeys.ts"
+import type { FactoryDeps } from "../src/factoryTypes.ts"
 import { gitOk } from "../src/git.ts"
 import { initTestRepository, scratchInto } from "./execution.ts"
+
+const GATE_CONFIRM_SECONDS = 60
 
 export const SHORT_GATE_TIMEOUT_MS = 30
 
@@ -54,3 +59,13 @@ export const MAX_EVIDENCE_BYTES = 65_536
 
 /** Room for the gate header and the omitted-bytes marker around the bounded detail. */
 export const EVIDENCE_OVERHEAD_BYTES = 256
+
+export function confirmationDeps(worktree: string): FactoryDeps {
+  return {
+    root: worktree,
+    [INVOKING_SESSION_ID_KEY]: "sess",
+    config: { ...parseFactoryConfig(""), gateConfirmSeconds: GATE_CONFIRM_SECONDS },
+    api: { synthetic: () => Promise.resolve() },
+    log: () => undefined,
+  } as unknown as FactoryDeps
+}

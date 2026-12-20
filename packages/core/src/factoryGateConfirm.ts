@@ -85,13 +85,13 @@ async function confirmFailures(
   if (!pass || results.some((result) => result.violation) || !results.some(gateCommandFailed)) {
     return { results, unstable }
   }
-  if (!sameCheckout(pass, await checkoutState(integrationWorktree, deps.signal))) {
-    return { results, unstable }
-  }
   const confirmed = [...results]
   const retry = selectConfirmations(deps, gates, confirmed)
   if (retry.length === 0) {
     return { results: confirmed, unstable }
+  }
+  if (!sameCheckout(pass, await checkoutState(integrationWorktree, deps.signal))) {
+    return { results, unstable }
   }
   await using notices = gateMilestones(deps.api, deps.invokingSessionID, deps.signal)
   // One fresh pass shares successful preparation only among these confirmations.
@@ -115,6 +115,8 @@ async function confirmFailures(
       },
       onRunning: rows?.running,
       onResult: rows?.result,
+      // The fresh comparison just measured this baseline. Each retry still checks its result.
+      initialSnapshot: pass.snapshot,
       readOnlyObservers: true,
       rejectCheckoutChanges: true,
       bypassCache: true,

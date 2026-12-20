@@ -200,20 +200,41 @@ function expectedSweeps(checkouts: number, cold: string[]) {
 }
 
 const PROOF_SCANS = GATES.map(() => "proof")
+const CHECKOUT_SIZES = [SMALL_CHECKOUT, LARGE_CHECKOUT, VERY_LARGE_CHECKOUT]
+const DECLARED_SWEEPS = expectedSweeps(1, ["task baseline", ...PROOF_SCANS, "acceptance"])
+const CHECKOUT_SWEEPS = expectedSweeps(1, ["task baseline", ...PROOF_SCANS])
 
-test.each([SMALL_CHECKOUT, LARGE_CHECKOUT, VERY_LARGE_CHECKOUT])(
-  "measure cold and warm task gate sweeps on %i tracked files",
+// Give glob sweeps their own deadline. Include cleanup of 100,000 files in each test.
+test.each(CHECKOUT_SIZES)(
+  "measure individual files, whole-checkout and setup sweeps on %i tracked files",
   async (tracked) => {
-    // Removing 100,000 files can exceed the default afterEach timeout.
     try {
       const root = await seedCheckout(tracked)
-      const declared = await measure(
-        [root],
-        GATES.map((gate, i) => ({ ...gate, inputs: [`src/${i}`] })),
-        "declared",
-        tracked,
+      const declared = GATES.map((gate, i) => ({ ...gate, inputs: [`src/${i}`] }))
+      expect(await measure([root], declared, "declared", tracked)).toEqual(DECLARED_SWEEPS)
+      expect(await measure([root], GATES, "checkout", tracked)).toEqual(CHECKOUT_SWEEPS)
+      const prepared = GATES.map((gate) => ({
+        ...gate,
+        setup: [
+          { name: "prepare", command: "test -d src" },
+          { name: "validate", command: "test -s src/0" },
+        ],
+      }))
+      expect(await measure([root], prepared, "setup", tracked)).toEqual(
+        expectedSweeps(1, ["task baseline", "setup", "setup", ...PROOF_SCANS]),
       )
-      const checkout = await measure([root], GATES, "checkout", tracked)
+    } finally {
+      await removeScratchDirectories()
+    }
+  },
+  TIMEOUT_MS,
+)
+
+test.each(CHECKOUT_SIZES)(
+  "measure recursive input sweeps on %i tracked files",
+  async (tracked) => {
+    try {
+      const root = await seedCheckout(tracked)
       await populate(root, "test", CHECKS)
       await writeFile(join(root, "package.json"), "{}")
       const glob = (scope: string, extra: (i: number) => string[]) =>
@@ -223,28 +244,10 @@ test.each([SMALL_CHECKOUT, LARGE_CHECKOUT, VERY_LARGE_CHECKOUT])(
           scope,
           tracked,
         )
-      const broad = await glob("broad", () => [])
-      const overlapping = await glob("overlapping", (i) => [`new/${i}`])
-      const interleaved = await glob("interleaved", (i) => ["package.json", `test/${i}`])
-      const prepared = await measure(
-        [root],
-        GATES.map((gate) => ({
-          ...gate,
-          setup: [
-            { name: "prepare", command: "test -d src" },
-            { name: "validate", command: "test -s src/0" },
-          ],
-        })),
-        "setup",
-        tracked,
-      )
-      expect(declared).toEqual(expectedSweeps(1, ["task baseline", ...PROOF_SCANS, "acceptance"]))
-      expect(broad).toEqual(declared)
-      expect(overlapping).toEqual(declared)
-      expect(interleaved).toEqual(declared)
-      expect(checkout).toEqual(expectedSweeps(1, ["task baseline", ...PROOF_SCANS]))
-      expect(prepared).toEqual(
-        expectedSweeps(1, ["task baseline", "setup", "setup", ...PROOF_SCANS]),
+      expect(await glob("broad", () => [])).toEqual(DECLARED_SWEEPS)
+      expect(await glob("overlapping", (i) => [`new/${i}`])).toEqual(DECLARED_SWEEPS)
+      expect(await glob("interleaved", (i) => ["package.json", `test/${i}`])).toEqual(
+        DECLARED_SWEEPS,
       )
       expect(await measureEvidence(root, tracked)).toEqual([])
     } finally {
@@ -258,9 +261,7 @@ test(
   `measure settled cold and warm sweeps on ${SMALL_CHECKOUT} tracked files`,
   async () => {
     const root = await seedCheckout(SMALL_CHECKOUT, true)
-    expect(await measure([root], GATES, "settled", SMALL_CHECKOUT)).toEqual(
-      expectedSweeps(1, ["task baseline", ...PROOF_SCANS]),
-    )
+    expect(await measure([root], GATES, "settled", SMALL_CHECKOUT)).toEqual(CHECKOUT_SWEEPS)
     const reads = spyOn(await import("../src/fsBoundedRead.ts"), "readSizedBytes")
     try {
       await checkoutSnapshot(root)

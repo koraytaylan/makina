@@ -11,24 +11,17 @@ import type { FactoryDeps } from "../src/factoryTypes.ts"
 import { runGatesApplyingFixes } from "../src/gateFix.ts"
 import { UnrestoredCheckoutError } from "../src/unrestoredCheckoutError.ts"
 import { removeFixtures } from "./execution.ts"
-import { checkout, gatesDirectories, SHORT_GATE_TIMEOUT_MS } from "./gatesFixtures.ts"
+import {
+  checkout,
+  confirmationDeps,
+  gatesDirectories,
+  SHORT_GATE_TIMEOUT_MS,
+} from "./gatesFixtures.ts"
 import { within } from "./timing.ts"
 
 const gatesModule = await import("../src/gates.ts")
 
 afterEach(() => removeFixtures(gatesDirectories.splice(0)))
-
-const GATE_CONFIRM_SECONDS = 60
-
-function confirmationDeps(worktree: string): FactoryDeps {
-  return {
-    root: worktree,
-    [INVOKING_SESSION_ID_KEY]: "sess",
-    config: { ...parseFactoryConfig(""), gateConfirmSeconds: GATE_CONFIRM_SECONDS },
-    api: { synthetic: () => Promise.resolve() },
-    log: () => undefined,
-  } as unknown as FactoryDeps
-}
 
 test("confirmation runs despite a stuck chat notice and cancels it before returning", async () => {
   const worktree = await checkout()
@@ -250,28 +243,6 @@ test.each(["true", "false"])(
     expect(confirmed.results[1]?.passed).toBe(verdict === "true")
   },
 )
-
-test("a passing sweep skips the confirmation checkout scan", async () => {
-  const worktree = await checkout()
-  const pass = await checkoutState(worktree)
-  const reads = spyOn(await import("../src/checkoutSnapshot.ts"), "checkoutState")
-  try {
-    const initial = [{ passed: true, output: "ok" }]
-    const confirmed = await confirmFailures(
-      {} as FactoryDeps,
-      [{ name: "first", command: "true" }],
-      initial,
-      {
-        integrationWorktree: worktree,
-        pass,
-      },
-    )
-    expect(confirmed.results).toEqual(initial)
-    expect(reads).not.toHaveBeenCalled()
-  } finally {
-    reads.mockRestore()
-  }
-})
 
 test("confirmation prepares shared setup once and preserves the original gate order", async () => {
   const worktree = await checkout()

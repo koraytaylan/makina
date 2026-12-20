@@ -59,6 +59,10 @@ function verificationSection(plan: DashboardPlan): NowSection[] {
       id: "verification:scans",
       mark: "done",
       label: `Checkout scans ${totals.scans} · ${formatDuration(totals.scanMs)}`,
+      ...(totals.inputMs !== undefined &&
+        totals.lookupMs !== undefined && {
+          detail: `Inputs ${formatDuration(totals.inputMs)} · lookup ${formatDuration(totals.lookupMs)}`,
+        }),
       actions: [],
     },
     {

@@ -2488,24 +2488,26 @@ not add up to elapsed time. The local journal records `run.timing` even on
 failure, including regular-file bytes in top-level checkout scans. A resume
 starts fresh totals.
 
-During task execution, the Now view shows completed checkout scans, gate
-commands, slot wait and reused checks as of the last checkpoint save. These
-totals can overlap and exclude work still in progress. They refresh on
-existing saves without adding writes.
+During task execution, the Now view shows completed checkout scans, declared
+input reads, proof lookups, gate commands, slot wait and reused checks as
+of the last checkpoint save. These totals can overlap and exclude work still
+in progress. They refresh on existing saves without adding writes.
 
 Whole-checkout proofs still read every relevant file, even on cache hits.
-A scan hashes up to 32 files at a time. Each top-level scan reuses its own
-read buffers, up to 64 KiB per active reader. Whole-checkout scans process sorted
-paths in groups of 2,048 so completed file digests can be released as the
-scan advances. If a declared input cannot be read,
+A scan hashes up to 32 files at a time. Each checkout or declared input scan
+reuses its own read buffers, up to 64 KiB per active reader. Whole-checkout
+scans process sorted paths in groups of 2,048 so completed file digests can
+be released as the scan advances. If a declared input cannot be read,
 the host cancels the other hashes in that scan. For glob inputs such as `src/**`, task and plan
 sweeps with read-only observers share file hashes between the baseline
 checkout scan and the first lookup, and between each command’s checkout
 scan and the next input read. Acceptance expands the inputs afresh and
 shares those new hashes with its checkout scan. Each reuse checks file
 identity, mode, size and timestamps. Ignored inputs are read separately.
-Checks with overlapping inputs share matching glob expansions and regular
-file validation until a command can write. Checks reuse the sorted, encoded glob
+A final `**` needs only one directory walk because each matched directory
+already includes all its descendants. Checks with overlapping inputs share
+matching glob expansions and regular file validation until a command can
+write. Checks reuse the sorted, encoded glob
 matches even when literal files sort between them. Interleaved groups with
 more than 100,000 entries in either group use a fresh sorted union.
 Acceptance reads the inputs afresh. The benchmark’s `inputEntries` counts
@@ -2516,7 +2518,12 @@ that extra walk. Include ignored dependencies explicitly when needed.
 Makina collects untracked paths in the same Git status call, so an existing
 proof for a checkout with untracked directories may need one fresh run.
 Declare `inputs` only when they cover every input that can affect the check.
-To measure the difference, run
+To measure a two-task run from admission through landing, run
+`bun test ./packages/opencode/test/factory.bench.ts` at the repository root.
+It uses scripted roles and 2,000 extra tracked files. Compare the time in each
+stage with the checkout scans and gate commands recorded during the run.
+
+To measure the difference between proof scopes, run
 `bun test ./packages/core/test/verification.bench.ts` at the repository root.
 It runs five checks on 2,000, 20,000 and 100,000 tracked files plus 100
 untracked files. It compares individual file inputs, `src/**`, overlapping

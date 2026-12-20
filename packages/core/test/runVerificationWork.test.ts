@@ -9,7 +9,16 @@ import { scratchDirectories } from "./execution.ts"
 import { inputs, NOW, only, plan, saved, section, task } from "./nowViewFixture.ts"
 
 const scratch = scratchDirectories("makina-run-verification-")
-const WORK = { scans: 3, scanMs: 1234, commands: 2, commandMs: 5000, waitMs: 2000, reused: 1 }
+const WORK = {
+  inputMs: 310,
+  lookupMs: 27,
+  scans: 3,
+  scanMs: 1234,
+  commands: 2,
+  commandMs: 5000,
+  waitMs: 2000,
+  reused: 1,
+}
 
 test("checkpoint saves snapshot the invocation's accumulated verification work and reset on resume", async () => {
   const root = await scratch()
@@ -24,6 +33,8 @@ test("checkpoint saves snapshot the invocation's accumulated verification work a
     await save()
     expect((await read())?.verification).toEqual({
       scans: 6,
+      inputMs: 620,
+      lookupMs: 54,
       scanMs: 2468,
       commands: 4,
       commandMs: 10_000,
@@ -35,6 +46,8 @@ test("checkpoint saves snapshot the invocation's accumulated verification work a
     await save()
     expect((await read())?.verification).toEqual({
       scans: 0,
+      inputMs: 0,
+      lookupMs: 0,
       scanMs: 0,
       commands: 0,
       commandMs: 0,
@@ -54,7 +67,19 @@ test("verification work does not reach another run's checkpoint or replace absen
   expect((await loadCheckpoint(root, checkpoint.slug))?.verification).toBeUndefined()
 })
 
+test("older checkpoints keep their verification totals without inventing input timings", async () => {
+  const root = await scratch()
+  const verification = { scans: 1, scanMs: 300, commands: 1, commandMs: 100, waitMs: 0, reused: 0 }
+  const checkpoint = baseCheckpoint(root, { phase: "running", verification })
+  await saveCheckpoint(root, checkpoint)
+  expect((await loadCheckpoint(root, checkpoint.slug))?.verification).toEqual(verification)
+})
+
 test.each([
+  { ...WORK, inputMs: undefined },
+  { ...WORK, lookupMs: undefined },
+  { ...WORK, inputMs: -1 },
+  { ...WORK, lookupMs: 1.1 },
   { ...WORK, scans: -1 },
   { ...WORK, scanMs: 1.5 },
   { ...WORK, reused: "1" },
@@ -77,6 +102,8 @@ test("a live run shows its last saved verification work, while a new admission d
     verification: {
       scans: 8,
       scanMs: 9000,
+      inputMs: 3200,
+      lookupMs: 1100,
       commands: 3,
       commandMs: 120_000,
       reused: 5,
@@ -93,7 +120,7 @@ test("a live run shows its last saved verification work, while a new admission d
   expect(
     verification?.kind === "rows" && verification.rows.map((row) => [row.label, row.detail]),
   ).toEqual([
-    ["Checkout scans 8 · 9s", undefined],
+    ["Checkout scans 8 · 9s", "Inputs 3s · lookup 1s"],
     ["Gate commands 3 · 2m 0s", "Reused 5 · slot wait 4s"],
   ])
   expect(section(only(viewFor("starting")), "verification")).toBeUndefined()

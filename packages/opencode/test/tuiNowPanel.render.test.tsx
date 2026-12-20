@@ -138,6 +138,8 @@ test.each(WIDTHS)("verification totals fit the run panel at %i columns", async (
           verification: {
             scans: 8,
             scanMs: 9000,
+            inputMs: 3200,
+            lookupMs: 1100,
             commands: 3,
             commandMs: 120_000,
             reused: 5,
@@ -151,6 +153,7 @@ test.each(WIDTHS)("verification totals fit the run panel at %i columns", async (
   const frame = await waitForFrame(await renderPanel(width, data), [
     "VERIFICATION AT LAST SAVE",
     "Checkout scans 8 · 9s",
+    "Inputs 3s · lookup 1s",
     "Gate commands 3 · 2m 0s",
     "Reused 5 · slot wait 4s",
   ])

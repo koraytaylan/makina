@@ -99,12 +99,16 @@ test("recursive inputs share fresh file reads with each command guard and the ac
   }
 })
 
-test("overlapping declarations enumerate each glob and validate each file once per fresh read", async () => {
+test("recursive and direct globs share expansion and validate each file once per fresh read", async () => {
   const root = await sourceCheckout()
+  await mkdir(join(root, "src/nested"))
+  const hidden = join(root, "src/nested/.hidden")
+  await writeFile(hidden, "original")
   const reader = sweepInputReader(root)
   const gates = [
     { name: "source", command: "cat src/0", inputs: ["src/**"] },
     { name: "both", command: "cat src/0 input", inputs: ["input", "./src/**"] },
+    { name: "direct", command: "cat src/nested/.hidden", inputs: ["src/*"] },
     { name: "subset", command: "cat src/0", inputs: ["src/0*"] },
   ]
   const expected = await mapSequentially(gates, (gate) => proofDigest(gate, root))
@@ -121,6 +125,9 @@ test("overlapping declarations enumerate each glob and validate each file once p
     scans.mockClear()
     stats.mockClear()
     await read()
+    await writeFile(hidden, "changed")
+    reader.clear()
+    expect(await reader.read(gates[0])).not.toBe(expected[0])
   } finally {
     scans.mockRestore()
     stats.mockRestore()
@@ -209,13 +216,18 @@ test("five cached recursive checks read tracked, untracked and ignored inputs on
   await sweep()
   const hashes = spyOn(await import("../src/snapshotEntries.ts"), "hashRegularFile")
   const expansions = spyOn(await import("../src/proofInputs.ts"), "hashedInputs")
+  const reads = spyOn(await import("../src/fsBoundedRead.ts"), "readSizedBytes")
   try {
     expect((await sweep()).results).toMatchObject(gates.map(() => ({ passed: true, reused: true })))
     expect(expansions).toHaveBeenCalledTimes(2)
+    const buffers = new Set(reads.mock.calls.map((call) => call[3]))
+    expect(buffers.has(undefined)).toBe(false)
+    expect(buffers.size).toBeLessThan(reads.mock.calls.length)
     for (const file of ["0", "new", ".dep"]) {
       expect(hashes.mock.calls.filter(([path]) => path === join(root, "src", file))).toHaveLength(2)
     }
   } finally {
+    reads.mockRestore()
     expansions.mockRestore()
     hashes.mockRestore()
   }

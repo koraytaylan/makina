@@ -57,6 +57,8 @@ test("verification totals survive the Claude pane wire and fit its narrow drawin
           verification: {
             scans: 8,
             scanMs: 9000,
+            inputMs: 3200,
+            lookupMs: 1100,
             commands: 3,
             commandMs: 120_000,
             reused: 5,
@@ -74,6 +76,7 @@ test("verification totals survive the Claude pane wire and fit its narrow drawin
   const rendered = lines.join("\n")
   expect(rendered).toContain("VERIFICATION AT LAST SAVE")
   expect(rendered).toContain("Checkout scans 8 · 9s")
+  expect(rendered).toContain("Inputs 3s · lookup 1s")
   expect(rendered).toContain("Gate commands 3 · 2m 0s")
   expect(rendered).toContain("Reused 5 · slot wait 4s")
   expect(widest(lines)).toBeLessThanOrEqual(columns)
