@@ -14,7 +14,7 @@ import {
 } from "./lifecycleProof.ts"
 import { pendingTasks } from "./planChecks.ts"
 import { forEachSequentially } from "./sequential.ts"
-import type { ExecutionCheck, ExecutionConstraint, Gate, Plan, Task } from "./types.ts"
+import type { ExecutionCheck, Gate, Plan } from "./types.ts"
 
 /**
  * Options of {@link runExecutionChecks}; execution witnesses never accept
@@ -30,21 +30,50 @@ type ExecutionCheckOptions = Omit<ExecutionBaselineOptions, "allowPlanWorkingTre
     onCleanupFailure?: CleanupFailure
   }
 
-/** The setup a check runs under: the integration preparation, or its first pending task's setup. */
-function setupChoice(
-  plan: Plan,
-  tasks: readonly Task[],
-  integration: boolean,
-  checkName: string,
-): Gate[] | undefined {
-  if (integration) {
-    return integrationPreparation(plan)
-  }
-  const [task] = tasks
-  if (task === undefined) {
-    throw new Error(`Execution check ${checkName} has no pending task`)
-  }
-  return task.setupChecks
+/** The same prepared gates drive both witness execution and readiness reuse. */
+interface WitnessRoute {
+  check: ExecutionCheck
+  integration: boolean
+  taskCount: number
+  sources: string[]
+  gates: Gate[]
+}
+
+function witnessRoutes(plan: Plan): WitnessRoute[] {
+  const pending = pendingTasks(plan)
+  const pendingIds = new Set(pending.map((task) => task.id))
+  return (plan.executionChecks ?? []).flatMap((check) => {
+    const tasks = pending.filter((task) => check.tasks.includes(task.id))
+    const integration = check.tasks.includes(INTEGRATION_EXECUTION)
+    let setup = tasks[0]?.setupChecks
+    if (integration) {
+      setup = integrationPreparation(plan)
+    } else if (tasks.length === 0) {
+      return []
+    }
+    const constraints = applicableConstraints(check, pendingIds)
+    const gates = constraints.flatMap((constraint) =>
+      constraint.checks.map((gate) => ({
+        ...gate,
+        name: `${constraint.task}/${constraint.name}/${gate.name}`,
+        setup,
+      })),
+    )
+    // The approved setup runs once, with the first sweep that carries it.
+    const witness = { ...check, setup }
+    if (gates.length > 0) {
+      witness.setup = undefined
+    }
+    return [
+      {
+        check: witness,
+        integration,
+        taskCount: tasks.length,
+        sources: constraints.flatMap((constraint) => constraint.sources),
+        gates,
+      },
+    ]
+  })
 }
 
 /** Exercise pending task routes on accepted prerequisites and integration feasibility on its approved baseline, not product acceptance. */
@@ -74,39 +103,24 @@ async function runExecutionChecks(
   // preparationState audit those shared repository views across each witness, so routes run
   // sequentially rather than cross-contaminating each other's shared-Git checks.
   const proof: string[] = []
-  await forEachSequentially(plan.executionChecks ?? [], async (check) => {
+  await forEachSequentially(witnessRoutes(plan), async (route) => {
     signal?.throwIfAborted()
-    const tasks = pendingTasks(plan).filter((task) => check.tasks.includes(task.id))
-    const integration = check.tasks.includes(INTEGRATION_EXECUTION)
-    if (!(tasks.length > 0 || integration)) {
-      return
-    }
+    const { check, integration, taskCount } = route
     let witnessRef = baselineRef
+    let scope = `${taskCount} pending task(s)`
     if (integration) {
       witnessRef = options.integrationBaselineRef ?? baselineRef
-    }
-    const route: WitnessRoute = {
-      check,
-      setup: setupChoice(plan, tasks, integration, check.name),
-      constraints: applicableConstraints(check, new Set(tasks.map((task) => task.id))),
-      recordPrefix,
-      log,
-      signal,
-      onProgress,
+      scope = "integration"
     }
     // Integration feasibility was approved before the product existed; final acceptance
     // separately runs the real integration gates on the preserved implementation.
     const commandEvidence = await guardedCheckout(
       root,
       witnessRef,
-      (directory) => proveWitnessRoute(directory, route),
+      (directory) => proveWitnessRoute(directory, route, { recordPrefix, log, signal, onProgress }),
       { onCleanupFailure, scope: WITNESS_SCOPE },
     )
-    let choice2 = `${tasks.length} pending task(s)`
-    if (integration) {
-      choice2 = "integration"
-    }
-    const evidence = `Execution '${check.name}': ${check.role}; ${choice2}; approved setup + execution witness passed in a fresh checkout\n${commandEvidence.join("\n")}`
+    const evidence = `Execution '${check.name}': ${check.role}; ${scope}; approved setup + execution witness passed in a fresh checkout\n${commandEvidence.join("\n")}`
     log(evidence)
     proof.push(evidence)
   })
@@ -116,11 +130,7 @@ async function runExecutionChecks(
 /** Disposable checkout scope of execution witnesses and replayed plan blockers. */
 const WITNESS_SCOPE = "execution witness"
 
-/** One execution check resolved to what its fresh witness checkout must run. */
-interface WitnessRoute {
-  check: ExecutionCheck
-  setup: Gate[] | undefined
-  constraints: ExecutionConstraint[]
+interface WitnessOptions {
   recordPrefix: string
   log: (message: string) => void
   signal: AbortSignal | undefined
@@ -134,26 +144,17 @@ interface WitnessRoute {
  * project files, so one constraint can never rewrite another's source before
  * it is proven; only the witness command may write output.
  */
-async function proveWitnessRoute(directory: string, route: WitnessRoute): Promise<string[]> {
-  const { check, setup, constraints, recordPrefix, log, signal, onProgress } = route
+async function proveWitnessRoute(
+  directory: string,
+  { check, sources, gates }: WitnessRoute,
+  { recordPrefix, log, signal, onProgress }: WitnessOptions,
+): Promise<string[]> {
   // Existence and regular-file mode at this ref are audited by executionBaselineIssues;
   // here the constraints must still prove the fresh checkout's bytes, not a seeded prototype.
-  const sources = await pinSources(
-    directory,
-    constraints.flatMap((constraint) => constraint.sources),
-  )
+  const pinned = await pinSources(directory, sources)
   await seedFixtures(check, directory)
   const evidence = await prove(check.actions ?? [], directory, log, { signal, onProgress })
-  await assertSourcesUnchanged(directory, sources)
-  const gates = constraints.flatMap((constraint) =>
-    constraint.checks.map((gate) => ({
-      ...gate,
-      name: `${constraint.task}/${constraint.name}/${gate.name}`,
-      setup,
-    })),
-  )
-  // The approved setup runs once, with the first sweep that carries it. Each
-  // constraint gate fails itself, by name, if it changed the checkout.
+  await assertSourcesUnchanged(directory, pinned)
   if (gates.length > 0) {
     evidence.push(
       ...(await prove(gates, directory, log, {
@@ -163,19 +164,8 @@ async function proveWitnessRoute(directory: string, route: WitnessRoute): Promis
       })),
     )
   }
-  await assertSourcesUnchanged(directory, sources)
-  let choice3: Gate[] | undefined
-  if (gates.length > 0) {
-    choice3 = undefined
-  } else {
-    choice3 = setup
-  }
-  evidence.push(
-    ...(await prove([{ ...check, setup: choice3 }], directory, log, {
-      signal,
-      onProgress,
-    })),
-  )
+  await assertSourcesUnchanged(directory, pinned)
+  evidence.push(...(await prove([check], directory, log, { signal, onProgress })))
   await assertWitnessRecord(directory, recordPrefix)
   return evidence
 }
@@ -191,4 +181,4 @@ function integrationPreparation(plan: Plan): Gate[] {
   ]
 }
 
-export { runExecutionChecks, WITNESS_SCOPE }
+export { runExecutionChecks, WITNESS_SCOPE, witnessRoutes }

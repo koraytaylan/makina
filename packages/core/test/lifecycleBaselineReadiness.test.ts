@@ -1,9 +1,13 @@
 import { afterEach, expect, setDefaultTimeout, test } from "bun:test"
+import { writeFile } from "node:fs/promises"
+import { parseFactoryConfig } from "../src/config.ts"
 import { executionBaselineIssues } from "../src/executionBaseline.ts"
 import { executionIssue } from "../src/executionContract.ts"
 import { EXECUTION_SCRATCH_DIRECTORY } from "../src/executionFields.ts"
 import { parseExecutionChecks } from "../src/executionParse.ts"
 import { runExecutionChecks } from "../src/executionWitness.ts"
+import { revParse } from "../src/gitRepository.ts"
+import { readinessKey } from "../src/readinessProof.ts"
 import { removeFixtures } from "./execution.ts"
 import {
   fixture,
@@ -11,11 +15,61 @@ import {
   lifecycleDirectories,
   REL,
 } from "./lifecycleFixtures.ts"
+import { withProgramStub } from "./programStub.ts"
 import { required } from "./required.ts"
 
 afterEach(() => removeFixtures(lifecycleDirectories.splice(0)))
 
 setDefaultTimeout(LIFECYCLE_TEST_TIMEOUT_MS)
+
+async function readinessFixture() {
+  const { root, plan } = await fixture()
+  const ref = await revParse(root, "HEAD")
+  const config = parseFactoryConfig("")
+  return { plan, key: () => readinessKey({ root, plan, ref, approvalRef: ref, config }) }
+}
+
+test("an acceptance-only command stays in the plan digest but its executable does not", async () => {
+  const { plan, key } = await readinessFixture()
+  const command = "makina-test-acceptance-only"
+  await withProgramStub(command, "exit 0", async (file) => {
+    const before = await key()
+    required(plan.checks, "plan checks").push({ name: "suite", command })
+    const added = await key()
+    expect(added.digest).not.toBe(before.digest)
+    await writeFile(file, "#!/bin/sh\nexit 123\n")
+    expect(await key()).toEqual(added)
+  })
+})
+
+test("program discovery on resume includes active witnesses and their setup", async () => {
+  const { plan, key } = await readinessFixture()
+  const indirect = { name: "suite", command: "sh -c 'bun test'" }
+  const bootstrap = required(plan.tasks[0], "bootstrap task")
+  const route = required(plan.executionChecks?.[0], "bootstrap route")
+  const consumer = required(plan.executionChecks?.[1], "consumer route")
+  required(plan.checks, "plan checks").push(indirect)
+  required(bootstrap.checks, "bootstrap checks").push(indirect)
+  expect((await key()).reusable).toBe(true)
+  route.actions = [indirect]
+  expect((await key()).reusable).toBe(false)
+  bootstrap.status = "done"
+  route.command = indirect.command
+  expect((await key()).reusable).toBe(true)
+  // Integration still prepares every ungated task, including the one that landed.
+  bootstrap.setupChecks = [indirect]
+  expect((await key()).reusable).toBe(false)
+  bootstrap.setupChecks = undefined
+  const source = { name: "probe", sources: [`${REL}/execution/probe.ts`] }
+  consumer.tasks.push(bootstrap.id)
+  consumer.constraints = [
+    { ...source, task: bootstrap.id, checks: [indirect] },
+    { ...source, task: "consumer", checks: [{ name: "check", command: "git diff --check" }] },
+  ]
+  expect((await key()).reusable).toBe(true)
+  required(consumer.constraints[1], "consumer constraint").checks = [indirect]
+  expect((await key()).reusable).toBe(false)
+})
 
 test("execution task and operation lists must be nonempty, distinct and well-formed", () => {
   const tasks = "execution check tasks must be a nonempty list of unique task ids"

@@ -61,13 +61,20 @@ async function inputs(): Promise<ReadinessInputs> {
   return { root, plan, config: CONFIG, ref: `${COMMIT_A}`, approvalRef: `${COMMIT_B}` }
 }
 
-test("an admission on the inputs the last one passed on reuses its evidence and runs no proof", async () => {
+test("an identical admission reuses its proof even with opaque integration-only gates", async () => {
   const { root } = await fixture()
-  const first = await admit(root)
+  const config = {
+    ...CONFIG,
+    gates: [
+      { name: "gradle", command: "./gradlew test" },
+      { name: "suite", command: "sh -c 'bun test'" },
+    ],
+  }
+  const first = await admit(root, config)
   expect(first.outcome.kind).toBe("ready")
   expect(proved(first.logged)).toBe(true)
   expect(first.logged.some((line) => line.startsWith(REUSED))).toBe(false)
-  const second = await admit(root)
+  const second = await admit(root, config)
   expect(second.outcome).toEqual(first.outcome)
   expect(proved(second.logged)).toBe(false)
   expect(second.logged).toEqual([

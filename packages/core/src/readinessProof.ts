@@ -7,11 +7,12 @@
  * instead of rebuilding every fresh checkout.
  */
 import { resolve } from "node:path"
+import { witnessRoutes } from "./executionWitness.ts"
 import { reloadSafeRegistry } from "./hostRegistry.ts"
+import { preflightChecks } from "./planChecks.ts"
 import { proofEnvironment } from "./proofDigest.ts"
 import { sha256Hex } from "./sha256.ts"
 import { proofPrograms } from "./toolchainCommands.ts"
-import { planCommands } from "./toolchains.ts"
 import type { FactoryConfig, Plan } from "./types.ts"
 
 /** Plans whose latest passed readiness proof the process remembers; the oldest is dropped first. */
@@ -52,7 +53,14 @@ interface ReadinessKey {
 /** Capture the proof's inputs before the first witness and check them again before acceptance. */
 async function readinessKey(inputs: ReadinessInputs): Promise<ReadinessKey> {
   const { root, plan, config, ref, approvalRef } = inputs
-  const commands = planCommands(plan, config)
+  const commands = [
+    ...preflightChecks(plan),
+    ...witnessRoutes(plan).flatMap(({ check, gates }) => [
+      ...(check.actions ?? []),
+      ...gates,
+      check,
+    ]),
+  ]
   const environment = await proofEnvironment(root, commands, plan.toolchains)
   return {
     reusable: proofPrograms(commands).complete,

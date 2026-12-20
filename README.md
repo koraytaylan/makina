@@ -514,7 +514,12 @@ saved implementation, never the approval baseline or a prototype witness.
 The preflight and these witnesses run in fresh checkouts of pinned commits, so
 their result depends only on those commits, the plan as admitted, the settings
 and the host environment, including the resolved programs for declared
-toolchains and approved commands (see the gate cache below). A start or resume whose inputs are all identical to
+toolchains and commands the proof runs. These include preflight checks,
+pending-task and `$integration` witnesses, their actions, applicable
+constraints and setup. Integration preparation still includes the setup of
+every ungated task, even a completed one. A command used only for final
+acceptance or a skipped witness cannot disable readiness reuse.
+A start or resume whose inputs are all identical to
 the plan's last passed readiness proof in the same host process reuses that
 proof and logs `Readiness proof reused for <plan>`; this is how the resume that
 follows an accepted repair skips the proof the repair's own acceptance just
@@ -2423,7 +2428,7 @@ executable contents. Makina's fresh scratch directory does not prevent reuse.
 
 When Makina cannot identify a program, for example when a variable supplies
 its name or a command runs through `sh -c`, it skips reuse for that gate and
-for readiness proofs that include it. It runs such setup commands separately
+for readiness proofs that run it. It runs such setup commands separately
 for each gate. A wrapper's dependencies, changes to `PATH` inside a script
 and edits that preserve all checked metadata can escape
 detection. To force fresh gate and readiness proofs after such a change,

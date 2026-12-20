@@ -204,7 +204,7 @@ export function readOnlyToolchainCaches(
   return [...homeCaches, relocated]
 }
 
-export { planCommands, programIdentities, TOOLCHAIN_HOMES }
+export { programIdentities, TOOLCHAIN_HOMES }
 
 /**
  * The facts about `toolchains` and the `commands` that run beside them, checked against the login `PATH` of
