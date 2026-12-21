@@ -260,7 +260,7 @@ test("a plan of more lines than the bound serves the bound and a last note sayin
     const served = linesOf(await readPages(root, PLAN))
     expect(served).toHaveLength(PANE_PLAN_DOC_MAX_LINES + 1)
     expect(served.at(-1)).toEqual({ kind: "note", text: leftOutText(extra) })
-    expect(served.at(-2)).toEqual({ kind: "text", text: lines.at(-1) })
+    expect(served.at(-2)).toEqual({ kind: "text", text: String(lines.length - 1) })
     expect(leftOutText(extra)).toContain("the files are in the plan's folder")
   }))
 
