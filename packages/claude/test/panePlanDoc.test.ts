@@ -9,8 +9,10 @@ import { join } from "node:path"
 import { END_CUT_MARK } from "@makina/core/excerpt.ts"
 import { gitOk } from "@makina/core/git.ts"
 import { createPlanningBranch } from "@makina/core/planningBranch.ts"
+import { PLAN_ARCHITECTURE_DOCUMENT, PLAN_SCOPE_DOCUMENT } from "@makina/core/planPaths.ts"
 import { forEachSequentially, REPEAT, repeatSequentially } from "@makina/core/sequential.ts"
 import { sha256Hex } from "@makina/core/sha256.ts"
+import { MAX_PLAN_RECORD_BYTES } from "@makina/core/status.ts"
 import { withDashboardState, withoutAccess } from "@makina/core/test/dashboardFixtures.ts"
 import {
   initTestRepository,
@@ -57,9 +59,7 @@ const DOCUMENT_PATHS = 2
 const HEAD_LINES = 3
 const UNREADABLE_HEAD_LINES = 4
 
-/** How many lines a line of the cut test runs past its bound, and how many the bound test runs past the list's. */
 const LINE_OVERRUN = 50
-const LEFT_OUT_LINES = 123
 
 /** Writes `files` into the published plan `slug` of `root`, each under its relative path. */
 async function writePlan(
@@ -248,19 +248,19 @@ test("a line is read from its start and cut at its bound, printable and whole", 
 
 test("a plan of more lines than the bound serves the bound and a last note saying how many were left out", () =>
   withDashboardState(scratch, "bound", async ({ root }) => {
-    const extra = LEFT_OUT_LINES
     const lines = Array.from(
-      { length: PANE_PLAN_DOC_MAX_LINES - PATH_LINE + extra },
+      { length: PANE_PLAN_DOC_MAX_LINES - PATH_LINE },
       (_, index) => `${index}`,
     )
-    await writePlan(root, PLAN, { "PLAN.md": lines.join("\n") })
+    const extra = PATH_LINE + MAX_PLAN_RECORD_BYTES
+    await writePlan(root, PLAN, {
+      [PLAN_SCOPE_DOCUMENT]: lines.join("\n"),
+      [PLAN_ARCHITECTURE_DOCUMENT]: "\n".repeat(MAX_PLAN_RECORD_BYTES),
+    })
     const served = linesOf(await readPages(root, PLAN))
     expect(served).toHaveLength(PANE_PLAN_DOC_MAX_LINES + 1)
     expect(served.at(-1)).toEqual({ kind: "note", text: leftOutText(extra) })
-    expect(served.at(-2)).toEqual({
-      kind: "text",
-      text: String(PANE_PLAN_DOC_MAX_LINES - PATH_LINE - 1),
-    })
+    expect(served.at(-2)).toEqual({ kind: "text", text: lines.at(-1) })
     expect(leftOutText(extra)).toContain("the files are in the plan's folder")
   }))
 

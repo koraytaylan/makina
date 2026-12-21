@@ -40,49 +40,42 @@ function leftOutText(omitted: number): string {
   return `${countOf(omitted, "more line")} left out; the files are in the plan's folder`
 }
 
-/** The lines of one document's content: its text split at its line breaks, without the break that ends it. */
-function contentLines(content: string): PanePlanDocLine[] {
-  const lines = content.split(lineBreakPattern)
-  if (lines.at(-1) === "") {
-    lines.pop()
-  }
-  return lines.map((text) => ({ kind: "text", text }))
-}
-
-/**
- * Every line of a plan's documents in the order the dashboard reads them: each document's path, then its
- * content, or a note where it is empty or could not be read, and last the plan's read failure if it has one.
- */
+/** Count all lines but materialize only the prefix the pane can show. */
 function planDocumentLines(plan: DashboardPlan): PanePlanDocLine[] {
   const lines: PanePlanDocLine[] = []
+  let total = 0
+  const add = (kind: PanePlanDocLine["kind"], text: string): void => {
+    total += 1
+    if (lines.length < PANE_PLAN_DOC_MAX_LINES) {
+      lines.push({ kind, text: paneText(text, PANE_PLAN_DOC_LINE_CHARACTERS) })
+    }
+  }
   for (const file of plan.files) {
-    lines.push({ kind: "file", text: file.path })
+    add("file", file.path)
     if (file.unreadable !== undefined) {
-      lines.push({ kind: "note", text: `${UNREADABLE_DOCUMENT_TEXT}: ${file.unreadable}` })
+      add("note", `${UNREADABLE_DOCUMENT_TEXT}: ${file.unreadable}`)
     } else if (file.content === "") {
-      lines.push({ kind: "note", text: EMPTY_DOCUMENT_TEXT })
+      add("note", EMPTY_DOCUMENT_TEXT)
     } else {
-      lines.push(...contentLines(file.content))
+      let start = 0
+      for (const end of file.content.matchAll(new RegExp(lineBreakPattern, "gu"))) {
+        add("text", file.content.slice(start, end.index))
+        start = end.index + end[0].length
+      }
+      if (start < file.content.length) {
+        add("text", file.content.slice(start))
+      }
     }
   }
   if (plan.readError !== undefined) {
-    lines.push({ kind: "note", text: plan.readError })
+    add("note", plan.readError)
   } else if (plan.files.length === 0) {
-    lines.push({ kind: "note", text: NO_DOCUMENTS_TEXT })
+    add("note", NO_DOCUMENTS_TEXT)
+  }
+  if (total > lines.length) {
+    lines.push({ kind: "note", text: leftOutText(total - lines.length) })
   }
   return lines
-}
-
-/** The lines served for a plan: the documents' lines to the bound, and a note saying how many came after it. */
-function boundedLines(lines: readonly PanePlanDocLine[]): PanePlanDocLine[] {
-  const kept = lines.slice(0, PANE_PLAN_DOC_MAX_LINES)
-  if (lines.length > kept.length) {
-    kept.push({ kind: "note", text: leftOutText(lines.length - kept.length) })
-  }
-  return kept.map(({ kind, text }) => ({
-    kind,
-    text: paneText(text, PANE_PLAN_DOC_LINE_CHARACTERS),
-  }))
 }
 
 const PANE_PLAN_DOC_CACHE_NAME = "claude.panePlanDocCache"
@@ -195,7 +188,7 @@ async function cachedPlanDocFrames(
   }
   let wire: PanePlanDocLine[] = []
   if (plan !== undefined) {
-    wire = boundedLines(planDocumentLines(plan))
+    wire = planDocumentLines(plan)
   }
   const digest = sha256Hex(JSON.stringify(wire))
   if (cache.size >= MAX_CACHED_PLAN_DOCS && !cache.has(key)) {

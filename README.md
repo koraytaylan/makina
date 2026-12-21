@@ -1735,7 +1735,9 @@ review judge the work either way.
 Returning to an open plan tab checks its documents immediately. If they
 haven’t changed, the pane needs only one page request. If the documents
 change during a refresh, the pane retries once and keeps the last complete
-version if the pages still disagree.
+version if the pages still disagree. The tab shows the first 5,000 lines
+across the plan’s documents, including file names, then counts the lines
+left out.
 
 A plan row's `start`, `resume` or `stop` button in the dashboard pane's `Plans` tab, and the
 same buttons on a card of its `Now` tab, make the pane
