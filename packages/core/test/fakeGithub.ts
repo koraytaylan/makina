@@ -52,7 +52,6 @@ import {
   USER_AGENT_HEADER,
   X_GITHUB_API_VERSION_HEADER,
 } from "../src/externalKeys.ts"
-import { gitOk } from "../src/git.ts"
 import type { GithubConnection } from "../src/githubApi.ts"
 import { issueControls, pullControls, reviewControls } from "./fakeGithubControls.ts"
 import type { FakeBlocker } from "./fakeGithubDependencies.ts"
@@ -66,6 +65,7 @@ import {
   type FakeReviewState,
   fakeStore,
 } from "./fakeGithubState.ts"
+import { syncBareBranches } from "./gitRemoteFixtures.ts"
 import { BAD_REQUEST, jsonReply, UNAUTHORIZED } from "./httpServer.ts"
 
 interface FakeGithubOptions {
@@ -198,22 +198,6 @@ async function recorded(request: Request): Promise<FakeRequest> {
     query: Object.fromEntries(url.searchParams),
     body,
     headers: new Headers(request.headers),
-  }
-}
-
-/** The fields of a bare repository's branch listing: the branch name and its commit. */
-const BRANCH_FIELDS = ["refname:lstrip=2", "objectname"]
-
-/** Set every branch of the bare repository at `path` as pushed, at the commit it names there. */
-async function syncBareBranches(path: string, pushBranch: FakeGithub["pushBranch"]): Promise<void> {
-  const listing = await gitOk(path, [
-    "for-each-ref",
-    `--format=${BRANCH_FIELDS.map((field) => `%(${field})`).join("%00")}`,
-    "refs/heads",
-  ])
-  for (const line of listing.split("\n").filter((entry) => entry !== "")) {
-    const [branch = "", sha = ""] = line.split("\0")
-    pushBranch(branch, sha)
   }
 }
 

@@ -97,7 +97,7 @@ async function changeOnForge(
 
 /** Merge the plan branch (or `ref` on the remote) into the remote base by `method`; the new remote base. */
 async function mergeOnForge(
-  fixture: DeliveredPlan,
+  fixture: RemoteFixture & Pick<DeliveredPlan, "slug">,
   method: MergeMethod,
   ref = `refs/heads/${planBranchName(fixture.slug)}`,
 ): Promise<string> {

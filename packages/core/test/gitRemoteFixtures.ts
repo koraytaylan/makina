@@ -4,6 +4,9 @@ import { git, gitOk } from "../src/git.ts"
 import { commitAll } from "../src/gitTree.ts"
 import { initTestRepository, scratchDirectories } from "./execution.ts"
 
+/** The fields of a bare repository's branch listing: the branch name and its commit. */
+const BRANCH_FIELDS = ["refname:lstrip=2", "objectname"]
+
 const remoteDirectories = scratchDirectories("makina-git-remote-")
 
 /** A local repository with one commit and an empty bare repository beside it, addressed by path. */
@@ -54,3 +57,19 @@ export async function remoteRef(fixture: RemoteFixture, ref: string): Promise<st
 
 /** A URL's user and password, assembled so no literal in the tests reads as a credential. */
 export const URL_CREDENTIALS = ["user", "secret"].join(":")
+
+/** Set every branch of the bare repository at `path` as pushed, at the commit it names there. */
+export async function syncBareBranches(
+  path: string,
+  pushBranch: (branch: string, sha: string) => void,
+): Promise<void> {
+  const listing = await gitOk(path, [
+    "for-each-ref",
+    `--format=${BRANCH_FIELDS.map((field) => `%(${field})`).join("%00")}`,
+    "refs/heads",
+  ])
+  for (const line of listing.split("\n").filter((entry) => entry !== "")) {
+    const [branch = "", sha = ""] = line.split("\0")
+    pushBranch(branch, sha)
+  }
+}

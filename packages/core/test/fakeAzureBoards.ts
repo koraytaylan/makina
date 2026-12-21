@@ -60,7 +60,9 @@ interface FakeAzureRequest {
 }
 
 /** What a test answers a request with itself, or undefined to leave it to the fake. */
-type FakeAzureInterceptor = (request: FakeAzureRequest) => Response | undefined
+type FakeAzureInterceptor = (
+  request: FakeAzureRequest,
+) => Response | undefined | Promise<Response | undefined>
 
 function requestOf(request: Request, text: string): FakeAzureRequest {
   const url = new URL(request.url)
@@ -91,7 +93,10 @@ function fakeAzureBoards(options: FakeAzureBoardsOptions) {
       if (received.headers.get(AUTHORIZATION_HEADER) !== basicAuthorization("", options.token)) {
         return refusedToken(received.headers)
       }
-      return interceptor?.(received) ?? routeFakeAzureBoards(azure, received, new URL(request.url))
+      return (
+        (await interceptor?.(received)) ??
+        routeFakeAzureBoards(azure, received, new URL(request.url))
+      )
     },
   })
   const connection: AzureConnection = {
