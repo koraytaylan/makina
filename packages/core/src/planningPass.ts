@@ -2,6 +2,7 @@
 import { mkdir, readdir } from "node:fs/promises"
 import { join } from "node:path"
 import { errorMessage } from "./errorMessage.ts"
+import { excerpt } from "./excerpt.ts"
 import { planRecordPrefix } from "./executionContract.ts"
 import { EXECUTION_FIXTURE_DIRECTORY } from "./executionFields.ts"
 import { verifyPlanningExecution } from "./feasibility.ts"
@@ -11,6 +12,7 @@ import { ignoreRejection } from "./noop.ts"
 import { validatePlan } from "./plan.ts"
 import { safePlanningParents } from "./planningBranch.ts"
 import { commitPlanningFiles, planDocumentPaths } from "./planningFiles.ts"
+import type { PlanningFinding } from "./planningFindings.ts"
 import { planAuthorPrompt } from "./planningPrompts.ts"
 import { review } from "./planningReview.ts"
 import { replyExcerpt, role } from "./planningRole.ts"
@@ -26,24 +28,62 @@ import type { Plan } from "./types.ts"
  * authoring (empty for initial authoring); `feedback` is what this pass's architect
  * receives: the originating corrective findings on round 0, then the previous round's
  * validation, readiness or review result; `reviewed` is the most recent independent
- * plan review's findings JSON, empty until a review of this plan has rejected it.
+ * plan review's findings, empty until a review of this plan has rejected it; `earlier` is
+ * every finding of the reviews before that one, kept so a correction never undoes a fix.
  */
 interface PlanPass {
   origin: string
   feedback: string
-  reviewed: string
+  reviewed: readonly PlanningFinding[]
+  earlier: readonly PlanningFinding[]
   round: number
+}
+
+/** The most earlier-round findings a pass carries, newest kept, so the ledger stays bounded. */
+const LEDGER_FINDINGS = 16
+/** The characters of one earlier finding a pass carries; the latest review's findings stay whole. */
+const LEDGER_FINDING_CHARACTERS = 700
+
+/**
+ * The findings of earlier review rounds, as one section for a fresh architect or reviewer. Each
+ * names one instance of a defect, so each must stay corrected in every file its claim, design or
+ * number appears in; without this ledger a later round only sees the latest findings and a
+ * correction can reintroduce, or leave half done, what an earlier round settled.
+ */
+function earlierRounds(pass: Pick<PlanPass, "reviewed" | "earlier">): string {
+  const latest = new Set(pass.reviewed.map((finding) => finding.message))
+  const lines = pass.earlier
+    .filter((finding) => !latest.has(finding.message))
+    .slice(-LEDGER_FINDINGS)
+    .map((finding) => `- ${excerpt(finding.message, LEDGER_FINDING_CHARACTERS)}`)
+  if (lines.length === 0) {
+    return ""
+  }
+  return `Findings of earlier review rounds; each must stay corrected in every file its claim, design or number appears in:\n${lines.join("\n")}`
+}
+
+/** The ledger after a review rejected the plan again: what was latest joins the earlier findings. */
+function retireFindings(pass: Pick<PlanPass, "reviewed" | "earlier">): PlanningFinding[] {
+  const kept = new Set(pass.earlier.map((finding) => finding.message))
+  return [...pass.earlier, ...pass.reviewed.filter((finding) => !kept.has(finding.message))]
 }
 
 /**
  * Feedback for a pass's architect and per-plan reviewer: every fresh session still
  * receives the originating corrective findings losslessly beside the latest feedback.
  */
-function passFeedback(pass: Pick<PlanPass, "origin" | "feedback">): string {
-  if (!pass.origin || pass.origin === pass.feedback) {
-    return pass.feedback
+function passFeedback(
+  pass: Pick<PlanPass, "origin" | "feedback" | "reviewed" | "earlier">,
+): string {
+  let text = pass.feedback
+  if (pass.origin && pass.origin !== pass.feedback) {
+    text = `Corrective findings this plan must still resolve: ${pass.origin}\nThis pass: ${pass.feedback}`
   }
-  return `Corrective findings this plan must still resolve: ${pass.origin}\nThis pass: ${pass.feedback}`
+  const earlier = earlierRounds(pass)
+  if (earlier) {
+    return `${text}\n${earlier}`
+  }
+  return text
 }
 
 /**
@@ -54,14 +94,15 @@ function passFeedback(pass: Pick<PlanPass, "origin" | "feedback">): string {
  * plus the latest review findings a later host check would otherwise have displaced.
  */
 function reviewFeedback(pass: PlanPass): string {
-  if (!(pass.origin || pass.reviewed)) {
+  if (!(pass.origin || pass.reviewed.length > 0)) {
     return ""
   }
   const feedback = passFeedback(pass)
-  if (!pass.reviewed || pass.reviewed === pass.feedback) {
+  const latest = JSON.stringify(pass.reviewed)
+  if (pass.reviewed.length === 0 || latest === pass.feedback) {
     return feedback
   }
-  return `${feedback}\nLatest independent review findings: ${pass.reviewed}`
+  return `${feedback}\nLatest independent review findings: ${latest}`
 }
 
 async function authorPlan(
@@ -82,7 +123,8 @@ async function authorPlan(
     pass: {
       origin: feedback,
       feedback,
-      reviewed: "",
+      reviewed: [],
+      earlier: [],
       round: 0,
     },
   })
@@ -118,7 +160,7 @@ async function planPass(
     planDirPath(run.record.directory, plan.slug),
   )
   let feedback = ""
-  let { reviewed } = pass
+  let { reviewed, earlier } = pass
   if (!validated) {
     feedback = `Structural validation failed: ${issues.join("; ")}`
   } else if (sameDependencies(validated.dependsOn, plan.dependsOn)) {
@@ -128,8 +170,9 @@ async function planPass(
     } else {
       const outcome = await readinessFeedback(state, parent, run, { plan, validated, pass })
       ;({ feedback } = outcome)
-      if (outcome.reviewed) {
-        reviewed = feedback
+      if (outcome.findings.length > 0) {
+        earlier = retireFindings(pass)
+        reviewed = outcome.findings
       }
     }
     if (!feedback) {
@@ -146,6 +189,7 @@ async function planPass(
       origin: pass.origin,
       feedback,
       reviewed,
+      earlier,
       round: pass.round + 1,
     },
   })
@@ -153,7 +197,7 @@ async function planPass(
 
 /**
  * Prove execution readiness, then review the plan with that evidence; empty feedback
- * accepts the plan and `reviewed` says whether the feedback is review findings. Only a
+ * accepts the plan and `findings` are the review's findings, none when the feedback is a readiness failure. Only a
  * readiness failure becomes authoring feedback: review infrastructure faults are host
  * failures that propagate with their real cause instead of spending an architect round.
  */
@@ -162,7 +206,7 @@ async function readinessFeedback(
   parent: string,
   run: PlanningRun,
   context: { plan: PlanBrief; validated: Plan; pass: PlanPass },
-): Promise<{ feedback: string; reviewed: boolean }> {
+): Promise<{ feedback: string; findings: PlanningFinding[] }> {
   const { plan, validated, pass } = context
   let proof: string[]
   try {
@@ -183,7 +227,7 @@ async function readinessFeedback(
     )
   } catch (error) {
     run.controller.signal.throwIfAborted()
-    return { feedback: `Execution readiness failed: ${errorMessage(error)}`, reviewed: false }
+    return { feedback: `Execution readiness failed: ${errorMessage(error)}`, findings: [] }
   }
   const findings = await review(state, parent, run, {
     plan,
@@ -196,7 +240,7 @@ async function readinessFeedback(
   } else {
     choice = JSON.stringify(findings)
   }
-  return { feedback: choice, reviewed: true }
+  return { feedback: choice, findings }
 }
 
 async function requireDelegatedPackets(

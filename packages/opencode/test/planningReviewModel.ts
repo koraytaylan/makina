@@ -86,7 +86,16 @@ async function reviewReply(api: PlanningApiState, session: FakeSession): Promise
     return "ACCEPT"
   }
   const integration = session.title.includes("plan integration")
+  // A plan review that rejects twice, with a different finding each time.
+  let twice = ""
+  if (!integration && api.controls.delete("rejectPlanTwice")) {
+    api.controls.add("rejectPlanSecond")
+    twice = "Clarify the public addition interface."
+  } else if (!integration && api.controls.delete("rejectPlanSecond")) {
+    twice = "Name the rounding rule in every task packet."
+  }
   const reject =
+    twice !== "" ||
     api.controls.has("failReview") ||
     api.controls.has((integration && "rejectIntegrationOnce") || "rejectPlanOnce")
   let choice2: "rejectIntegrationOnce" | "rejectPlanOnce"
@@ -102,7 +111,7 @@ async function reviewReply(api: PlanningApiState, session: FakeSession): Promise
       {
         severity: "medium",
         plan: "0001-math-core",
-        message: "Clarify the public addition interface.",
+        message: twice || "Clarify the public addition interface.",
       },
     ]
   } else {

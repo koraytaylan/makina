@@ -216,8 +216,14 @@ when a proof fails.
   separate reviewer-model workers fill in one task packet apiece, researching only
   the APIs and proofs necessary for that task.
 - Independent plan-review architects check architecture/task alignment, coverage,
-  ownership and proofs; only medium, high or critical correctness findings block,
-  and corrective passes focus on affected findings rather than repeating the audit.
+  ownership and proofs; only medium, high or critical correctness findings block.
+  A review audits its whole scope and reports every blocking defect at once, one
+  finding per cause naming every place it appears. Each correction pass carries
+  the findings of all earlier rounds beside the latest ones, and its architect
+  searches the whole plan for every other place a finding's claim appears, so a
+  fix is never limited to the file a finding cites. A corrective review first
+  checks that each earlier finding is fixed everywhere, then audits what the
+  corrections changed, rather than repeating the audit.
   Review replies may wrap one JSON object in a code fence or prose; malformed,
   ambiguous or multiple payloads fail closed without discarding blocking findings.
   A reply with no blocking finding is an acceptance unless the reviewer rejects

@@ -20,6 +20,7 @@ import { PlanningApi } from "./planningApi.ts"
 import { signal } from "./planningApiState.ts"
 
 const TEST_TIMEOUT_MS = 30_000
+const REVIEW_ROUNDS = 3
 const roots: string[] = []
 const planners: Planning[] = []
 const briefs: PlanBrief[] = [
@@ -193,6 +194,43 @@ test(
     await expect(approvePlanningBranch(root, "math-tools")).rejects.toThrow(
       `approval requires the configured base branch main checked out in ${root}`,
     )
+  },
+  TEST_TIMEOUT_MS,
+)
+
+test(
+  "findings of earlier review rounds stay in every later correction pass and plan review",
+  async () => {
+    const root = await fixture()
+    const path = join(root, ".makina/factory.toml")
+    const config = await readFile(path, "utf8")
+    await writeFile(
+      path,
+      config.replace("plan_critic_iterations = 2", `plan_critic_iterations = ${REVIEW_ROUNDS}`),
+    )
+    await gitOk(root, ["add", ".makina/factory.toml"])
+    await gitOk(root, ["commit", "-qm", "test: three plan review rounds"])
+    const { planner, api } = plannerFor(root)
+    api.controls.add("rejectPlanTwice")
+    await author(planner, [briefs[0]])
+    const corrections = api.prompts.filter(
+      (text) => text.includes("You are the architect OWNER") && !text.includes("Initial authoring"),
+    )
+    expect(corrections).toHaveLength(2)
+    // The first correction answers the first finding; no earlier round exists yet.
+    expect(corrections[0]).toContain("Clarify the public addition interface.")
+    expect(corrections[0]).not.toContain("Findings of earlier review rounds")
+    // The second correction answers the second finding and still carries the first, once.
+    expect(corrections[1]).toContain("Name the rounding rule in every task packet.")
+    expect(corrections[1]).toContain(
+      "Findings of earlier review rounds; each must stay corrected in every file its claim, design or number appears in:\n- Clarify the public addition interface.",
+    )
+    expect(corrections[1].split("Clarify the public addition interface.")).toHaveLength(2)
+    const planReviews = api.prompts.filter((text) => text.includes("Review ONLY docs/plans/"))
+    expect(planReviews).toHaveLength(REVIEW_ROUNDS)
+    expect(planReviews[1]).not.toContain("Findings of earlier review rounds")
+    expect(planReviews[2]).toContain("Findings of earlier review rounds")
+    expect(planReviews[2]).toContain("Name the rounding rule in every task packet.")
   },
   TEST_TIMEOUT_MS,
 )
