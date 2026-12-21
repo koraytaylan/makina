@@ -9,7 +9,7 @@ import { canRequestStop, runReason, runRefusal } from "./dashboardRun.ts"
 import type { DashboardPlan } from "./dashboardTypes.ts"
 import { NOW_CAUSE_CHARACTERS } from "./nowViewBounds.ts"
 import type { NowContext } from "./nowViewContext.ts"
-import { failedRetryNote, onlyExhaustedRetries, repairGaveUp } from "./nowViewNext.ts"
+import { blockedByExhaustedRetries, failedRetryNote, repairGaveUp } from "./nowViewNext.ts"
 import { retryAction, type TaskScope, taskName } from "./nowViewTasks.ts"
 import { ageText, dotted, oneLine } from "./nowViewText.ts"
 import type { NowAction, NowCard, NowStep, NowTone } from "./nowViewTypes.ts"
@@ -181,7 +181,7 @@ function needsActions(plan: DashboardPlan, scope: TaskScope): NowAction[] {
   }
   const [failed] = scope.failed
   const actions: NowAction[] = []
-  if (runRefusal(plan) === undefined && !onlyExhaustedRetries(scope)) {
+  if (runRefusal(plan) === undefined && !blockedByExhaustedRetries(scope)) {
     actions.push({ kind: "resume", label: "resume", primary: true, plan: plan.slug })
   }
   if (failed !== undefined && canOfferTaskRetry(plan, failed.task)) {

@@ -2,7 +2,7 @@
  * Dependency reachability over a plan's task graph, shared by structural plan
  * validation and execution-contract checks, which must agree on it.
  */
-import type { Task } from "./types.ts"
+import type { Task, TaskStatus } from "./types.ts"
 
 /**
  * Every task id `task` transitively depends on, walked iteratively through
@@ -23,4 +23,12 @@ export function dependencyAncestors(
     }
   }
   return ancestors
+}
+
+/** Whether every prerequisite of a task has landed. */
+export function dependenciesDone(
+  task: Pick<Task, "dependsOn">,
+  statuses: ReadonlyMap<string, TaskStatus | "unknown">,
+): boolean {
+  return task.dependsOn.every((dependency) => statuses.get(dependency) === "done")
 }

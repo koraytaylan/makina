@@ -7,6 +7,7 @@ import type { ConcurrencyScaler } from "./loadScaling.ts"
 import { REPEAT, repeatSequentially } from "./sequential.ts"
 import { recordActivityWarning } from "./sessionActivity.ts"
 import { leftCheckoutRetryRefusal } from "./taskCheckoutLeft.ts"
+import { dependenciesDone } from "./taskGraph.ts"
 import { resolveTaskRetryBudget, retryRepairStep } from "./taskRetryHistory.ts"
 import { runTask } from "./taskRun.ts"
 import { reportTaskStage } from "./taskStages.ts"
@@ -274,11 +275,7 @@ async function executePoolTask(
 
 function taskIsReady(task: Task, statuses: Map<string, TaskStatus>): boolean {
   const status = statuses.get(task.id)
-  return (
-    status !== "done" &&
-    status !== "failed" &&
-    task.dependsOn.every((dependency) => statuses.get(dependency) === "done")
-  )
+  return status !== "done" && status !== "failed" && dependenciesDone(task, statuses)
 }
 
 function indexedTasks(pool: TaskPoolState, tasks: readonly Task[]): ReadonlyMap<string, Task> {

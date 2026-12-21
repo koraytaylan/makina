@@ -9,6 +9,7 @@ import { offeredPlans, scheduledPlans } from "./modePlanQueue.ts"
 import { MAX_NEXT_ITEMS, NOW_NOTE_CHARACTERS, NOW_TITLE_CHARACTERS } from "./nowViewBounds.ts"
 import { requestName } from "./nowViewCards.ts"
 import type { NowContext, NowDraft } from "./nowViewContext.ts"
+import { blockedByExhaustedRetries, needsNextStep } from "./nowViewNext.ts"
 import { progressOf } from "./nowViewRail.ts"
 import { requestActions, requestDetail, requestUrl } from "./nowViewRequest.ts"
 import { stoppedByPerson } from "./nowViewRun.ts"
@@ -37,19 +38,23 @@ function planRow(
   }
 }
 
-/** The plans a person stopped, each with how far it came and the button that resumes it. */
+/** The plans a person stopped, each with how far it came and whether it can resume. */
 function parkedRows(ctx: NowContext, shown: ReadonlySet<string>): NowRow[] {
   return ctx.published
     .filter((plan) => !shown.has(plan.slug) && stoppedByPerson(plan))
     .map((plan) => {
-      const progress = progressOf(planScope(plan, ctx.owners.get(plan.slug)))
+      const scope = planScope(plan, ctx.owners.get(plan.slug))
+      const progress = progressOf(scope)
+      let note = `${progress.counter} done`
       const actions: NowAction[] = []
-      if (runRefusal(plan) === undefined) {
+      if (blockedByExhaustedRetries(scope)) {
+        note = needsNextStep(scope)
+      } else if (runRefusal(plan) === undefined) {
         actions.push({ kind: "resume", label: "resume", primary: false, plan: plan.slug })
       }
       return planRow(ctx, plan, {
         mark: "stopped",
-        note: `${progress.counter} done`,
+        note,
         actions,
       })
     })

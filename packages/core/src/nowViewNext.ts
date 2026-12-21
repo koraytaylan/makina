@@ -11,6 +11,7 @@ import { NOW_CAUSE_CHARACTERS, NOW_NOTE_CHARACTERS } from "./nowViewBounds.ts"
 import type { TaskFact, TaskScope } from "./nowViewTasks.ts"
 import { oneLine } from "./nowViewText.ts"
 import { isUnloadStopCause } from "./pluginResumeState.ts"
+import { dependenciesDone } from "./taskGraph.ts"
 import { canOfferTaskRetry, retryBudget, retryRepairStep } from "./taskRetryHistory.ts"
 
 /** The sentences of a run that needs a person, by what is known of how it ended. */
@@ -68,15 +69,17 @@ function failedRetryNote({ plan }: TaskScope, { task }: TaskFact): string | unde
   return undefined
 }
 
-/** An ordinary resume has no remaining implementation when every unfinished task is spent. */
-function onlyExhaustedRetries({ plan, facts, failed }: TaskScope): boolean {
-  return (
-    failed.length > 0 &&
-    facts.every(
-      ({ task }) =>
-        task.status === "done" ||
-        (task.status === "failed" && retryBudget(plan.checkpoint, task).kind === "exhausted"),
-    )
+/** Resume cannot make progress when spent retries block every dependency-ready task. */
+function blockedByExhaustedRetries({ plan, facts, failed }: TaskScope): boolean {
+  if (!failed.some(({ task }) => retryBudget(plan.checkpoint, task).kind === "exhausted")) {
+    return false
+  }
+  const statuses = new Map(plan.tasks.map(({ id, status }) => [id, status]))
+  return !facts.some(
+    ({ task }) =>
+      task.status !== "done" &&
+      dependenciesDone(task, statuses) &&
+      (task.status !== "failed" || retryBudget(plan.checkpoint, task).kind !== "exhausted"),
   )
 }
 
@@ -99,9 +102,9 @@ function needsNextStep(scope: TaskScope): string {
   if (plan.checkpoint?.delivery?.closed === true) {
     return CLOSED_STEP
   }
-  if (onlyExhaustedRetries(scope)) {
+  if (blockedByExhaustedRetries(scope)) {
     return oneLine(
-      `Task retry budgets are spent. ${retryRepairStep(plan.slug)}`,
+      `Spent task retry budgets block further progress. ${retryRepairStep(plan.slug)}`,
       NOW_NOTE_CHARACTERS,
     )
   }
@@ -111,4 +114,4 @@ function needsNextStep(scope: TaskScope): string {
   return defaultStep(scope)
 }
 
-export { failedRetryNote, needsNextStep, onlyExhaustedRetries, repairGaveUp }
+export { blockedByExhaustedRetries, failedRetryNote, needsNextStep, repairGaveUp }
