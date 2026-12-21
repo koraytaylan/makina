@@ -2,6 +2,7 @@
  * Fixtures of the release suites: an unpacked release laid out as a packed one is, with both plugin manifests and the
  * OpenCode package's entry modules, install locations beside it, and a dependency install that records where it ran.
  */
+import { constants } from "node:fs"
 import { mkdir, writeFile } from "node:fs/promises"
 import { dirname, join } from "node:path"
 import { forEachSequentially } from "@makina/core/sequential.ts"
@@ -31,6 +32,11 @@ const CLAUDE_FILES: Readonly<Record<string, string>> = {
 const RELEASE_FILES: Readonly<Record<string, string>> = {
   ...CLAUDE_FILES,
   [INSTALL_SCRIPT]: "#!/bin/sh\n",
+  "packages/cli/package.json": JSON.stringify({
+    name: "@makina/cli",
+    version: RELEASE_VERSION,
+    engines: { bun: ">=1.4.5" },
+  }),
   "packages/cli/src/main.ts": "export {}\n",
   "package.json": `${JSON.stringify({ name: "makina", version: RELEASE_VERSION })}\n`,
   "makina-workspace.json": WORKSPACE_MANIFEST_TEXT,
@@ -46,7 +52,11 @@ const RELEASE_FILES: Readonly<Record<string, string>> = {
 async function writeFiles(root: string, files: Readonly<Record<string, string>>): Promise<void> {
   await forEachSequentially(Object.entries(files), async ([path, text]) => {
     await mkdir(dirname(join(root, path)), { recursive: true })
-    await writeFile(join(root, path), text)
+    let mode: number | undefined
+    if (path === INSTALL_SCRIPT) {
+      mode = constants.S_IRWXU
+    }
+    await writeFile(join(root, path), text, { mode })
   })
 }
 

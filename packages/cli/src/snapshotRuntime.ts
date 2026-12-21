@@ -1,6 +1,9 @@
 /** The essential files checked before publishing or reusing a snapshot and by doctor. */
+import { constants } from "node:fs"
+import { access } from "node:fs/promises"
 import { basename, join } from "node:path"
 import { SNAPSHOT_RELEASE } from "@makina/core/deployedSnapshot.ts"
+import { errorCode } from "@makina/core/errorMessage.ts"
 import { lstatIfPresent } from "@makina/core/fsPath.ts"
 import { GUARD_PLUGIN_FOLDER, PLUGIN_MANIFEST } from "./claudeSettings.ts"
 import { type HostChoice, servesHost } from "./hosts.ts"
@@ -29,7 +32,7 @@ async function missingRuntimeFile(
 ): Promise<string | undefined> {
   const files = [join(NODE_MODULES, "@makina/core/package.json")]
   if (SNAPSHOT_RELEASE.test(snapshotName)) {
-    files.push(INSTALL_SCRIPT, "packages/cli/src/main.ts")
+    files.push(INSTALL_SCRIPT, "packages/cli/src/main.ts", "packages/cli/package.json")
   }
   if (servesHost(host, "opencode")) {
     files.push(...ENTRY_MODULES.map((entry) => join(OPENCODE_PACKAGE, entry)))
@@ -39,8 +42,22 @@ async function missingRuntimeFile(
   }
   const present = await Promise.all(
     files.map(async (file) => {
-      const info = await lstatIfPresent(join(directory, file))
-      return info?.isFile() && info.size > 0
+      const path = join(directory, file)
+      const info = await lstatIfPresent(path)
+      if (!info?.isFile() || info.size === 0) {
+        return false
+      }
+      if (file === INSTALL_SCRIPT) {
+        try {
+          await access(path, constants.X_OK)
+        } catch (error) {
+          if (errorCode(error) === "EACCES") {
+            return false
+          }
+          throw error
+        }
+      }
+      return true
     }),
   )
   return files.find((_, index) => !present[index])

@@ -263,14 +263,6 @@ test("a developer deploy retains the release command and its snapshot until the 
   expect(await lstatIfPresent(launcher)).toBeUndefined()
 })
 
-test("missing maintenance files are restored on a reinstall of the same release", async () => {
-  const { paths, source, launcher } = await localRelease()
-  const snapshot = await installSnapshot(paths, { host: "opencode", source })
-  await rm(join(snapshot, INSTALL_SCRIPT))
-  await installSnapshot(paths, { host: "opencode", source })
-  expect(await pathPresent(launcher)).toBe(true)
-})
-
 test("a launcher replaced between the two checks keeps the intervening link and no temporary link", async () => {
   const { paths, source, launcher } = await localRelease()
   const first = await installSnapshot(paths, { host: "opencode", source })

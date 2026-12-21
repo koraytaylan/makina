@@ -1410,7 +1410,8 @@ The installer links `~/.local/bin/makina` to the copy of `install.sh` in the
 installed release snapshot. Add `export PATH="$HOME/.local/bin:$PATH"` to
 your shell profile if needed. If another command owns that path, installation
 leaves it alone and prints a warning. You can still use the script above.
-Rerun it to restore a missing launcher or CLI entry.
+Rerun it to restore a missing launcher, CLI entry or CLI manifest, or to
+restore execute permission on the launcher.
 
 With Bun installed, these commands work offline from the local snapshot.
 
