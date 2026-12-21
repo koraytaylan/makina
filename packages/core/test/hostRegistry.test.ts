@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, test } from "bun:test"
-import { reloadSafeRegistry } from "../src/hostRegistry.ts"
+import { boundedCacheScan, reloadSafeRegistry } from "../src/hostRegistry.ts"
 
 const NAME = "host-registry-test"
 const KEY = Symbol.for(`opencode-makina.${NAME}`)
@@ -7,6 +7,26 @@ const host = globalThis as typeof globalThis & Record<symbol, unknown>
 
 afterEach(() => {
   delete host[KEY]
+})
+
+test("a cache scan charges replacements and older entries against one byte budget", () => {
+  const maxEntries = 3
+  const budget = { maxBytes: 5, bytes: (value: string) => Buffer.byteLength(value) }
+  const scan = () => boundedCacheScan<string>(NAME, maxEntries, budget)
+  const first = scan()
+  first.keep("big", "abcd")
+  first.keep("small", "e")
+  first.publish()
+  const second = scan()
+  second.keep("new", "abcde")
+  second.keep("new", "é")
+  second.keep("excess", "abcd")
+  second.publish()
+  const third = scan()
+  expect(third.get("new")).toBe("é")
+  expect(third.get("excess")).toBeUndefined()
+  expect(third.get("big")).toBeUndefined()
+  expect(third.get("small")).toBe("e")
 })
 
 describe("reloadSafeRegistry", () => {

@@ -7,7 +7,8 @@ import type { IntakeRecord } from "./intakeRecordShape.ts"
 const MAX_DASHBOARD_RECORDS = 2048
 const MAX_CACHED_RECORD_BYTES = 4096
 const MAX_SETTLED_RECORDS = 16_384
-const MAX_SETTLED_BYTES = 1024
+const MAX_WITH_COMMENTS_BYTES = 1024
+const MAX_HISTORY_BYTES = 16_777_216
 const NS_PER_MS = 1_000_000
 
 type DashboardRecord = IntakeRecord & { readonly savedAt: number }
@@ -17,6 +18,11 @@ interface IntakeSnapshot {
   readonly signature: string
   readonly display: DashboardRecord
   readonly record: IntakeRecord
+}
+
+interface SettledSnapshot extends IntakeSnapshot {
+  readonly bytes: number
+  readonly complete: boolean
 }
 
 /** Only validated, depth-bounded JSON reaches the shared cache. */
@@ -38,7 +44,11 @@ function isSettled(record: IntakeRecord): boolean {
  * afresh. A separate display budget keeps history from evicting active items.
  */
 function intakeHistory(purpose: ScanPurpose) {
-  const history = boundedCacheScan<IntakeSnapshot>("intake.history", MAX_SETTLED_RECORDS)
+  const history = boundedCacheScan<SettledSnapshot>("intake.history", MAX_SETTLED_RECORDS, {
+    maxBytes: MAX_HISTORY_BYTES,
+    // Snapshots inherited on reload from the per-record cache fit its old limit.
+    bytes: (entry) => entry.bytes ?? MAX_WITH_COMMENTS_BYTES,
+  })
   const active = boundedCacheScan<IntakeSnapshot>("intake.active", MAX_DASHBOARD_RECORDS)
   return {
     get(path: string, info: BigIntStats) {
@@ -47,10 +57,7 @@ function intakeHistory(purpose: ScanPurpose) {
       }
       const signature = statSignature(info)
       const settled = history.get(path)
-      if (
-        settled?.signature === signature &&
-        (purpose !== "records" || info.size <= MAX_SETTLED_BYTES)
-      ) {
+      if (settled?.signature === signature && (purpose !== "records" || settled.complete)) {
         history.keep(path, settled)
         return settled
       }
@@ -64,15 +71,21 @@ function intakeHistory(purpose: ScanPurpose) {
       freezeRecord(record)
       const signature = statSignature(info)
       const savedAt = Number(info.mtimeNs) / NS_PER_MS
-      const { posted: _posted, noted: _noted, ...fields } = record
+      const { posted, noted, ...fields } = record
       const display = Object.freeze({ ...fields, savedAt })
       const snapshot = { signature, record, display }
       if (isSettled(record)) {
-        if (info.size <= MAX_SETTLED_BYTES) {
-          history.keep(path, snapshot)
-        } else if (Buffer.byteLength(JSON.stringify(fields)) <= MAX_SETTLED_BYTES) {
-          history.keep(path, { signature, record: Object.freeze(fields), display })
+        let retained = record
+        if (info.size > MAX_WITH_COMMENTS_BYTES && (posted !== undefined || noted !== undefined)) {
+          retained = Object.freeze(fields)
         }
+        history.keep(path, {
+          signature,
+          display,
+          record: retained,
+          complete: retained === record,
+          bytes: Buffer.byteLength(JSON.stringify(retained)),
+        })
       } else if (info.size <= MAX_CACHED_RECORD_BYTES) {
         active.keep(path, snapshot)
       }

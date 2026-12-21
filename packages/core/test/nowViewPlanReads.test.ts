@@ -14,6 +14,7 @@ import {
   listDashboardIntake,
   listIntakeRecords,
 } from "../src/intakeRecord.ts"
+import { MAX_INTAKE_PARTS } from "../src/intakeRecordShape.ts"
 import { autoImplementTargets } from "../src/modeRuns.ts"
 import { loadNowViewInputs } from "../src/nowViewLoad.ts"
 import { formatPlanNumber } from "../src/planNumbers.ts"
@@ -140,11 +141,12 @@ test("ordered dashboard scans beyond the summary cache reuse most unchanged docu
     expect(reads.paths().length).toBeLessThanOrEqual(MAX_WARM_SUMMARY_READS)
   }))
 
-test("a settled history shares its snapshots with the scheduler without evicting active items", () =>
+test("a large settled history with sub-items shares snapshots with the scheduler without evicting active items", () =>
   withDashboardState(scratch, "intake-cache", async ({ root }) => {
     const directory = await intakeDirectory(root, JIRA, root)
     await mkdir(directory, { recursive: true })
     const keys = Array.from({ length: LARGE_DASHBOARD_RECORD_COUNT }, (_, index) => `item-${index}`)
+    const parts = Array.from({ length: MAX_INTAKE_PARTS }, (_, index) => `child-${index}`)
     await mapBounded(keys, FIXTURE_WRITERS, (key) => {
       const record = {
         ...JIRA,
@@ -155,6 +157,7 @@ test("a settled history shares its snapshots with the scheduler without evicting
         state: "done",
         ...(key === "item-999" && { state: "planning" }),
         branch: "plans/item",
+        parts,
         plans: [SLUG],
         attempts: 1,
       }
@@ -172,6 +175,7 @@ test("a settled history shares its snapshots with the scheduler without evicting
       expect(opens).not.toHaveBeenCalled()
       const records = await listIntakeRecords(root, JIRA, root)
       expect(records).toHaveLength(first.length)
+      expect(records[0]?.parts).toEqual(parts)
       expect(opens.mock.calls.map(([path]) => path)).toEqual([
         join(directory, intakeFileName("item-999")),
       ])

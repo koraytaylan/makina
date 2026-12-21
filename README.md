@@ -745,7 +745,9 @@ Each host process shares dashboard listings across views and keeps the
 16 most recently used tracker selections. It retains only keys, shortened
 titles and links. Returning to an evicted selection requests a fresh listing.
 The dashboard and watch share validated records of completed tracker
-items. Each scan checks file identities, sizes and timestamps again.
+items. The cache keeps up to 16,384 completed items within a shared 16 MiB
+budget for serialized records, including items with many sub-items.
+Each scan checks file identities, sizes and timestamps again.
 The watch reads active records afresh before taking action. Naming one
 item directly still reads just that item’s record.
 If an intake record is unreadable, the dashboard names the problem and

@@ -15,7 +15,7 @@ import {
   saveIntakeRecord,
   stepQueue,
 } from "../src/intakeRecord.ts"
-import { MAX_INTAKE_POSTED } from "../src/intakeRecordShape.ts"
+import { MAX_INTAKE_PARTS, MAX_INTAKE_POSTED } from "../src/intakeRecordShape.ts"
 import { intakeStatus, planItem } from "../src/intakeStatus.ts"
 import { planFollowers } from "../src/planFollowers.ts"
 import { workSourceOf } from "../src/services.ts"
@@ -198,24 +198,30 @@ test.each([
   },
 )
 
-test("the watch skips settled keys from immutable snapshots but refuses damaged history and notices a replacement", async () => {
+test("the watch reuses large settled snapshots with all sub-items but refuses damage and notices replacement", async () => {
   await withFakeGithub(GITHUB, async (github) => {
     const issue = admittedIssue(github, "Still listed")
     const { root, inputs, reader } = await intakeHarness(github)
     const record = approvedRecord(github, issue, PLAN)
     const posted = Array.from({ length: MAX_INTAKE_POSTED }, (_, index) => String(index))
-    const done = { ...record, state: "completed" as const, posted, noted: [sha256Hex("note")] }
+    const parts = Array.from({ length: MAX_INTAKE_PARTS }, (_, index) => `issue-${index}`)
+    const leftReasons = [{ key: "other", reason: "Already fixed", title: "Old bug" }]
+    const fields = { ...record, state: "completed" as const, parts, left: ["other"], leftReasons }
+    const done = { ...fields, posted, noted: [sha256Hex("note")] }
     await saveIntakeRecord(root, done)
     const [snapshot] = await listDashboardIntake(root, record)
+    expect(snapshot).toEqual({ ...fields, savedAt: expect.any(Number) })
     expect(Object.isFrozen(snapshot)).toBe(true)
     expect(Object.isFrozen(snapshot?.plans)).toBe(true)
+    expect(Object.isFrozen(snapshot?.parts)).toBe(true)
+    expect(Object.isFrozen(snapshot?.leftReasons?.[0])).toBe(true)
     const path = join(await intakeDirectory(root, record), intakeFileName(record.key))
     const fs = await import("node:fs/promises")
     const opens = spyOn(fs, "open")
     try {
       expect(await intakeStep(inputs)).toEqual({ kind: "idle" })
-      expect((await listDashboardIntake(root, record))[0]).toBe(snapshot)
       expect(opens.mock.calls.some(([file]) => file === path)).toBe(false)
+      expect((await listDashboardIntake(root, record))[0]).toBe(snapshot)
     } finally {
       opens.mockRestore()
     }

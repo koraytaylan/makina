@@ -95,18 +95,35 @@ interface BoundedCacheScan<Value> {
   readonly publish: () => void
 }
 
-/** Keep the previous cache readable while a scan fills its own cache, giving this scan's entries priority. */
-function boundedCacheScan<Value>(name: string, maxEntries: number): BoundedCacheScan<Value> {
+/** Keep the previous cache readable while a scan fills its own. Charge retained entries to the same limits. */
+function boundedCacheScan<Value>(
+  name: string,
+  maxEntries: number,
+  budget?: { maxBytes: number; bytes: (value: Value) => number },
+): BoundedCacheScan<Value> {
   const registry = reloadSafeRegistry(name, () => ({ entries: new Map<string, Value>() }))
   const previous = registry.entries
   const current = new Map<string, Value>()
+  let bytes = 0
+  function keep(key: string, value: Value) {
+    if (current.size >= maxEntries && !current.has(key)) {
+      return
+    }
+    if (budget !== undefined) {
+      let next = bytes + budget.bytes(value)
+      if (current.has(key)) {
+        next -= budget.bytes(current.get(key) as Value)
+      }
+      if (next > budget.maxBytes) {
+        return
+      }
+      bytes = next
+    }
+    current.set(key, value)
+  }
   return {
     get: (key) => previous.get(key),
-    keep(key, value) {
-      if (current.size < maxEntries || current.has(key)) {
-        current.set(key, value)
-      }
-    },
+    keep,
     publish() {
       if (registry.entries !== previous || current.size === 0) {
         return
@@ -116,7 +133,7 @@ function boundedCacheScan<Value>(name: string, maxEntries: number): BoundedCache
           break
         }
         if (!current.has(key)) {
-          current.set(key, value)
+          keep(key, value)
         }
       }
       registry.entries = current
