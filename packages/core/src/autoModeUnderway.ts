@@ -3,6 +3,7 @@
  * ending to await. The schedule also sees locks held by other sessions.
  */
 import { backgroundRunKey } from "./backgroundRun.ts"
+import { automaticRepairAdvice } from "./checkpointStop.ts"
 import { compareCodeUnits } from "./compare.ts"
 import { countOf } from "./countText.ts"
 import { loadDashboardPlans } from "./dashboard.ts"
@@ -175,6 +176,9 @@ function heldPlanReason(plan: DashboardPlan): string | undefined {
   }
   if (plan.execution === "repairing") {
     return `${plan.slug} is being repaired by another makina session`
+  }
+  if (plan.automaticRepairStop && !runRefusal(plan)) {
+    return automaticRepairAdvice(plan.slug)
   }
   return runRefusal(plan)?.message.replace(SENTENCE_END, "")
 }

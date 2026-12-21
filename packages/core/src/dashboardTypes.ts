@@ -1,3 +1,4 @@
+import type { AutomaticRepairStop } from "./checkpointStop.ts"
 import type { Checkpoint } from "./checkpointTypes.ts"
 import type { WaveTask } from "./dashboardWaveTypes.ts"
 import type { PlanDependencyState } from "./statusDependencies.ts"
@@ -107,6 +108,7 @@ interface DashboardPlan {
   /** Why the run lock's owner could not be verified, when execution is "lock unverified". */
   lockError?: string
   manualRepair?: true
+  automaticRepairStop?: AutomaticRepairStop
   /**
    * Why some plan documents or directories could not be read, kept apart from
    * `checkpointError` so an unreadable document never relabels the run state.

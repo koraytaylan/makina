@@ -272,7 +272,8 @@ function runDraft(ctx: NowContext, plan: DashboardPlan): NowDraft | undefined {
   if (plan.manualRepair || (restingExecutions.has(plan.execution) && hasLiveRepair(ctx, plan))) {
     return ownRepairDraft(ctx, plan, owner)
   }
-  switch (plan.execution) {
+  const { execution } = plan
+  switch (execution) {
     case "running":
     case "starting":
     case "stop requested":
@@ -286,9 +287,9 @@ function runDraft(ctx: NowContext, plan: DashboardPlan): NowDraft | undefined {
     case "interrupted":
     case "unreadable":
     case "lock unverified":
-      return needsDraft(ctx, plan, owner)
     case "stopped":
-      if (stoppedByPerson(plan)) {
+    case "not started":
+      if (!plan.automaticRepairStop && (execution === "not started" || stoppedByPerson(plan))) {
         return undefined
       }
       return needsDraft(ctx, plan, owner)

@@ -128,6 +128,7 @@ interface ResumedRun {
  */
 interface RepairsExhausted {
   exhausted: string
+  lastBlocker?: string
   rejected?: true
 }
 
@@ -324,17 +325,18 @@ function exhaustedReport(
   if (latest) {
     lines.push(`Run failure: ${excerpt(cause, MAX_ROLE_SUMMARY_CHARACTERS)}`)
   }
-  lines.push(`Last blocker: ${excerpt(latest?.outcome ?? cause, MAX_ROLE_SUMMARY_CHARACTERS)}`)
+  const lastBlocker = excerpt(latest?.outcome ?? cause, MAX_ROLE_SUMMARY_CHARACTERS)
+  lines.push(`Last blocker: ${lastBlocker}`)
   if (budget.rejected) {
     lines.push(
       `Resolve the provider problem, then run /${IMPLEMENT_COMMAND_NAME} ${planPath} again.`,
     )
-    return { exhausted: lines.join("\n"), rejected: true }
+    return { lastBlocker, exhausted: lines.join("\n"), rejected: true }
   }
   lines.push(
     `Run /${REPAIR_COMMAND_NAME} ${planPath} followed by what to change, or /${IMPLEMENT_COMMAND_NAME} ${planPath} to retry as it is.`,
   )
-  return { exhausted: lines.join("\n") }
+  return { lastBlocker, exhausted: lines.join("\n") }
 }
 
 /**

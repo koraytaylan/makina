@@ -140,6 +140,9 @@ function approvalCard(batch: ApprovalBatch): NowCard {
 /** The title of the card of a run that waits for a person. */
 function needsTitle(plan: DashboardPlan): string {
   if (repairGaveUp(plan)) {
+    if (plan.execution === "not started") {
+      return "Start refused · repair stopped"
+    }
     return GAVE_UP_TITLE
   }
   return NEEDS_TITLES[plan.execution] ?? "Run needs you"
@@ -152,11 +155,30 @@ function knownCause(plan: DashboardPlan): string | undefined {
 
 /** The cause a run that waits for a person gives, on one bounded line. */
 function needsCause(plan: DashboardPlan): string {
-  return oneLine(knownCause(plan) ?? INTERRUPTED_CAUSE, NOW_CAUSE_CHARACTERS)
+  const hold = plan.automaticRepairStop
+  const failure = knownCause(plan)
+  if (hold?.outcome) {
+    let count = ""
+    if (hold.judged !== undefined) {
+      count = `${countOf(hold.judged, "repair")}. `
+    }
+    if (!failure || failure === hold.outcome) {
+      return oneLine(count + hold.outcome, NOW_CAUSE_CHARACTERS)
+    }
+    const blocker = oneLine(hold.outcome, NOW_CAUSE_CHARACTERS / 2)
+    return oneLine(`${count}${blocker} Run failure: ${failure}`, NOW_CAUSE_CHARACTERS)
+  }
+  return oneLine(failure ?? INTERRUPTED_CAUSE, NOW_CAUSE_CHARACTERS)
 }
 
 /** The actions of a run that waits for a person: resume it, retry its failed task, open a log, stop a run that may be live. */
 function needsActions(plan: DashboardPlan, scope: TaskScope): NowAction[] {
+  if (plan.execution === "not started") {
+    if (runRefusal(plan)) {
+      return []
+    }
+    return [{ kind: "start", label: "start", primary: true, plan: plan.slug }]
+  }
   const [failed] = scope.failed
   const actions: NowAction[] = []
   if (runRefusal(plan) === undefined && !onlyExhaustedRetries(scope)) {

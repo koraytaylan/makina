@@ -43,6 +43,7 @@ test("a repair the provider permanently rejects spends the budget, so a billing 
   expect(result).toEqual({
     exhausted: expect.stringContaining("credit balance is too low"),
     rejected: true,
+    lastBlocker: expect.stringContaining("credit balance is too low"),
   })
   expect(result).toHaveProperty(
     "exhausted",
@@ -52,7 +53,10 @@ test("a repair the provider permanently rejects spends the budget, so a billing 
 
 test("a budget the repairs spent on anything but a provider rejection is not a rejected one", async () => {
   const { options } = failing(new Error("the review rejected the repair"))
-  expect(await repairUntilResumed(options)).toEqual({ exhausted: expect.any(String) })
+  expect(await repairUntilResumed(options)).toEqual({
+    exhausted: expect.any(String),
+    lastBlocker: expect.stringContaining("the review rejected the repair"),
+  })
 })
 
 test("a failure that leaves fewer tasks clears a rejection the budget remembers", async () => {

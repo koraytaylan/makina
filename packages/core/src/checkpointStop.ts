@@ -9,27 +9,33 @@ import {
   underLockGuard,
 } from "./checkpointLock.ts"
 import {
+  IMPLEMENT_COMMAND_NAME,
   STOP_COMMAND_NAME,
   STOP_PLAN_COMMAND_TEXT,
   WATCH_COMMAND_TEXT,
   WATCH_STOP_ARGUMENT,
 } from "./commandText.ts"
-import {
-  isMissingFileError,
-  lstatIfPresent,
-  PRIVATE_FILE_MODE,
-  unlessMissing,
-  writeFileAtomic,
-} from "./fsPath.ts"
+import { plainCauseText, refusalOf } from "./errorMessage.ts"
+import { MAX_ROLE_SUMMARY_CHARACTERS, printableExcerpt } from "./excerpt.ts"
+import { readBoundedStateFile } from "./fsBoundedRead.ts"
+import { isMissingFileError, lstatIfPresent, PRIVATE_FILE_MODE, writeFileAtomic } from "./fsPath.ts"
 import { parseJsonText } from "./jsonSpans.ts"
 import type { RunLocks } from "./lockOwner.ts"
-import { isPlainRecord } from "./record.ts"
+import { isNonNegativeSafeInteger, isPlainRecord } from "./record.ts"
 
 /** Every route that can write a run's kill-switch marker. */
 const STOP_SOURCES = ["dashboard", "chat", "kill-switch", "automatic-repair", "watch"] as const
 
 /** The route that requested a run stop; it is recorded so the run names its actual cause. */
 type StopSource = (typeof STOP_SOURCES)[number]
+
+/** A previous release may have recorded only the stop source. */
+interface AutomaticRepairStop {
+  readonly outcome?: string
+  readonly judged?: number
+}
+
+const MAX_STOP_MARKER_BYTES = 32_768
 
 const STOP_SOURCE_SET: ReadonlySet<string> = new Set(STOP_SOURCES)
 
@@ -64,7 +70,7 @@ const STOP_REASON_PREFIX = "stop requested from "
 async function requestStop(
   root: string,
   slug: string,
-  source: StopSource,
+  source: StopSource | (AutomaticRepairStop & { source: "automatic-repair" }),
   runLocks?: RunLocks,
 ): Promise<void> {
   const directory = slugDir(root, slug)
@@ -84,9 +90,15 @@ async function requestStop(
       )
       throw new Error(`no active Makina run for ${slug}${stale}`)
     }
+    let fields: AutomaticRepairStop & { source: StopSource }
+    if (typeof source === "string") {
+      fields = { source }
+    } else {
+      fields = source
+    }
     await writeFileAtomic(
       stopRequestPath(root, slug),
-      `${JSON.stringify({ source, requestedAt: Date.now() })}\n`,
+      `${JSON.stringify({ ...fields, requestedAt: Date.now() })}\n`,
       { mode: PRIVATE_FILE_MODE },
     )
   }
@@ -128,7 +140,7 @@ async function liftAutomaticRepairStop(root: string, slug: string): Promise<bool
 
 /** The kill-switch marker's text, or undefined when there is none; any other read failure throws. */
 function readStopMarker(root: string, slug: string): Promise<string | undefined> {
-  return unlessMissing(readFile(stopRequestPath(root, slug), "utf8"))
+  return readBoundedStateFile(stopRequestPath(root, slug), MAX_STOP_MARKER_BYTES)
 }
 
 /**
@@ -257,6 +269,44 @@ function stopReasonFor(source: StopSource | undefined): string {
   return `${STOP_REASON_PREFIX}${choice}`
 }
 
+/** The marker alone owns the hold, so accepting a repair lifts it without rewriting a failed run. */
+async function automaticRepairStop(
+  root: string,
+  slug: string,
+): Promise<AutomaticRepairStop | undefined> {
+  let text: string | undefined
+  try {
+    text = await readStopMarker(root, slug)
+  } catch (error) {
+    throw new Error(refusalOf(`cannot read the stop marker of ${slug}: ${plainCauseText(error)}`), {
+      cause: error,
+    })
+  }
+  if (text === undefined) {
+    return
+  }
+  const value = parseJsonText(text)
+  if (isPlainRecord(value) && value.source === "automatic-repair") {
+    return {
+      ...(typeof value.outcome === "string" && {
+        outcome: printableExcerpt(value.outcome, MAX_ROLE_SUMMARY_CHARACTERS),
+      }),
+      ...(isNonNegativeSafeInteger(value.judged) && { judged: value.judged }),
+    }
+  }
+}
+
+function automaticRepairAdvice(slug: string): string {
+  return `Automatic repair stopped for ${slug}. Run /${IMPLEMENT_COMMAND_NAME} ${slug} to retry it.`
+}
+
+/** Recheck under the admission guard before a mode could clear a newer stop. */
+async function requireAutomaticStart(root: string, slug: string): Promise<void> {
+  if (await automaticRepairStop(root, slug)) {
+    throw new Error(refusalOf(automaticRepairAdvice(slug)))
+  }
+}
+
 function markerSource(text: string): StopSource | undefined {
   const value = parseJsonText(text)
   if (!isPlainRecord(value)) {
@@ -269,14 +319,17 @@ function markerSource(text: string): StopSource | undefined {
   return undefined
 }
 
-export type { StopSource }
+export type { AutomaticRepairStop, StopSource }
 export {
+  automaticRepairAdvice,
+  automaticRepairStop,
   isAutomaticRepairStopReason,
   isPersonStopReason,
   isStopRequestReason,
   liftAutomaticRepairStop,
   readStopMarker,
   requestStop,
+  requireAutomaticStart,
   restoreStopMarker,
   STOP_SOURCES,
   stopRequested,

@@ -1033,7 +1033,12 @@ After three repairs that leave the run no closer to done, the host stops repairi
 that run and reports the blocker, how many of its latest failures stopped on
 that same blocker, and the two commands that continue it (`/makina-repair
 <plan>` with what to change, or `/makina-implement <plan>` to run it again as
-it is); the run waits for you. Closer to done means
+it is). The Now view shows the latest repair blocker and the number of
+judged repairs when available, even if the start failed before the first
+checkpoint. A fresh watch and bare `/makina-implement` skip that plan
+until you start it by name or a manual repair is accepted.
+
+Closer to done means
 fewer unfinished tasks than any earlier failure of the run left: a task a repair
 added and the run then landed does not count, so a final plan gate that fails
 again after each repair is repaired at most three times, never in a circle.
@@ -3521,7 +3526,8 @@ such combinations until the process exits.
   rounds. A start interrupted before admission remains eligible. A crash
   before the save finishes can still lose that attempt. If saving fails,
   the watch waits for any run it started to settle, reports the failure and
-  turns off. A new watch starts with no previous attempts.
+  turns off. A new watch starts with no previous attempts. It still leaves
+  plans where automatic repair stopped for you to restart by name.
 - **Never on its own:** the watch never approves a plan unless
   `approve = "automatic"`, never merges a request, never retries a plan it
   already tried, never runs beside a second watch or auto mode, and never

@@ -107,6 +107,7 @@ test("a repair the provider refuses for want of credit spends an automatic repai
   const budget = { judged: MAX_JUDGED_SELF_REPAIRS - 1, remaining: 1 }
   expect(await automaticRepairs(h, hostDrivenRepairs(h), budget)).toEqual({
     exhausted: expect.any(String),
+    lastBlocker: expect.stringContaining("credit balance is too low"),
     rejected: true,
   })
   expect(h.sessions.size).toBe(TURNS_OF_A_LOST_REPAIR)
@@ -132,6 +133,7 @@ test.each([
     const budget = freshBudget()
     expect(await automaticRepairs(h, hostDrivenRepairs(h), budget, runaway.signal)).toEqual({
       exhausted: expect.any(String),
+      lastBlocker: expect.stringContaining(`finish=${finish}`),
     })
     expect(budget.judged).toBe(MAX_JUDGED_SELF_REPAIRS)
     expect(h.sessions.size).toBe(MAX_JUDGED_SELF_REPAIRS)

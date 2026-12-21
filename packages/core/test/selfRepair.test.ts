@@ -315,9 +315,11 @@ test("exhaustion reports the original failure and the latest repair error after 
   })
   const result = await repairUntilResumed(loop.options)
   expect(result).toEqual({
+    lastBlocker: "the repair did not close: compiler unavailable",
     exhausted: expect.stringContaining(`Run failure: ${loop.options.cause}`),
   })
   expect(result).toEqual({
+    lastBlocker: "the repair did not close: compiler unavailable",
     exhausted: expect.stringContaining(
       "Last blocker: the repair did not close: compiler unavailable",
     ),
@@ -333,6 +335,7 @@ test("three judged repairs without a resumed run end the loop with the last bloc
   const result = await repairUntilResumed(loop.options)
   expect(loop.requests).toHaveLength(MAX_JUDGED_SELF_REPAIRS)
   expect(result).toEqual({
+    lastBlocker: "the repair was accepted but resuming was refused: refused: second",
     exhausted: expect.stringContaining(
       "Last blocker: the repair was accepted but resuming was refused: refused: second",
     ),
@@ -422,11 +425,13 @@ test("a spent budget says how many of the run's latest failures stopped on one b
   loop.options.budget = budget
   const result = await repairUntilResumed(loop.options)
   expect(result).toEqual({
+    lastBlocker: loop.options.cause,
     exhausted: expect.stringContaining(
       `(its last ${MAX_JUDGED_SELF_REPAIRS} failures stopped on the same blocker)`,
     ),
   })
   expect(result).toEqual({
+    lastBlocker: loop.options.cause,
     exhausted: expect.stringContaining(`/makina-repair ${loop.options.planPath} followed by`),
   })
   refillOnProgress(budget, 0, "another blocker")

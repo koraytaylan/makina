@@ -1,4 +1,5 @@
 /** Plan selection shared by the schedulers and the Now view. Admission still checks a fresh read. */
+import { automaticRepairAdvice } from "./checkpointStop.ts"
 import { compareCodeUnits } from "./compare.ts"
 import { offeredForImplementation } from "./dashboardRun.ts"
 import type { DashboardPlan, RunStateLabel } from "./dashboardTypes.ts"
@@ -20,10 +21,13 @@ function offeredPlans(plans: readonly DashboardPlan[]): DashboardPlan[] {
     .sort((left, right) => compareCodeUnits(left.slug, right.slug))
 }
 
-/** A fatal host fault, a closed request or a stopped feedback round requires a person to name the plan. */
+/** An automatic repair stop, a fatal host fault, a closed request or a stopped feedback round requires a person to name the plan. */
 function leftReason(plan: DashboardPlan): string | undefined {
   if (plan.checkpoint?.fatalHostFault) {
     return plan.checkpoint.failureReason ?? `A host fault prevented ${plan.slug} from finishing.`
+  }
+  if (plan.automaticRepairStop) {
+    return automaticRepairAdvice(plan.slug)
   }
   const delivery = plan.checkpoint?.delivery
   if (closeSeen(delivery)) {

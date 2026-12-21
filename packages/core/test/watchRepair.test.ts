@@ -1,19 +1,23 @@
 import { expect, spyOn, test } from "bun:test"
+import { mkdir } from "node:fs/promises"
 import { saveCheckpoint, stopRequestPath } from "../src/checkpoint.ts"
 import { acquireAdmissionLock, acquireSelfRepairLock } from "../src/checkpointLock.ts"
-import { requestStop, stopRequestReason } from "../src/checkpointStop.ts"
+import { liftAutomaticRepairStop, requestStop, stopRequestReason } from "../src/checkpointStop.ts"
 import { loadDashboardPlans } from "../src/dashboard.ts"
 import { canRequestStop, offeredForImplementation } from "../src/dashboardRun.ts"
+import { startFactory } from "../src/factory.ts"
 import { RunLocks } from "../src/lockOwner.ts"
-import { settleStopping } from "../src/modeRuns.ts"
+import { autoImplementTargets, plansLeftForPerson, settleStopping } from "../src/modeRuns.ts"
+import { nowView } from "../src/nowView.ts"
 import type { RunEnding } from "../src/pluginContract.ts"
 import { PluginLifetime } from "../src/pluginLifetime.ts"
-import { repairFailedRun } from "../src/pluginSelfRepair.ts"
+import { repairEnd, repairFailedRun } from "../src/pluginSelfRepair.ts"
 import { holdRepairPlans } from "../src/repairStopHold.ts"
 import { watchStep } from "../src/watchPass.ts"
 import { baseCheckpoint } from "./checkpointFixtures.ts"
 import { seedPermissionPlan } from "./dashboardFixtures.ts"
 import { initTestRepository, scratchDirectories } from "./execution.ts"
+import { cardsOf, inputs, NOW, only } from "./nowViewFixture.ts"
 import { BLOCKER, dependencies, SLUG, supervisionOf } from "./pluginSelfRepairFixture.ts"
 import { within } from "./timing.ts"
 import { watchSessionFixture } from "./watchSessionFixture.ts"
@@ -129,4 +133,94 @@ test("the dashboard offers stop during a manual repair and the watch waits witho
   }
   const [plan] = await loadDashboardPlans(root)
   expect(offeredForImplementation(plan)).toBe(true)
+})
+
+test.each(["failed", "before admission"])(
+  "automatic repair ending %s leaves the plan for a person across fresh scans and starts",
+  async (phase) => {
+    const root = await scratch()
+    await initTestRepository(root)
+    await seedPermissionPlan(root)
+    const slug = "0001-partial"
+    const deps = dependencies(root)
+    deps.plan.slug = slug
+    if (phase === "failed") {
+      await saveCheckpoint(root, baseCheckpoint(root, { slug, phase, failureReason: BLOCKER }))
+    }
+    const release = await acquireSelfRepairLock(root, slug)
+    const lifetime = new PluginLifetime()
+    try {
+      await repairEnd(deps, "Last blocker remains", {
+        lifetime,
+        priorAttempts: 0,
+        stopCause: () => "unused",
+        budget: { judged: 2, remaining: 1 },
+      })
+    } finally {
+      lifetime.end()
+      await release()
+    }
+    const plans = await loadDashboardPlans(root)
+    const block = only(nowView(inputs({ plans }), NOW))
+    expect(block.sentence).toContain("Automatic repair")
+    const [card] = cardsOf(block, "needs-you")
+    expect(card?.cause).toContain("Last blocker remains")
+    expect(card?.cause).toContain("2 repairs")
+    expect(card?.cause?.includes(BLOCKER)).toBe(phase === "failed")
+    expect(await autoImplementTargets(root)).toEqual([])
+    expect(await plansLeftForPerson(root)).toEqual([
+      { slug, reason: expect.stringContaining("/makina-implement 0001-partial") },
+    ])
+    const watch = watchSessionFixture(root)
+    expect(await watchStep(watch)).toMatchObject({
+      kind: "wait",
+      reason: expect.stringContaining("Automatic repair"),
+    })
+    expect(watch.attempted.size).toBe(0)
+    await watch.leftNotices.close()
+    const marker = Bun.file(stopRequestPath(root, slug))
+    const before = await marker.text()
+    await expect(startFactory({ ...deps, unattended: true })).rejects.toThrow("Automatic repair")
+    expect(await marker.text()).toBe(before)
+    if (phase === "failed") {
+      await liftAutomaticRepairStop(root, slug)
+    } else {
+      const finish = await acquireAdmissionLock(root, slug)
+      await finish()
+    }
+    expect(await stopRequestReason(root, slug)).toBeUndefined()
+    expect(await autoImplementTargets(root)).toEqual([{ slug, resumed: phase === "failed" }])
+  },
+)
+
+test("a source-only automatic repair marker still holds the plan until lifted", async () => {
+  const root = await scratch()
+  await initTestRepository(root)
+  await seedPermissionPlan(root)
+  const slug = "0001-partial"
+  const release = await acquireSelfRepairLock(root, slug)
+  try {
+    await requestStop(root, slug, "automatic-repair")
+  } finally {
+    await release()
+  }
+  expect(await autoImplementTargets(root)).toEqual([])
+  expect(await liftAutomaticRepairStop(root, slug)).toBe(true)
+  expect(await autoImplementTargets(root)).toEqual([{ slug, resumed: false }])
+})
+
+test("an unreadable stop marker blocks unattended admission without clearing the marker", async () => {
+  const root = await scratch()
+  await initTestRepository(root)
+  await seedPermissionPlan(root)
+  const deps = dependencies(root)
+  deps.plan.slug = "0001-partial"
+  await mkdir(stopRequestPath(root, deps.plan.slug), { recursive: true })
+  const [plan] = await loadDashboardPlans(root)
+  expect(plan.readError).toContain("cannot read the stop marker")
+  expect(await autoImplementTargets(root)).toEqual([])
+  await expect(startFactory({ ...deps, unattended: true })).rejects.toThrow(
+    "cannot read the stop marker",
+  )
+  expect(await stopRequestReason(root, deps.plan.slug)).toBeDefined()
 })

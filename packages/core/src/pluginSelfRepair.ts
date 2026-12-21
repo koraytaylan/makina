@@ -14,9 +14,12 @@ import type { Checkpoint } from "./checkpointTypes.ts"
 import { taskCompletionCounts } from "./dashboardRun.ts"
 import { readPlanTasks } from "./dashboardTasks.ts"
 import { errorMessage, shownCause } from "./errorMessage.ts"
+import { MAX_ROLE_SUMMARY_CHARACTERS, printableExcerpt } from "./excerpt.ts"
 import { INVOKING_SESSION_ID_KEY } from "./externalKeys.ts"
 import { failureBlocker } from "./factoryStop.ts"
+import { hostEnvironment } from "./hostEnvironment.ts"
 import { journalFailure } from "./journal.ts"
+import { secretValues, withoutSecrets } from "./journalRedaction.ts"
 import { repairHold } from "./leftCheckouts.ts"
 import { admitBackgroundRun, runDependencies } from "./pluginAdmission.ts"
 import type { RepairEnd, RunDependencies, RunSettlement, RunSupervision } from "./pluginContract.ts"
@@ -152,6 +155,7 @@ async function repairEnd(
     priorAttempts: number | undefined
     stopCause: () => string
     rejected?: true
+    lastBlocker?: string
     auto?: ReadonlySet<string>
     budget?: SelfRepairBudget
   },
@@ -163,7 +167,15 @@ async function repairEnd(
     // The stop marker is what keeps a later load from adopting the run and repairing it again; one
     // a person already wrote stays theirs, and none is written once a live run or admission holds.
     if (!((await liveRunOrAdmission(root, slug)) || (await stopRequested(root, slug)))) {
-      await requestStop(root, slug, "automatic-repair").catch((error: unknown) =>
+      const outcome = printableExcerpt(
+        withoutSecrets(end.lastBlocker ?? exhausted, secretValues(hostEnvironment(), [])),
+        MAX_ROLE_SUMMARY_CHARACTERS,
+      )
+      await requestStop(root, slug, {
+        source: "automatic-repair",
+        outcome,
+        judged: end.budget?.judged,
+      }).catch((error: unknown) =>
         log(`makina could not hold back the repair of ${slug}: ${errorMessage(error)}`),
       )
     }
@@ -320,6 +332,7 @@ async function repairUnderLock(
       priorAttempts,
       stopCause,
       rejected: resumed?.rejected,
+      lastBlocker: resumed?.lastBlocker,
       auto: supervision.auto,
       budget,
     })

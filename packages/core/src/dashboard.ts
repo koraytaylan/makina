@@ -1,5 +1,6 @@
 import { join } from "node:path"
 import { isDeepStrictEqual } from "node:util"
+import { automaticRepairStop } from "./checkpointStop.ts"
 import type { Checkpoint } from "./checkpointTypes.ts"
 import { compareCodeUnits } from "./compare.ts"
 import {
@@ -39,6 +40,7 @@ import type {
   TaskCompletionCounts,
 } from "./dashboardTypes.ts"
 import { draftsDir } from "./drafts.ts"
+import { plainCauseText } from "./errorMessage.ts"
 import { DEPENDS_ON_KEY } from "./externalKeys.ts"
 import { type RepositoryRootOptions, tryRepositoryRoot } from "./gitRepository.ts"
 import { checkpointFailureText } from "./invalidCheckpointError.ts"
@@ -248,6 +250,26 @@ interface PlanReadOptions {
   source?: { directory: string; branch: string; readyOid?: string; savedAt?: number }
 }
 
+async function readRepairStop(root: string, plan: DashboardPlan): Promise<void> {
+  const { staged, execution, status, slug } = plan
+  if (
+    !staged &&
+    (execution === "failed" ||
+      execution === "stopped" ||
+      execution === "interrupted" ||
+      (execution === "not started" && status !== "completed"))
+  ) {
+    try {
+      const hold = await automaticRepairStop(root, slug)
+      if (hold) {
+        plan.automaticRepairStop = hold
+      }
+    } catch (error) {
+      plan.readError ??= plainCauseText(error)
+    }
+  }
+}
+
 async function readSummary(
   root: string,
   slug: string,
@@ -255,12 +277,8 @@ async function readSummary(
   options: PlanReadOptions,
 ): Promise<PlanSummary> {
   const { source } = options
-  const { prior, checkpoint, checkpointError, observed, execution } = await readRun(
-    root,
-    slug,
-    staged,
-    options,
-  )
+  const run = await readRun(root, slug, staged, options)
+  const { prior, checkpoint, checkpointError, observed, execution } = run
   if (prior) {
     return prior
   }
@@ -307,6 +325,7 @@ async function readSummary(
     ...(readError && { readError }),
     execution,
   }
+  await readRepairStop(root, plan)
   return { plan, signatures, record, needs: needsOf(scope, staged, checkpoint) }
 }
 

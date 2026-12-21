@@ -292,7 +292,11 @@ function refuseManualRepair(root: string, slug: string, policy: ReturnType<typeo
 async function acquireAdmissionLock(
   root: string,
   slug: string,
-  options: { allowSelfRepair?: boolean; runLocks?: RunLocks } = {},
+  options: {
+    allowSelfRepair?: boolean
+    runLocks?: RunLocks
+    beforeClearStop?: () => Promise<void>
+  } = {},
 ): Promise<() => Promise<void>> {
   const policy = lockPolicy(root, slug, {
     message: `a start of plan '${slug}' is already being admitted`,
@@ -316,6 +320,7 @@ async function acquireAdmissionLock(
     },
     afterChecks: async () => {
       if (!options.allowSelfRepair) {
+        await options.beforeClearStop?.()
         await clearStopRequest(root, slug)
       }
     },

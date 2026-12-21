@@ -23,6 +23,9 @@ const INTERRUPTED_STEP = "Resume it to continue."
 
 /** Whether `plan` failed or was stopped because the automatic repair spent its limit and left it for a person. */
 function repairGaveUp(plan: DashboardPlan): boolean {
+  if (plan.automaticRepairStop) {
+    return true
+  }
   const reason = plan.checkpoint?.stopReason
   return (
     (plan.execution === "failed" || plan.execution === "stopped") &&
@@ -87,7 +90,10 @@ function needsNextStep(scope: TaskScope): string {
   if (refusal !== undefined) {
     return oneLine(refusal.message, NOW_NOTE_CHARACTERS)
   }
-  if (isUnloadStopCause(plan.checkpoint?.stopReason)) {
+  if (plan.automaticRepairStop && plan.execution === "not started") {
+    return `Automatic repair stopped before admission. Start the plan, or type /${REPAIR_COMMAND_NAME} ${plan.slug} and what to change.`
+  }
+  if (!plan.automaticRepairStop && isUnloadStopCause(plan.checkpoint?.stopReason)) {
     return UNLOADED_STEP
   }
   if (plan.checkpoint?.delivery?.closed === true) {

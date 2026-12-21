@@ -3,6 +3,7 @@ import { dirname, join } from "node:path"
 import { clearAutoResumeMarker } from "./backgroundRun.ts"
 import { loadCheckpoint, saveCheckpoint, slugDir } from "./checkpoint.ts"
 import { acquireAdmissionLock, acquireLock, underLockGuard } from "./checkpointLock.ts"
+import { requireAutomaticStart } from "./checkpointStop.ts"
 import { ACTIVE_RUN_PHASES, type Checkpoint } from "./checkpointTypes.ts"
 import { applyFactoryConfig } from "./config.ts"
 import { inFlightRefusal } from "./deliveryInFlight.ts"
@@ -97,7 +98,11 @@ async function acquireStartLocks(deps: FactoryDeps, options: { allowSelfRepair?:
   const { root, plan, config, runLocks } = deps
   const cleanup: (() => Promise<void>)[] = []
   const takeLocks = async () => {
-    const releaseAdmission = await acquireAdmissionLock(root, plan.slug, { ...options, runLocks })
+    const releaseAdmission = await acquireAdmissionLock(root, plan.slug, {
+      ...options,
+      runLocks,
+      ...(deps.unattended && { beforeClearStop: () => requireAutomaticStart(root, plan.slug) }),
+    })
     cleanup.push(releaseAdmission)
     const release = await acquireLock(root, plan.slug, { runLocks })
     cleanup.unshift(release)
