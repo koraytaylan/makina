@@ -6,6 +6,7 @@ import { asRefusal, errorMessage } from "./errorMessage.ts"
 import { clearRunActivity, publishProgress } from "./factoryActivity.ts"
 import { resolvedRoleModel } from "./factoryContext.ts"
 import { gateMilestones, preflightGateReporter } from "./factoryReporters.ts"
+import { settled } from "./factoryRoleSessions.ts"
 import type { FactoryDeps } from "./factoryTypes.ts"
 import {
   type AdmissionOutcome,
@@ -88,23 +89,18 @@ function planTotals({ plan, config }: FactoryDeps): string {
 }
 
 /** Make the resolved role models and a shared-reviewer blind spot visible before work starts. */
-async function announceRoleModels(deps: FactoryDeps, roleDeps: FactoryDeps): Promise<void> {
-  const developer = resolvedRoleModel(roleDeps.config, "developer")
-  const reviewer = resolvedRoleModel(roleDeps.config, "reviewer")
-  const architect = resolvedRoleModel(roleDeps.config, "architect")
-  const sharedReviewModel = developer === reviewer
-  let choice:
-    | ""
-    | " Developer and reviewer share one model; configure [models].reviewer for a stronger independent review on large plans."
-  if (sharedReviewModel) {
+async function announceRoleModels(deps: FactoryDeps): Promise<void> {
+  const developer = resolvedRoleModel(deps.config, "developer")
+  const reviewer = resolvedRoleModel(deps.config, "reviewer")
+  const architect = resolvedRoleModel(deps.config, "architect")
+  let choice = ""
+  if (developer === reviewer) {
     choice =
       " Developer and reviewer share one model; configure [models].reviewer for a stronger independent review on large plans."
-  } else {
-    choice = ""
   }
   await roleMilestone(
     deps.api,
-    deps.invokingSessionID,
+    { id: deps.invokingSessionID, signal: deps.signal },
     `Models: developer ${developer}; reviewer ${reviewer}; architect ${architect}.${choice} ${planTotals(deps)}`,
     { stage: "preflight" },
   )
@@ -175,33 +171,27 @@ async function admissionRefusalOf(
 }
 
 /**
- * Order admission from cheapest to most expensive: the reserved task id and the
- * structural repository/plan checks, then, with request delivery, the one plan in flight
- * (see {@link inFlightRefusal}), then every role model, then the witness
- * preflight under the stop monitor's signal. A structural refusal or "nothing
- * to run" therefore never reads the invoking session, and an unrunnable model
- * configuration refuses before the multi-minute preflight spends any work. The
- * preflight reruns the structural checks inside the shared admission proof. A
- * stop observed during or right after preflight refuses admission and names its
- * cause, even when an interrupted witness would otherwise report an unrelated
- * failure.
+ * Check the reserved task id, the repository and competing deliveries before reading any model.
+ * Check models before the more expensive witness preflight, which repeats the structural checks.
+ * The stop monitor bounds host requests and preflight throughout admission.
  * @throws {Error} When the main chat has no selected model or an inherited model is unavailable.
  */
-async function admissionDecision(
-  deps: FactoryDeps,
-  signal: AbortSignal,
-): Promise<RoleModelResolution> {
+async function admissionDecision(deps: FactoryDeps): Promise<RoleModelResolution> {
   const reserved = reservedTaskIdRefusal(deps.plan)
   if (reserved !== undefined) {
     return { kind: "refused", message: reserved, repairable: true }
   }
   await roleMilestone(
     deps.api,
-    deps.invokingSessionID,
+    { id: deps.invokingSessionID, signal: deps.signal },
     `Makina implementation: checking plan ${deps.plan.slug} and the repository state before admission.`,
     { stage: "admission" },
   )
-  const structural = await structuralRefusal(deps)
+  deps.signal?.throwIfAborted()
+  const structural = await admissionRefusalOf(
+    () => implementationPrecheck(deps.root, deps.plan, deps.config),
+    () => false,
+  )
   if (structural !== undefined) {
     return structural
   }
@@ -211,7 +201,7 @@ async function admissionDecision(
   }
   await roleMilestone(
     deps.api,
-    deps.invokingSessionID,
+    { id: deps.invokingSessionID, signal: deps.signal },
     "Makina implementation: resolving the role models the run uses.",
     { stage: "admission" },
   )
@@ -219,19 +209,8 @@ async function admissionDecision(
   if (resolution.kind === "refused") {
     return resolution
   }
-  const refusal = await preflightRefusal({ ...deps, signal })
-  if (signal.aborted) {
-    return unrepairable(`stopped safely before admission: ${parentAbortCause(signal.reason)}`)
-  }
-  return refusal ?? resolution
-}
-
-/** The cheap structural admission refusal or "nothing to run" outcome; a failed read refuses too. */
-function structuralRefusal(deps: FactoryDeps): Promise<AdmissionRefusal | undefined> {
-  return admissionRefusalOf(
-    () => implementationPrecheck(deps.root, deps.plan, deps.config),
-    () => false,
-  )
+  deps.signal?.throwIfAborted()
+  return (await preflightRefusal(deps)) ?? resolution
 }
 
 /**
@@ -301,7 +280,8 @@ async function resolveRoleDependencies(deps: FactoryDeps): Promise<RoleModelReso
   const available = catalogLookup(deps)
   const refusal = await configuredModelIssue(deps.root, deps.config, {
     grammar: deps.api.modelGrammar,
-    modelExists: (model) => available(model),
+    modelExists: available,
+    signal: deps.signal,
   })
   if (refusal) {
     return unrepairable(refusal)
@@ -309,6 +289,7 @@ async function resolveRoleDependencies(deps: FactoryDeps): Promise<RoleModelReso
   const models = await resolveRoleModels({
     api: deps.api,
     sessionId: deps.invokingSessionID,
+    signal: deps.signal,
     roles: WORKER_ROLES,
     overrides: configured,
     available,
@@ -317,20 +298,36 @@ async function resolveRoleDependencies(deps: FactoryDeps): Promise<RoleModelReso
     kind: "admitted",
     roleDeps: {
       ...deps,
-      config: {
-        ...deps.config,
-        models: { ...configured, ...models },
-      },
+      config: { ...deps.config, models: { ...configured, ...models } },
     },
   }
+}
+
+/** Prefer the observed stop cause over an interrupted host request or preflight refusal. */
+async function monitoredAdmission(
+  work: Promise<RoleModelResolution>,
+  signal: AbortSignal,
+): Promise<RoleModelResolution> {
+  const decision = await settled(work)
+  if (signal.aborted) {
+    return unrepairable(`stopped safely before admission: ${parentAbortCause(signal.reason)}`)
+  }
+  if ("error" in decision) {
+    throw decision.error
+  }
+  // The admitted run owns a stop during the announcement and saves its resume marker on unload.
+  if (decision.value.kind === "admitted") {
+    await announceRoleModels(decision.value.roleDeps)
+  }
+  return decision.value
 }
 
 export type { AdmissionRefusal, RoleModelResolution }
 export {
   admissionDecision,
-  announceRoleModels,
   busyRefusal,
   INTERRUPTED_BEFORE_START,
+  monitoredAdmission,
   recordedAdmissionRefusal,
   resolveRoleDependencies,
   unrepairable,

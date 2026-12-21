@@ -3,8 +3,11 @@ import { writeFileSync } from "node:fs"
 import { readFile } from "node:fs/promises"
 import { join } from "node:path"
 import { stopRequestPath } from "@makina/core/checkpoint.ts"
+import { liveRunOrAdmission } from "@makina/core/checkpointLock.ts"
+import { requestStop } from "@makina/core/checkpointStop.ts"
 import { PROVIDER_ID_KEY } from "@makina/core/externalKeys.ts"
 import { gitOk } from "@makina/core/git.ts"
+import { within } from "@makina/core/test/timing.ts"
 import { parseModelRef } from "../src/modelGrammar.ts"
 import {
   FACTORY_TEST_TIMEOUT_MS,
@@ -12,9 +15,10 @@ import {
   MODELS_REVIEWER_ONLY,
   registerFactoryE2eHooks,
 } from "./factoryE2eFixtures.ts"
-import { harness } from "./factoryE2eHarness.ts"
+import { type Harness, harness } from "./factoryE2eHarness.ts"
 import { preflightStarted } from "./factoryE2eRunHelpers.ts"
 import { ACCEPT, DEVELOP } from "./factoryE2eScripts.ts"
+import { changesRequested, feedbackHarness } from "./factoryFeedbackE2e.ts"
 
 registerFactoryE2eHooks()
 
@@ -128,3 +132,87 @@ test("an unavailable inherited model refuses before preflight, naming the inheri
   expect(preflightStarted(h.api)).toBe(false)
   expect(h.api.created).toEqual([])
 })
+
+/** Hold a host request open until the dashboard stop has settled the admission. */
+async function stopPendingRequest(
+  h: Harness,
+  step: "selected model" | "notice" | "model announcement",
+  run: () => Promise<string>,
+) {
+  const sessions = h.api.created.length
+  const started = Promise.withResolvers<void>()
+  const host = Promise.withResolvers<Record<string, unknown>>()
+  function waitForHost() {
+    started.resolve()
+    return host.promise
+  }
+  if (step === "selected model") {
+    h.api.get = waitForHost
+  } else {
+    const send = h.api.synthetic.bind(h.api)
+    h.api.synthetic = (input) => {
+      if (step === "notice" || String(input.text).includes("Models: developer ")) {
+        return waitForHost()
+      }
+      return send(input)
+    }
+  }
+  const report = run()
+  try {
+    await within(started.promise, step)
+    await requestStop(h.root, h.plan.slug, "dashboard")
+    return {
+      report: await within(report, "admission stop"),
+      live: await liveRunOrAdmission(h.root, h.plan.slug),
+      sessionsStarted: h.api.created.length - sessions,
+    }
+  } finally {
+    host.resolve({})
+    await Promise.allSettled([report])
+  }
+}
+
+const STOPPED_ADMISSION = {
+  report: "stopped safely before admission: stop requested from the dashboard",
+  live: false,
+  sessionsStarted: 0,
+}
+
+test.each(["selected model", "notice"] as const)(
+  "a dashboard stop during the %s releases both locks while the host request is still pending",
+  async (step) => {
+    const h = await harness("stop-admission", "true", { develop: DEVELOP, review: ACCEPT })
+    expect(await stopPendingRequest(h, step, h.run)).toEqual(STOPPED_ADMISSION)
+    expect(preflightStarted(h.api)).toBe(false)
+  },
+  FACTORY_TEST_TIMEOUT_MS,
+)
+
+test(
+  "a stop during the final model announcement belongs to the admitted run",
+  async () => {
+    const h = await harness("stop-announcement", "true", { develop: DEVELOP, review: ACCEPT })
+    expect(await stopPendingRequest(h, "model announcement", h.run)).toEqual({
+      ...STOPPED_ADMISSION,
+      report: "stopped safely before starting: stop requested from the dashboard",
+    })
+    expect(preflightStarted(h.api)).toBe(true)
+  },
+  FACTORY_TEST_TIMEOUT_MS,
+)
+
+test(
+  "a dashboard stop during the feedback admission notice leaves the delivered plan in review",
+  async () => {
+    const h = await feedbackHarness("stop-feedback-admission")
+    try {
+      await changesRequested(h)
+      const saved = await h.saved()
+      expect(await stopPendingRequest(h, "notice", h.runWithToken)).toEqual(STOPPED_ADMISSION)
+      expect(await h.saved()).toEqual(saved)
+    } finally {
+      await h.github.stop()
+    }
+  },
+  FACTORY_TEST_TIMEOUT_MS,
+)

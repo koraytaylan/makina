@@ -6,10 +6,16 @@ import { configuredModelRefusal } from "./feasibilityModels.ts"
 import { boundedHostRequest, HOST_REQUEST_TIMEOUT_MS, type SessionApi } from "./sessions.ts"
 
 /** Read the selected parent model without ever falling back to a catalog default. */
-async function selectedSessionModel(api: SessionApi, sessionId: string): Promise<string> {
+async function selectedSessionModel(
+  api: SessionApi,
+  sessionId: string,
+  signal?: AbortSignal,
+): Promise<string> {
   const info = await boundedHostRequest(
-    (signal) => api.get({ [SESSION_ID_FIELD]: sessionId }, { signal }),
+    (requestSignal) => api.get({ [SESSION_ID_FIELD]: sessionId }, { signal: requestSignal }),
     HOST_REQUEST_TIMEOUT_MS,
+    undefined,
+    signal,
   )
   if (info.model === undefined) {
     throw new Error(
@@ -35,6 +41,7 @@ async function selectedSessionModel(api: SessionApi, sessionId: string): Promise
 async function resolveRoleModels<Role extends ModelRole>(options: {
   api: SessionApi
   sessionId: string
+  signal?: AbortSignal
   roles: readonly Role[]
   overrides: Partial<Record<Role, string>>
   available: (model: string) => Promise<boolean>
@@ -42,7 +49,7 @@ async function resolveRoleModels<Role extends ModelRole>(options: {
   const { roles, overrides } = options
   let inherited: string
   if (roles.some((role) => !overrides[role])) {
-    inherited = await selectedSessionModel(options.api, options.sessionId)
+    inherited = await selectedSessionModel(options.api, options.sessionId, options.signal)
   } else {
     inherited = ""
   }

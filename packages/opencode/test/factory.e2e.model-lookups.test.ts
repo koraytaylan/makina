@@ -65,14 +65,12 @@ test("admission and the background run hold their gate limit through unrelated s
 test("admission looks up each distinct role model once under the run signal, before the preflight refusal", async () => {
   // A witness without a Feasibility row passes the cheap structural checks but refuses in preflight.
   const { lookups, signals, options } = recordedLookups(MODELS_REVIEWER_ONLY)
-  const run = new AbortController()
   const h = await harness(
     "model-lookups-once",
     "true",
     { develop: DEVELOP, review: ACCEPT },
     {
       ...options,
-      signal: run.signal,
       editPlan: (plan) => {
         plan.preflightChecks = [{ name: "budget", command: "test 24 -ge 31" }]
       },
@@ -88,7 +86,8 @@ test("admission looks up each distinct role model once under the run signal, bef
     "test/parent-model#high",
     "test/rev-model",
   ])
-  expect(signals).toEqual(lookups.map(() => run.signal))
+  expect(signals[0]).toBeInstanceOf(AbortSignal)
+  expect(new Set(signals).size).toBe(1)
   expect(h.api.created).toEqual([])
 })
 

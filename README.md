@@ -695,6 +695,9 @@ waiting for a scheduler boundary. The dashboard's s key shows a per-plan
 confirmation and requests that plan's stop; the run then interrupts its
 active work through the host immediately. Landed work is
 preserved either way.
+During a start or a feedback round, a stop cancels pending model lookups
+and progress notices. Makina releases the admission and run locks and
+reports where the stop came from.
 Targeted `/makina-stop-plan <plan>` requests one run's stop without a dialog. A
 tool-call or session interruption before the run is admitted still refuses.
 The host can unload this server module without user action — an app restart,

@@ -13,7 +13,6 @@ import {
 } from "./factoryAdmission.ts"
 import type { FactoryDeps } from "./factoryTypes.ts"
 import { repositoryRefusal } from "./feasibilityAdmission.ts"
-import { parentAbortCause } from "./runControl.ts"
 import { roleMilestone } from "./sessionActivity.ts"
 
 /**
@@ -40,16 +39,14 @@ function isFeedbackRun(saved: Checkpoint | undefined): boolean {
  * gates on the corrected tree, which is the proof a delivered tree gets.
  * @throws {Error} When the main chat has no selected model or an inherited model is unavailable.
  */
-async function feedbackAdmission(
-  deps: FactoryDeps,
-  signal: AbortSignal,
-): Promise<RoleModelResolution> {
+async function feedbackAdmission(deps: FactoryDeps): Promise<RoleModelResolution> {
   await roleMilestone(
     deps.api,
-    deps.invokingSessionID,
+    { id: deps.invokingSessionID, signal: deps.signal },
     `Makina feedback round: checking plan ${deps.plan.slug} and the repository before admission; the delivered tree is complete, so no readiness proof runs.`,
     { stage: "admission" },
   )
+  deps.signal?.throwIfAborted()
   const repository = await repositoryRefusal(deps.root, deps.plan, deps.config)
   if (repository !== undefined) {
     return unrepairable(repository)
@@ -58,11 +55,7 @@ async function feedbackAdmission(
   if (inFlight !== undefined) {
     return busyRefusal(inFlight)
   }
-  const resolution = await resolveRoleDependencies(deps)
-  if (signal.aborted) {
-    return unrepairable(`stopped safely before admission: ${parentAbortCause(signal.reason)}`)
-  }
-  return resolution
+  return resolveRoleDependencies(deps)
 }
 
 export { feedbackAdmission, isFeedbackRun }

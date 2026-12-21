@@ -12,9 +12,9 @@ import { clearRunActivity } from "./factoryActivity.ts"
 import {
   type AdmissionRefusal,
   admissionDecision,
-  announceRoleModels,
   busyRefusal,
   INTERRUPTED_BEFORE_START,
+  monitoredAdmission,
   type RoleModelResolution,
   recordedAdmissionRefusal,
   unrepairable,
@@ -159,14 +159,15 @@ async function startFactory(
   })
   let runDeps: FactoryDeps
   try {
-    const admission = await admitRun(deps, monitor.controller.signal)
+    const { signal } = monitor.controller
+    const admission = await monitoredAdmission(admitRun({ ...deps, signal }), signal)
     if (admission.kind === "refused") {
       await abandonAdmission(deps, monitor, release)
       const message = await recordedAdmissionRefusal(deps, admission.message)
       await options.checkCallerStop?.()
       return { ...admission, message }
     }
-    runDeps = await admitLockedRun(deps, admission.roleDeps, monitor, sessions)
+    runDeps = await admitLockedRun(admission.roleDeps, sessions)
     if (await options.checkCallerStop?.()) {
       await abandonAdmission(deps, monitor, release)
       return unrepairable(INTERRUPTED_BEFORE_START)
@@ -189,7 +190,7 @@ async function startFactory(
  * its saved run left holding work nothing accepted are settled, so the readiness proof judges the
  * tree the run goes on from.
  */
-async function admitRun(deps: FactoryDeps, signal: AbortSignal): Promise<RoleModelResolution> {
+async function admitRun(deps: FactoryDeps): Promise<RoleModelResolution> {
   await settleAbandonedRun(deps)
   const saved = await loadCheckpoint(deps.root, deps.plan.slug)
   if (saved?.delivery !== undefined && saved.phase !== "landed") {
@@ -203,9 +204,9 @@ async function admitRun(deps: FactoryDeps, signal: AbortSignal): Promise<RoleMod
     return unrepairable(asRefusal(issue))
   }
   if (isFeedbackRun(saved)) {
-    return feedbackAdmission(deps, signal)
+    return feedbackAdmission(deps)
   }
-  return (await leftCheckoutsRefusal(deps, saved)) ?? admissionDecision(deps, signal)
+  return (await leftCheckoutsRefusal(deps, saved)) ?? admissionDecision(deps)
 }
 
 /**
@@ -307,25 +308,18 @@ async function abandonAdmission(
 }
 
 /**
- * Announce the resolved role models and clear stale run activity once
+ * Clear stale run activity once
  * preflight has admitted the run. The admitted run's log prefixes every line
  * with `Factory <slug>: ` exactly once, so interleaved concurrent runs stay
  * attributable; run-scoped callers therefore never add that prefix themselves.
  */
-async function admitLockedRun(
-  deps: FactoryDeps,
-  roleDeps: FactoryDeps,
-  monitor: StopMonitor,
-  sessions: Set<string>,
-): Promise<FactoryDeps> {
-  await announceRoleModels(deps, roleDeps)
+async function admitLockedRun(deps: FactoryDeps, sessions: Set<string>): Promise<FactoryDeps> {
   await clearRunActivity(deps)
   clearAutoResumeMarker(deps.root, deps.plan.slug)
   const { slug } = deps.plan
   return {
-    ...roleDeps,
-    log: (message) => roleDeps.log(`Factory ${slug}: ${message}`),
-    signal: monitor.controller.signal,
+    ...deps,
+    log: (message) => deps.log(`Factory ${slug}: ${message}`),
     trackSession: (sessionId) => sessions.add(sessionId),
     untrackSession: (sessionId) => sessions.delete(sessionId),
   }
