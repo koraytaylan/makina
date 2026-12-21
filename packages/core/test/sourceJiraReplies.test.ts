@@ -1,5 +1,6 @@
 import { expect, test } from "bun:test"
 import { errorMessage } from "../src/errorMessage.ts"
+import { MAX_GET_QUERY_LENGTH, OLDEST_FIRST } from "../src/jiraSearch.ts"
 import { jiraSource } from "../src/sourceJira.ts"
 import type { JiraDeployment } from "../src/types.ts"
 import { MAX_PAGE_TOKEN_CHARACTERS } from "../src/workSource.ts"
@@ -211,3 +212,33 @@ test.each(DEPLOYMENTS)(
     })
   },
 )
+
+const ENCODED_SAMPLE_LENGTH = 1000
+
+test.each(DEPLOYMENTS)("%s: a short JQL with a long URL encoding uses POST", async (deployment) => {
+  await withFakeJira(jiraOptions(deployment), async (jira) => {
+    const jql = `summary ~ "${"猫".repeat(ENCODED_SAMPLE_LENGTH)}"`
+    const ordered = `${jql} ${OLDEST_FIRST}`
+    expect(ordered.length).toBeLessThan(MAX_GET_QUERY_LENGTH)
+    await jiraSource(jira.connection, { jql }, JIRA_LIMITS).items()
+    expect(jira.calls()[0]?.method).toBe("POST")
+    expect(jira.queries).toEqual([ordered])
+  })
+})
+
+test("cloud: an oversized encoded cursor switches the next page to POST without losing its place", async () => {
+  await withFakeJira(jiraOptions("cloud"), async (jira) => {
+    const nextPageToken = "+".repeat(ENCODED_SAMPLE_LENGTH)
+    jira.replyWith((request) => {
+      if (request.path === "/rest/api/2/search/jql") {
+        if (request.query.has("nextPageToken") || request.method === "POST") {
+          return jsonReply(lastPage("cloud", []))
+        }
+        return jsonReply({ issues: [ISSUE], nextPageToken })
+      }
+    })
+    await jiraSource(jira.connection, { jql: "project = ABC" }, JIRA_LIMITS).items()
+    expect(jira.calls().map(({ method }) => method)).toEqual(["GET", "POST"])
+    expect(jira.calls()[1]?.body).toMatchObject({ nextPageToken })
+  })
+})

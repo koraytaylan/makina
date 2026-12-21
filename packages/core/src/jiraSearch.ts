@@ -1,6 +1,6 @@
 /**
  * The issues a JQL query selects, read page by page. Jira Cloud serves only the enhanced search
- * (`GET /rest/api/2/search/jql`, paged by `nextPageToken`): the offset-paged `/rest/api/2/search` was
+ * (`GET or POST /rest/api/2/search/jql`, paged by `nextPageToken`): the offset-paged `/rest/api/2/search` was
  * removed from Cloud in 2025. The enhanced search does not refuse a query that names an unknown field or
  * value, so on Cloud the query is checked first (`jiraQuery.ts`). Jira Data Center serves the
  * offset-paged `/rest/api/2/search` (`startAt`, `total`), which refuses such a query itself, and has no
@@ -38,8 +38,8 @@ const OLDEST_FIRST = "ORDER BY created ASC"
 const SEARCH_OPERATION = "the issue search"
 const CLOUD_SEARCH_PATH = "/search/jql"
 const DATACENTER_SEARCH_PATH = "/search"
-/** Longest JQL sent in a GET query string before switching to POST to avoid HTTP 414 URI Too Long. */
-const MAX_GET_JQL_LENGTH = 1500
+/** Maximum encoded query length for GET, including fields and pagination, to avoid HTTP 414. */
+const MAX_GET_QUERY_LENGTH = 1500
 const SEARCH_FIELD_LIST = SEARCH_FIELDS.split(",")
 
 /** An `ORDER BY` clause, its words in any case and separated by any whitespace. */
@@ -110,10 +110,6 @@ function searchPage(
   } else if (cursor !== undefined) {
     position.nextPageToken = cursor
   }
-  if (jql.length > MAX_GET_JQL_LENGTH) {
-    const body = { jql, fields: SEARCH_FIELD_LIST, maxResults: SEARCH_PAGE_SIZE, ...position }
-    return jiraCall(context, "POST", path, { body, signal, idempotent: true })
-  }
   const query: Record<string, string> = {
     jql,
     fields: SEARCH_FIELDS,
@@ -121,6 +117,10 @@ function searchPage(
   }
   for (const [key, value] of Object.entries(position)) {
     query[key] = String(value)
+  }
+  if (new URLSearchParams(query).toString().length > MAX_GET_QUERY_LENGTH) {
+    const body = { jql, fields: SEARCH_FIELD_LIST, maxResults: SEARCH_PAGE_SIZE, ...position }
+    return jiraCall(context, "POST", path, { body, signal, idempotent: true })
   }
   return jiraCall(context, "GET", path, { query, signal })
 }
@@ -224,4 +224,4 @@ async function searchIssues(
   return items.filter((item) => item.key === only)
 }
 
-export { MAX_GET_JQL_LENGTH, OLDEST_FIRST, SEARCH_PAGE_SIZE, searchIssues }
+export { MAX_GET_QUERY_LENGTH, OLDEST_FIRST, SEARCH_PAGE_SIZE, searchIssues }

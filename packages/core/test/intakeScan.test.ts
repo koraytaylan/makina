@@ -9,7 +9,7 @@ import { intakeStep } from "../src/intake.ts"
 import { intakeDirectory, saveIntakeRecord } from "../src/intakeRecord.ts"
 import { INTAKE_CURSOR } from "../src/intakeScan.ts"
 import { itemDigest } from "../src/intakeText.ts"
-import { MAX_GET_JQL_LENGTH } from "../src/jiraSearch.ts"
+import { MAX_GET_QUERY_LENGTH } from "../src/jiraSearch.ts"
 import { noop } from "../src/noop.ts"
 import { nowView } from "../src/nowView.ts"
 import { forEachSequentially } from "../src/sequential.ts"
@@ -34,7 +34,7 @@ const PAGE_SIZE = 2
 const HANDLED = PAGE_SIZE * MAX_SERVICE_PAGES
 const NEXT_PAGE = MAX_SERVICE_PAGES + 1
 const JQL = "project = ABC"
-const LONG_JQL = `${JQL} AND summary ~ "${"a".repeat(MAX_GET_JQL_LENGTH)}"`
+const LONG_JQL = `${JQL} AND summary ~ "${"a".repeat(MAX_GET_QUERY_LENGTH)}"`
 
 async function handledQueue(source: WorkSource, settings: SourceSettings, keys: string[]) {
   const root = await fixture()

@@ -3,7 +3,7 @@ import { MAX_SERVICE_PAGES } from "../src/httpClient.ts"
 import { HttpRequestError } from "../src/httpRequestError.ts"
 import { itemDigest } from "../src/intakeText.ts"
 import { MAX_ISSUE_KEY_LENGTH } from "../src/jiraApi.ts"
-import { MAX_GET_JQL_LENGTH, OLDEST_FIRST, SEARCH_PAGE_SIZE } from "../src/jiraSearch.ts"
+import { MAX_GET_QUERY_LENGTH, OLDEST_FIRST, SEARCH_PAGE_SIZE } from "../src/jiraSearch.ts"
 import { jiraSource } from "../src/sourceJira.ts"
 import type { JiraDeployment } from "../src/types.ts"
 import { MAX_ITEM_BODY_CHARACTERS } from "../src/workSource.ts"
@@ -246,7 +246,7 @@ test.each([
 })
 
 test.each(DEPLOYMENTS)(
-  "%s: JQL longer than MAX_GET_JQL_LENGTH switches to paginated POST search",
+  "%s: JQL longer than MAX_GET_QUERY_LENGTH switches to paginated POST search",
   async (deployment) => {
     await withFakeJira({ ...jiraOptions(deployment), pageSize: 1 }, async (jira) => {
       jira.addIssue({ key: "ABC-1", summary: "First" })
@@ -255,7 +255,7 @@ test.each(DEPLOYMENTS)(
         " OR ",
       )
       const longJql = `project = ABC AND (${clauses})`
-      expect(longJql.length).toBeGreaterThan(MAX_GET_JQL_LENGTH)
+      expect(longJql.length).toBeGreaterThan(MAX_GET_QUERY_LENGTH)
       const items = await jiraSource(jira.connection, { jql: longJql }, JIRA_LIMITS).items()
       expect(items.map((item) => item.key)).toEqual(["ABC-1", "ABC-2"])
       const searchRequests = jira.requests.filter((request) => request.path.includes("/search"))
