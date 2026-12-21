@@ -1,8 +1,12 @@
 import { readdir } from "node:fs/promises"
 import { join } from "node:path"
 import { factoryDir } from "./checkpoint.ts"
-import { MAX_CACHED_DOCUMENTS, type startSummaryScan } from "./dashboardFiles.ts"
-import type { DashboardFile, DashboardPlan } from "./dashboardTypes.ts"
+import {
+  MAX_CACHED_DOCUMENTS,
+  type SummarySignatures,
+  type startSummaryScan,
+} from "./dashboardFiles.ts"
+import type { DashboardPlan } from "./dashboardTypes.ts"
 import { cacheableSignature, unlessMissing } from "./fsPath.ts"
 import type { PlanDocument } from "./planDocument.ts"
 import { PLAN_SCOPE_DOCUMENT, PLAN_STATUS_DOCUMENT } from "./planPaths.ts"
@@ -11,6 +15,7 @@ import type { PlanStatusRecord } from "./status.ts"
 /** Keep the parsed inputs with the row so a new scan can judge dependencies without parsing either document again. */
 interface PlanSummary {
   readonly plan: DashboardPlan
+  readonly signatures: SummarySignatures
   readonly record?: PlanStatusRecord
   readonly needs?: Pick<PlanDocument, "dependsOn" | "dependencyIssues">
 }
@@ -71,24 +76,23 @@ async function bandScan(root: string, now?: number, previous?: BandHistory) {
   }
 }
 
-/** Reuse a collapsed summary only while both source files still match the displayed bytes. */
+/** The summary's own signatures bind its parsed inputs to the read, even when the documents are too large for the text cache. */
 async function summaryUnchanged(
   dir: string,
-  files: readonly DashboardFile[],
+  signatures: SummarySignatures,
   scan: ReturnType<typeof startSummaryScan>,
 ): Promise<boolean> {
   const matches = await Promise.all(
-    [PLAN_SCOPE_DOCUMENT, PLAN_STATUS_DOCUMENT].map(async (name) => {
+    ([PLAN_SCOPE_DOCUMENT, PLAN_STATUS_DOCUMENT] as const).map(async (name) => {
       const path = join(dir, name)
-      const cached = scan.get(path)
-      if (
-        !cached ||
-        cached.content !== files.find((file) => file.path === name)?.content ||
-        cached.signature !== (await cacheableSignature(path))
-      ) {
+      const signature = signatures[name]
+      if (signature === undefined || signature !== (await cacheableSignature(path))) {
         return false
       }
-      scan.keep(path, cached)
+      const cached = scan.get(path)
+      if (cached && cached.signature === signature) {
+        scan.keep(path, cached)
+      }
       return true
     }),
   )

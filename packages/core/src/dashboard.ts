@@ -209,7 +209,7 @@ async function priorSummary(root: string, slug: string, options: PlanReadOptions
     options.live?.bandAt === undefined &&
     !(
       options.summaryScan &&
-      (await summaryUnchanged(planDirPath(root, slug), prior.plan.files, options.summaryScan))
+      (await summaryUnchanged(planDirPath(root, slug), prior.signatures, options.summaryScan))
     )
   ) {
     return
@@ -265,7 +265,7 @@ async function readSummary(
     return prior
   }
   const selection = planFileSelection(options.live, slug, staged, execution)
-  const { files, readError } = await readPlanFiles(
+  const { files, signatures, readError } = await readPlanFiles(
     planDocumentDirectory(root, slug, staged, source),
     selection,
     options.live?.detail,
@@ -307,7 +307,7 @@ async function readSummary(
     ...(readError && { readError }),
     execution,
   }
-  return { plan, record, needs: needsOf(scope, staged, checkpoint) }
+  return { plan, signatures, record, needs: needsOf(scope, staged, checkpoint) }
 }
 
 async function readPlan(

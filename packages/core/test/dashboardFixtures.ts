@@ -166,7 +166,7 @@ const STALE_LOCK_TIME = new Date(0)
 /** Exceeds every valid pid, so the probe deterministically reports a dead owner. */
 const DEAD_PID = 2_147_483_647
 
-/** Status records use bounded opens, other Markdown documents use readFile. */
+/** Record Markdown reads whether they use bounded opens or readFile. */
 export function recordMarkdownReads(fs: typeof import("node:fs/promises")) {
   const reads = spyOn(fs, "readFile")
   const opens = spyOn(fs, "open")

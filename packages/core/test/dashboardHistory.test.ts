@@ -27,6 +27,8 @@ const SLUG = "0001-old"
 const LATER = 60_000
 const SETTLED = new Date(0)
 const SUMMARY_DOCUMENTS = [PLAN_SCOPE_DOCUMENT, PLAN_STATUS_DOCUMENT]
+const LONG_SCOPE_CHARACTERS = 40_000
+const LONG_SCOPE = "# Scope\n".padEnd(LONG_SCOPE_CHARACTERS, "x")
 
 async function publish(
   root: string,
@@ -45,7 +47,7 @@ test("interactive polls check both documents per completed plan with one state l
   withDashboardState(scratch, "interactive", async ({ root }) => {
     const poll: DashboardPlanPoll = {}
     const slugs = [SLUG, "0002-second", "0003-third"]
-    await Promise.all(slugs.map((slug) => publish(root, slug, "completed")))
+    await Promise.all(slugs.map((slug) => publish(root, slug, "completed", LONG_SCOPE)))
     const first = await loadDashboardPlansIn(root, root, { poll })
     const plans = plansDirPath(root)
     const state = factoryDir(root)
@@ -149,7 +151,8 @@ test.each(["interactive", "schedule"])(
         return loadDashboardPlansIn(root, root, { poll })
       }
       await publish(root, SLUG, "completed")
-      await publish(root, "0002-next", "completed", `---\ndepends_on: [${SLUG}]\n---\n`)
+      const scope = `---\ndepends_on: [${SLUG}]\n---\n${LONG_SCOPE}`
+      await publish(root, "0002-next", "completed", scope)
       const row = (status: string) =>
         board(
           root,
@@ -271,7 +274,7 @@ test("scheduling reuses unchanged completed summaries but immediately sees edits
   withDashboardState(scratch, "schedule", async ({ root }) => {
     const poll: DashboardPlanPoll = {}
     const schedule = () => loadDashboardPlans(root, "schedule", poll)
-    await publish(root, SLUG, "completed")
+    await publish(root, SLUG, "completed", LONG_SCOPE)
     const [first] = await schedule()
     expect(first?.status).toBe("completed")
     expect((await schedule())[0]).toBe(first)

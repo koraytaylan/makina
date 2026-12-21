@@ -1,10 +1,10 @@
 import type { Dirent } from "node:fs"
-import { readdir, readFile } from "node:fs/promises"
-import { basename, join } from "node:path"
+import { readdir } from "node:fs/promises"
+import { join } from "node:path"
 import { CHECKPOINT_FILE, loadCheckpoint, slugDir } from "./checkpoint.ts"
 import type { Checkpoint } from "./checkpointTypes.ts"
 import type { DashboardFile } from "./dashboardTypes.ts"
-import { errorCode, plainFailureCause } from "./errorMessage.ts"
+import { errorCode, plainCauseText } from "./errorMessage.ts"
 import { OVER_BOUND_CODE, readBoundedStateFile } from "./fsBoundedRead.ts"
 import { cacheableSignature, isMissingFileError } from "./fsPath.ts"
 import {
@@ -22,7 +22,7 @@ import {
   TASK_PACKETS_DIRECTORY,
 } from "./planPaths.ts"
 import { forEachSequentially, mapBounded } from "./sequential.ts"
-import { MAX_PLAN_RECORD_BYTES, STATUS_TOO_LARGE } from "./status.ts"
+import { MAX_PLAN_RECORD_BYTES } from "./status.ts"
 
 const DOCUMENT_CACHE_NAME = "dashboard.planFileDocuments"
 const DOCUMENT_SCAN_CACHE_NAME = "dashboard.summaryDocumentScan"
@@ -30,6 +30,10 @@ const CHECKPOINT_CACHE_NAME = "dashboard.checkpoints"
 const MAX_CACHED_DOCUMENTS = 2048
 const MAX_CACHED_DOCUMENT_CHARACTERS = 32_768
 const MAX_CACHED_CHECKPOINTS = 512
+
+type SummarySignatures = Partial<
+  Record<typeof PLAN_SCOPE_DOCUMENT | typeof PLAN_STATUS_DOCUMENT, string>
+>
 
 interface CachedDocument {
   readonly signature: string
@@ -93,55 +97,48 @@ function rememberDocument(
   cache.set(path, entry)
 }
 
-type PlanReadFailure = "permission" | "missing" | "oversized" | "other"
-
-const PLAN_READ_FAILURE_TEXT: Readonly<Record<PlanReadFailure, string>> = {
-  permission: "could not read the plan files (permission denied)",
-  missing: "a plan file is missing",
-  oversized: STATUS_TOO_LARGE,
-  other: "could not read the plan files",
-}
+type PlanReadFailure = "permission" | "oversized" | "other"
 
 function planReadFailureOf(error: unknown): PlanReadFailure {
   const code = errorCode(error)
   if (code === "EACCES" || code === "EPERM") {
     return "permission"
   }
-  if (code === "ENOENT") {
-    return "missing"
-  }
   return "other"
 }
 
 async function readDocument(
-  path: string,
+  dir: string,
+  name: string,
   detail?: DetailPoll,
   scan?: SummaryScan,
 ): Promise<
   | {
       content: string
+      signature?: string
       unreadable?: { cause: string; failure: PlanReadFailure }
     }
   | undefined
 > {
-  const signature = await cacheableSignature(path)
+  const path = join(dir, name)
+  const signature = await cacheableSignature(path, "file", MAX_PLAN_RECORD_BYTES)
   const cached = scan?.get(path) ?? detail?.previous?.get(path) ?? documentCache().get(path)
   if (cached !== undefined && cached.signature === signature) {
     rememberDocument(path, cached, detail, scan)
-    return { content: cached.content }
+    return cached
   }
   try {
-    let content: string | undefined
-    if (basename(path) === PLAN_STATUS_DOCUMENT) {
-      content = await readBoundedStateFile(path, MAX_PLAN_RECORD_BYTES)
-      if (content === undefined) {
-        return undefined
-      }
-    } else {
-      content = await readFile(path, "utf8")
+    const content = await readBoundedStateFile(path, MAX_PLAN_RECORD_BYTES)
+    if (content === undefined) {
+      return undefined
     }
-    if (signature !== undefined) {
-      rememberDocument(path, { signature, content }, detail, scan)
+    if (
+      signature !== undefined &&
+      signature === (await cacheableSignature(path, "file", MAX_PLAN_RECORD_BYTES))
+    ) {
+      const entry = { signature, content }
+      rememberDocument(path, entry, detail, scan)
+      return entry
     }
     return { content }
   } catch (error) {
@@ -150,20 +147,30 @@ async function readDocument(
       return undefined
     }
     if (errorCode(error) === OVER_BOUND_CODE) {
-      return { content: "", unreadable: { cause: STATUS_TOO_LARGE, failure: "oversized" } }
+      const cause = `${name} exceeds ${MAX_PLAN_RECORD_BYTES} bytes`
+      return { content: "", unreadable: { cause, failure: "oversized" } }
     }
     return {
       content: "",
-      unreadable: { cause: plainFailureCause(error), failure: planReadFailureOf(error) },
+      unreadable: { cause: plainCauseText(error), failure: planReadFailureOf(error) },
     }
   }
 }
 
 /** Report the most specific failure first. */
-function planReadError(failures: ReadonlySet<PlanReadFailure>): string | undefined {
-  const order = ["permission", "oversized", "other", "missing"] as const
-  const failure = order.find((kind) => failures.has(kind))
-  return failure && PLAN_READ_FAILURE_TEXT[failure]
+function planReadError(
+  failures: ReadonlySet<PlanReadFailure>,
+  oversized?: string,
+): string | undefined {
+  if (failures.has("permission")) {
+    return "could not read the plan files (permission denied)"
+  }
+  if (oversized) {
+    return oversized
+  }
+  if (failures.has("other")) {
+    return "could not read the plan files"
+  }
 }
 
 type PlanFileSelection = "all" | "summary" | "summary-tasks" | typeof TASK_PACKETS_DIRECTORY
@@ -171,7 +178,7 @@ type PlanFileSelection = "all" | "summary" | "summary-tasks" | typeof TASK_PACKE
 /** Detail browsing includes nested documents. Live summaries need only status, dependencies and, for some plans, direct packets. */
 function selectedDocument(selection: PlanFileSelection, prefix: string, entry: Dirent): boolean {
   const { name } = entry
-  if (!entry.isFile()) {
+  if (entry.isDirectory()) {
     return prefix === "" && name === PLAN_STATUS_DOCUMENT
   }
   if (selection === "all" || prefix === TASK_PACKETS_DIRECTORY) {
@@ -194,7 +201,7 @@ async function readPlanFiles(
   selection: PlanFileSelection = "all",
   detail?: DetailPoll,
   scan?: SummaryScan,
-): Promise<{ files: DashboardFile[]; readError?: string }> {
+): Promise<{ files: DashboardFile[]; signatures: SummarySignatures; readError?: string }> {
   const failures = new Set<PlanReadFailure>()
   const paths: string[] = []
   const walk = async (prefix: string): Promise<void> => {
@@ -219,16 +226,19 @@ async function readPlanFiles(
     await forEachSequentially(directories, walk)
   }
   await walk((selection === TASK_PACKETS_DIRECTORY && selection) || "")
+  const signatures: SummarySignatures = {}
+  let oversized: { index: number; cause: string } | undefined
   const files = await mapBounded(
     planDocOrder(paths),
     PLAN_DOCUMENT_READ_LIMIT,
-    async (path): Promise<DashboardFile[]> => {
+    async (path, index): Promise<DashboardFile[]> => {
       const summary = path === PLAN_SCOPE_DOCUMENT || path === PLAN_STATUS_DOCUMENT
       let read: Awaited<ReturnType<typeof readDocument>>
       if (summary) {
-        read = await readDocument(join(dir, path), undefined, scan)
+        read = await readDocument(dir, path, undefined, scan)
+        signatures[path] = read?.signature
       } else {
-        read = await readDocument(join(dir, path), detail)
+        read = await readDocument(dir, path, detail)
       }
       if (read === undefined) {
         return []
@@ -237,11 +247,14 @@ async function readPlanFiles(
         return [{ path, content: read.content }]
       }
       failures.add(read.unreadable.failure)
+      if (read.unreadable.failure === "oversized" && (!oversized || index < oversized.index)) {
+        oversized = { index, cause: read.unreadable.cause }
+      }
       return [{ path, content: "", unreadable: read.unreadable.cause }]
     },
   )
-  const readError = planReadError(failures)
-  return { files: files.flat(), ...(readError && { readError }) }
+  const readError = planReadError(failures, oversized?.cause)
+  return { files: files.flat(), signatures, ...(readError && { readError }) }
 }
 
 const CHECKPOINT_CACHE = boundedTtlCache<CachedCheckpoint>(
@@ -276,5 +289,5 @@ async function readCachedCheckpoint(
   return checkpoint
 }
 
-export type { CheckpointPoll, DetailPoll, PlanFileSelection }
+export type { CheckpointPoll, DetailPoll, PlanFileSelection, SummarySignatures }
 export { MAX_CACHED_DOCUMENTS, readCachedCheckpoint, readPlanFiles, startSummaryScan }
