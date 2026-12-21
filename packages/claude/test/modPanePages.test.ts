@@ -4,7 +4,11 @@
  * `changedText` error when no prior held lines exist.
  */
 import { expect, test } from "bun:test"
+import { PLAN_SCOPE_DOCUMENT } from "@makina/core/planPaths.ts"
+import { sha256Hex } from "@makina/core/sha256.ts"
+import { readPlanDocs } from "../src/modPaneDocs.ts"
 import { readHeldLines } from "../src/modPanePages.ts"
+import { encodePanePlanDocPage, parsePanePlanDocRequest } from "../src/panePlanDocModel.ts"
 
 const DIGEST_ONE = "digest-one"
 const DIGEST_TWO = "digest-two"
@@ -21,6 +25,7 @@ test("readHeldLines returns changedText on a digest mismatch with no prior held 
     },
     undefined,
     CHANGED_TEXT,
+    "log",
   )
   expect(result).toBe(CHANGED_TEXT)
 })
@@ -42,6 +47,7 @@ test("readHeldLines retries once on a mid-read digest mismatch when held is an o
     },
     { digest: "prior-digest", lines: ["prior-1"] },
     CHANGED_TEXT,
+    "log",
   )
   expect(starts).toEqual([0, 1, 0, 1])
   expect(result).toEqual({ digest: DIGEST_TWO, lines: ["new-1", "new-2"] })
@@ -60,6 +66,7 @@ test("readHeldLines falls back to held lines if the single retry still hits a di
     },
     held,
     CHANGED_TEXT,
+    "log",
   )
   expect(pageCount).toBe(2 + 2)
   expect(result).toBe(held)
@@ -81,6 +88,45 @@ test("readHeldLines settles append-only streaming growth on retry instead of sta
     },
     held,
     CHANGED_TEXT,
+    "log",
   )
   expect(result).toEqual({ digest: DIGEST_TWO, lines: ["line-1", "line-2"] })
+})
+
+test("growing plan documents with an unchanged first page never mix revisions on retry", async () => {
+  const first = { kind: "file", text: PLAN_SCOPE_DOCUMENT } as const
+  const held = { digest: sha256Hex("old"), lines: [first] }
+  const rewritten = [
+    { kind: "text", text: "Revised scope" },
+    { kind: "text", text: "New requirement" },
+  ] as const
+  const result = await readPlanDocs(
+    (args) => {
+      const page = parsePanePlanDocRequest(args)
+      if (!page) {
+        throw new Error("Invalid plan page request")
+      }
+      const { start } = page
+      let text: string
+      if (start === 0) {
+        text = encodePanePlanDocPage({
+          digest: sha256Hex("intermediate"),
+          total: 2,
+          start,
+          lines: [first],
+        })
+      } else {
+        text = encodePanePlanDocPage({
+          digest: sha256Hex("revised"),
+          total: 1 + rewritten.length,
+          start,
+          lines: rewritten,
+        })
+      }
+      return Promise.resolve({ ok: true, text })
+    },
+    { plan: "0007-read-widget" },
+    held,
+  )
+  expect(result).toBe(held)
 })

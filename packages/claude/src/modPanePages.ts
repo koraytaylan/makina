@@ -115,13 +115,14 @@ async function readHeldLinesOnce<Line>(
 /**
  * A whole list, read page after page from the first line. A page that names another digest means the
  * list changed under the read; an unchanged list keeps the lines `held` holds, and a live refresh
- * with prior held lines retries once (allowing append-only growth to settle at the first page's
- * bound on retry) before falling back to `held`.
+ * with prior held lines retries once before falling back to `held`. Only task logs can grow by
+ * appending lines. A plan edit can change earlier pages even when it adds lines.
  */
 async function readHeldLines<Line>(
   readPage: PageReader<Line>,
   held: HeldLines<Line> | string | undefined,
   changedText: string,
+  source: "log" | "documents",
 ): Promise<HeldLines<Line> | string> {
   const attempt = await readHeldLinesOnce(readPage, held, false)
   if (attempt !== "changed") {
@@ -130,7 +131,7 @@ async function readHeldLines<Line>(
   if (typeof held !== "object") {
     return changedText
   }
-  const retry = await readHeldLinesOnce(readPage, held, true)
+  const retry = await readHeldLinesOnce(readPage, held, source === "log")
   if (retry === "changed") {
     return held
   }

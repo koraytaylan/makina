@@ -43,6 +43,7 @@ function readPlanDocs(
       }),
     held,
     PANE_PLAN_DOCS_CHANGED_TEXT,
+    "documents",
   )
 }
 

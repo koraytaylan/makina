@@ -133,6 +133,7 @@ function readTaskLog(
       }),
     held,
     PANE_LOG_CHANGED_TEXT,
+    "log",
   )
 }
 

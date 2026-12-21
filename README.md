@@ -1733,7 +1733,9 @@ plugin's diagnostics; its reply is never taken as a report. Gates and independen
 review judge the work either way.
 
 Returning to an open plan tab checks its documents immediately. If they
-haven’t changed, the pane needs only one page request.
+haven’t changed, the pane needs only one page request. If the documents
+change during a refresh, the pane retries once and keeps the last complete
+version if the pages still disagree.
 
 A plan row's `start`, `resume` or `stop` button in the dashboard pane's `Plans` tab, and the
 same buttons on a card of its `Now` tab, make the pane
