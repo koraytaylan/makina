@@ -102,8 +102,13 @@ test("a server that does not listen yet never ends by the grace period, and stil
     graceMs: GRACE_MS,
   })
   const since = Date.now()
-  expect(await pollUntil(() => Date.now() - since > GRACE_MS + GRACE_MS, WAIT)).toBe(true)
-  expect({ ends, looked: looks.length >= SEVERAL_LOOKS }).toEqual({ ends: [], looked: true })
+  expect(
+    await pollUntil(
+      () => Date.now() - since > GRACE_MS + GRACE_MS && looks.length >= SEVERAL_LOOKS,
+      WAIT,
+    ),
+  ).toBe(true)
+  expect(ends).toEqual([])
   claude.live = false
   expect(await pollUntil(() => ends.length > 0, WAIT)).toBe(true)
   expect(ends).toEqual(["its Claude Code process ended"])
