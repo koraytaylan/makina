@@ -5,14 +5,17 @@ import { gateExecutionIdentity } from "./gateFingerprint.ts"
 import { doneWhenProofIssues } from "./planDoneWhenProof.ts"
 import type { FactoryConfig, Gate, Plan, Task } from "./types.ts"
 
-const NO_OP_COMMAND = /^(?:true|:|exit\s+0)\s*;?$/u
+const NO_OP_COMMAND = /^(?:true|:|exit[ \t]+0)(?:(?:[ \t]*;[ \t]*|[ \t]+)(?:#[^\n]*)?)?$/u
 const FACTORY_CONFIGURATION = "factory configuration"
 /** The one authored proof list whose gates judge work, and so may carry a `fix`. */
 const FIXABLE_FIELD = "checks"
 
-/** Whether an executable proof is one of the recognized shell no-ops. */
+/** Comment-only commands and the recognized shell no-ops, even when annotated with comments. */
 function isNoOpGate(command: string): boolean {
-  return NO_OP_COMMAND.test(command.trim())
+  return command
+    .split("\n")
+    .map((line) => line.trim())
+    .every((line) => !line || line.startsWith("#") || NO_OP_COMMAND.test(line))
 }
 
 /**

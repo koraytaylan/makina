@@ -2556,7 +2556,9 @@ proceed in parallel.
 
 At admission, makina announces whether verification covers individual tasks
 alone or also the combined tree. When every integration command is a
-recognized no-op (`true`, `:` or `exit 0`), the commands still run. Admission,
+recognized no-op, the commands still run. Comment-only commands and lines
+containing only `true`, `:` or `exit 0` count as no-ops, including when
+followed by a shell comment. Admission,
 completion records, landing reports and requests describe that as task-only
 verification without a combined-tree proof. To require both for unattended work, set
 `require_unattended_integration_gate = true` at the top of `factory.toml`.
