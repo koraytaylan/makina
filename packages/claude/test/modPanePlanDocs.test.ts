@@ -6,6 +6,7 @@
 import { afterEach, expect, spyOn, test } from "bun:test"
 import { mkdir, writeFile } from "node:fs/promises"
 import { join } from "node:path"
+import { PLAN_SCOPE_DOCUMENT, planDirPath } from "@makina/core/planPaths.ts"
 import { sha256Hex } from "@makina/core/sha256.ts"
 import { withDashboardState } from "@makina/core/test/dashboardFixtures.ts"
 import { scratchDirectories } from "@makina/core/test/execution.ts"
@@ -45,10 +46,10 @@ afterEach(forgetPaneHolder)
 
 /** Writes the plan's one document of `count` lines, each numbered and long enough to fill several pages. */
 async function writeDocument(root: string, count: number): Promise<void> {
-  const directory = join(root, "docs", "plans", PLAN)
+  const directory = planDirPath(root, PLAN)
   await mkdir(directory, { recursive: true })
   const lines = Array.from({ length: count }, (_, index) => `${index} ${"d".repeat(FILLER_WIDTH)}`)
-  await writeFile(join(directory, "PLAN.md"), lines.join("\n"))
+  await writeFile(join(directory, PLAN_SCOPE_DOCUMENT), lines.join("\n"))
 }
 
 /** The request outcome a page answer makes, served from the checkout `root` through the command reply and its cut. */
@@ -207,4 +208,22 @@ test("multi-page unchanged plan doc reads call loadDashboardPlan once at start=0
     } finally {
       loadSpy.mockRestore()
     }
+  }))
+
+test("an open plan picks up a new document inside a previously empty nested folder", () =>
+  withDashboardState(scratch, "nested-docs", async ({ root }) => {
+    await writeDocument(root, OLDER_LINES)
+    const folder = join(planDirPath(root, PLAN), "notes", "review")
+    await mkdir(folder, { recursive: true })
+    const served = engineRequest(root)
+    openPlanDetail({ plan: PLAN })
+    await readOpenDetails(served)
+    expect(heldDocs()).toMatchObject({ lines: { length: OLDER_LINES + 1 } })
+    await writeFile(join(folder, "decision.md"), "Review the updated scope.")
+    await readOpenDetails(served)
+    const updated = heldDocs()
+    expect(typeof updated === "object" && updated.lines.slice(-2)).toEqual([
+      { kind: "file", text: "notes/review/decision.md" },
+      { kind: "text", text: "Review the updated scope." },
+    ])
   }))

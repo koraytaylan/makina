@@ -175,7 +175,8 @@ async function cachedPlanDocFrames(
   const key = `${root}\0${slug}`
   const cache = planDocCache()
   const hit = cache.get(key)
-  if (start >= 0 && hit !== undefined && (await planDocStatsUnchanged(root, slug, hit))) {
+  // Page zero rediscovers nested documents. Known file signatures only validate a continuation.
+  if (start > 0 && hit !== undefined && (await planDocStatsUnchanged(root, slug, hit))) {
     return { digest: hit.digest, wire: hit.wire }
   }
   const plan = await loadDashboardPlan(root, slug)

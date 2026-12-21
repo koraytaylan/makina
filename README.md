@@ -1732,7 +1732,8 @@ while its type is offered, which is a turn nothing admitted, kept on record in t
 plugin's diagnostics; its reply is never taken as a report. Gates and independent
 review judge the work either way.
 
-Returning to an open plan tab checks its documents immediately. If they
+Returning to an open plan tab checks its documents immediately, including
+new files in nested folders. If they
 haven’t changed, the pane needs only one page request. If the documents
 change during a refresh, the pane retries once and keeps the last complete
 version if the pages still disagree. The tab shows the first 5,000 lines
