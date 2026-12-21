@@ -17,6 +17,7 @@ import {
   type WatchStart,
   writeWatchRecord,
 } from "./modeControl.ts"
+import { LeftPlanNotices } from "./modeNotices.ts"
 import { personStop, planStart } from "./modeRuns.ts"
 import { ignoreRejection } from "./noop.ts"
 import type { ImplementDependencies, PluginWorkflows } from "./pluginContract.ts"
@@ -155,6 +156,7 @@ async function beginWatch(
     rounds,
     requestRetries: new Map(),
     said: new Map<string, string>(),
+    leftNotices: new LeftPlanNotices({ ...host, name }, control.signal, true),
     activity,
     config,
   }
@@ -271,6 +273,7 @@ async function finishWatch(watch: WatchSession, end: WatchEnd): Promise<void> {
     )
   }
   await watch.control.dispose()
+  await watch.leftNotices.close()
   await watch.notify
     .outcome(endNotice(watch, end))
     .catch((error: unknown) =>

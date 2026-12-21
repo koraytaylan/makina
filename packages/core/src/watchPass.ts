@@ -27,6 +27,7 @@ import { hostEnvironment } from "./hostEnvironment.ts"
 import { HttpRequestError } from "./httpRequestError.ts"
 import { readIntakeRecord } from "./intakeRecord.ts"
 import { secretValues, withoutSecrets } from "./journalRedaction.ts"
+import { withModeNotice } from "./modeNotices.ts"
 import {
   type AutoTarget,
   nextTarget,
@@ -102,11 +103,6 @@ function requestSubject(slug: string): string {
 /** The subject of what the watch last said about the feedback round of `slug` it does not start. */
 function roundSubject(slug: string): string {
   return `round ${slug}`
-}
-
-/** The subject of what the watch last said about the plan `slug` it leaves for a person. */
-function leftSubject(slug: string): string {
-  return `left ${slug}`
 }
 
 /** The subject of the watch's notice that a plan read failed before admission. */
@@ -566,7 +562,7 @@ async function itemPlans(
 }
 
 /**
- * Say why each plan the watch would run is left for a person, once per plan while the reason does
+ * Batch why each plan the watch would run is left for a person, once per plan while the reason does
  * not change: a plan whose delivered request was closed without a merge is never resumed by the
  * watch, however often it starts anew, since the saved run itself says so.
  */
@@ -578,9 +574,7 @@ async function sayLeftPlans(
   const left = await named("read the plans", () =>
     plansLeftForPerson(watch.root, watch.config.planFilter, own, preloaded),
   )
-  await forEachSequentially(left, (plan) =>
-    sayOnce(watch, leftSubject(plan.slug), `${watch.name}: ${plan.reason}.`),
-  )
+  watch.leftNotices.offer(left)
 }
 
 /**
@@ -619,15 +613,9 @@ async function runNextPlan(
   if (watch.said.has(deferredSubject(target.slug))) {
     return admitTarget(watch, target)
   }
-  const done = new AbortController()
-  const signal = AbortSignal.any([watch.control.signal, done.signal])
-  const notice = say(watch, targetNotice(watch.name, target), signal)
-  try {
-    return await admitTarget(watch, target)
-  } finally {
-    done.abort()
-    await notice
-  }
+  return withModeNotice(watch, targetNotice(watch.name, target), watch.control.signal, () =>
+    admitTarget(watch, target),
+  )
 }
 
 async function admitTarget(watch: WatchSession, target: AutoTarget): Promise<PassStep> {

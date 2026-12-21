@@ -209,20 +209,24 @@ function admissionScenarios(
 
 function competingAdmission(makeHost: () => Promise<Hosted>): void {
   test(
-    "auto mode leaves a plan unattempted when another admission wins after selection",
+    "auto mode still leaves a plan unattempted when a competing admission wins while its notice is pending",
     async () => {
       const host = await makeHost()
       const before = await revParse(host.root, "HEAD")
       const lifetime = new PluginLifetime()
       const notices: string[] = []
       let release: (() => Promise<void>) | undefined
+      const pending = Promise.withResolvers<unknown>()
+      let noticeSignal: AbortSignal | undefined
       const api: SessionApi = {
         ...host.api,
-        synthetic: async (input) => {
+        synthetic: async (input, options) => {
           const text = String(input.description)
           notices.push(text)
           if (text.includes(`implementing ${PLAN_SLUG}.`)) {
             release = await acquireAdmissionLock(host.root, PLAN_SLUG)
+            noticeSignal = options?.signal
+            return pending.promise
           }
           return host.api.synthetic?.(input)
         },
@@ -243,9 +247,11 @@ function competingAdmission(makeHost: () => Promise<Hosted>): void {
         await within(lifetime.settled(), "auto mode contention", STEP_WAIT_MS)
         expect(notices.at(-1)).toContain(`0 plans attempted. ${PLAN_SLUG} is waiting`)
         expect(notices.at(-1)).toContain("already being admitted")
+        expect(noticeSignal?.aborted).toBe(true)
         expect(host.calls.creates).toBe(0)
         expect(await revParse(host.root, "HEAD")).toBe(before)
       } finally {
+        pending.resolve({})
         lifetime.end()
         await release?.()
       }

@@ -140,15 +140,15 @@ async function startWatch(
     sourceReads: 0,
     waits: 0,
   }
-  const notice = (text: string): Promise<void> => {
+  const notice = (text: string, signal?: AbortSignal): Promise<void> => {
     probe.notices.push(text)
-    return onNotice?.(text) ?? Promise.resolve()
+    return onNotice?.(text, signal) ?? Promise.resolve()
   }
   const outcome = (text: string): Promise<void> => {
     probe.outcomes.push(text)
     return Promise.resolve()
   }
-  const notify: Notifier = { report: notice, notice, progress: notice, outcome }
+  const notify: Notifier = { report: (text) => notice(text), notice, progress: notice, outcome }
   const given: WatchPorts = {
     start: (slug) => startedRun(`started ${slug}`, Promise.resolve("landed")),
     lookLinked: () => Promise.reject(new Error("unexpected linked review")),

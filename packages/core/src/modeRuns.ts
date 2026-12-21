@@ -17,7 +17,6 @@ import { PlanReadError, runDependencies, selectionChangeStart } from "./pluginAd
 import type { ImplementDependencies, Log, RunEnding } from "./pluginContract.ts"
 import { type ImplementationStart, startImplementationRun } from "./pluginImplementTool.ts"
 import { findWrappedError } from "./selfRepair.ts"
-import { forEachSequentially } from "./sequential.ts"
 import type { Notifier } from "./sessionActivity.ts"
 import { SessionInterruptedError } from "./sessionInterruptedError.ts"
 import { planSelected } from "./sourceFilter.ts"
@@ -111,27 +110,6 @@ async function plansLeftForPerson(
     }
     return [{ slug: plan.slug, reason }]
   })
-}
-
-/**
- * Tell, through `tell`, why each plan a mode would run is left for a person
- * ({@link plansLeftForPerson}), once per plan: `told` holds the plans already named.
- */
-async function tellLeftPlans(
-  root: string,
-  selection: { readonly filter?: PlanFilter; readonly plans?: readonly DashboardPlan[] },
-  told: Set<string>,
-  tell: (reason: string) => Promise<unknown>,
-): Promise<void> {
-  const { filter, plans: preloaded } = selection
-  const left = await plansLeftForPerson(root, filter, undefined, preloaded)
-  await forEachSequentially(
-    left.filter((plan) => !told.has(plan.slug)),
-    async (plan) => {
-      told.add(plan.slug)
-      await tell(plan.reason)
-    },
-  )
 }
 
 /**
@@ -337,7 +315,7 @@ function targetNotice(name: string, target: AutoTarget): string {
   return `${name}: implementing ${target.slug}.`
 }
 
-export type { AutoTarget, ModeRun, PlanStart }
+export type { AutoTarget, LeftPlan, ModeRun, PlanStart }
 export {
   autoImplementTargets,
   nextTarget,
@@ -348,5 +326,4 @@ export {
   runModeTarget,
   settleStopping,
   targetNotice,
-  tellLeftPlans,
 }

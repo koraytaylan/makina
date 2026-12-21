@@ -211,7 +211,7 @@ export class CommandSessions {
   context({ sessionID }: { [SESSION_ID_FIELD]: string }): Promise<readonly unknown[]> {
     return Promise.resolve(this.turns.get(sessionID) ?? [])
   }
-  synthetic(input: Record<string, unknown>): Promise<unknown> {
+  synthetic(input: Record<string, unknown>, _options?: { signal?: AbortSignal }): Promise<unknown> {
     const preflight = this.onPreflight
     if (
       preflight &&

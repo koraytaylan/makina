@@ -24,6 +24,7 @@ import { errorMessage } from "./errorMessage.ts"
 import { journalFailure } from "./journal.ts"
 import type { ModeControl } from "./modeAttempts.ts"
 import { autoModeKeptOut, startAutoModeControl } from "./modeControl.ts"
+import { LeftPlanNotices, leftPlanReasons, withModeNotice } from "./modeNotices.ts"
 import {
   type AutoTarget,
   autoImplementTargets,
@@ -36,7 +37,6 @@ import {
   plansLeftOut,
   runModeTarget,
   targetNotice,
-  tellLeftPlans,
 } from "./modeRuns.ts"
 import { ignoreRejection } from "./noop.ts"
 import { trailingPeriodPattern } from "./patterns.ts"
@@ -105,26 +105,17 @@ async function readAutoPlans(root: string, poll: DashboardPlanPoll): Promise<Das
 }
 
 /** Cancel a late progress message before announcing the selection. Delivery never holds up a scan. */
-async function chooseFromPlans(
+function chooseFromPlans(
   mode: Pick<AutoMode, "root" | "planPoll" | "notify" | "log">,
   parent: AbortSignal,
   which: "first" | "next",
 ): Promise<DashboardPlan[]> {
-  const done = new AbortController()
-  const signal = AbortSignal.any([parent, done.signal])
-  const notice = mode.notify
-    .notice(`Auto mode: reading the plans to choose the ${which} one to implement.`, signal)
-    .catch((error: unknown) => {
-      if (!signal.aborted) {
-        mode.log(`${AUTO_MODE_NAME} could not announce plan selection: ${errorMessage(error)}`)
-      }
-    })
-  try {
-    return await readAutoPlans(mode.root, mode.planPoll)
-  } finally {
-    done.abort()
-    await notice
-  }
+  return withModeNotice(
+    { ...mode, name: AUTO_MODE_NAME },
+    `Auto mode: reading the plans to choose the ${which} one to implement.`,
+    parent,
+    () => readAutoPlans(mode.root, mode.planPoll),
+  )
 }
 
 /** Count excluded work separately, using the same snapshot and selection as the scheduler. */
@@ -229,7 +220,7 @@ async function nothingStartedText(
   plans: readonly DashboardPlan[],
 ): Promise<string> {
   const held = await heldPlanReasons(root, filter, plans)
-  held.push(...(await plansLeftForPerson(root, filter, undefined, plans)).map((p) => p.reason))
+  held.push(...leftPlanReasons(await plansLeftForPerson(root, filter, undefined, plans)))
   const leftOut = plansLeftOutText(filter, await plansLeftOut(root, filter, plans))
   if (leftOut !== undefined) {
     held.push(leftOut)
@@ -358,7 +349,7 @@ async function nextAutoTarget(
 async function refreshSelection(
   mode: AutoMode,
   plans: DashboardPlan[],
-  told: Set<string>,
+  leftNotices: LeftPlanNotices,
   ended: AbortSignal,
 ) {
   const { root, notify, log } = mode
@@ -374,11 +365,7 @@ async function refreshSelection(
         log(`${AUTO_MODE_NAME} could not announce the selection: ${errorMessage(error)}`),
       )
   }
-  await tellLeftPlans(root, { filter: mode.planFilter, plans }, told, (reason) =>
-    notify
-      .notice(`${AUTO_MODE_NAME}: ${reason}.`, ended)
-      .catch((error: unknown) => log(`${AUTO_MODE_NAME} could not say so: ${errorMessage(error)}`)),
-  )
+  leftNotices.offer(await plansLeftForPerson(root, mode.planFilter, undefined, plans))
 }
 
 /**
@@ -396,7 +383,7 @@ function runRemainingPlans(
   visited: Set<string>,
 ): Promise<AutoModeEnd> {
   const { log, root } = mode
-  const told = new Set<string>()
+  const leftNotices = new LeftPlanNotices(mode, ended, false)
   const deferred = new Set<string>()
   return repeatSequentially(async (): Promise<AutoModeEnd | typeof REPEAT> => {
     const interruption = autoInterruption(mode, ended)
@@ -419,7 +406,7 @@ function runRemainingPlans(
       return REPEAT
     }
     const plans = await read()
-    await refreshSelection(mode, plans, told, ended)
+    await refreshSelection(mode, plans, leftNotices, ended)
     const target = await nextAutoTarget(mode, plans, deferred)
     if (ended.aborted) {
       return REPEAT
@@ -428,7 +415,7 @@ function runRemainingPlans(
       return target
     }
     return runAutoTarget(mode, target, ended, deferred)
-  })
+  }).finally(() => leftNotices.close())
 }
 
 async function runAutoTarget(
@@ -438,25 +425,23 @@ async function runAutoTarget(
   deferred: Set<string>,
 ): Promise<AutoModeEnd | typeof REPEAT> {
   const { log, root, notify, visited } = mode
-  await notify
-    .notice(targetNotice(AUTO_MODE_NAME, target), ended)
-    .catch((error: unknown) =>
-      log(`${AUTO_MODE_NAME} could not announce ${target.slug}: ${errorMessage(error)}`),
-    )
-  // A settings or title edit during the notices invalidates the choice without spending an attempt.
-  const config = await autoSettings(root)
-  if (config.planFilter?.title !== mode.planFilter?.title) {
-    return REPEAT
-  }
-  const { ending, waitReason, deferredReason, selectionChanged } = await runModeTarget(
-    { ...mode, start: mode.startFor(config) },
-    target,
+  // A settings or title edit before admission invalidates the choice without spending an attempt.
+  const result = await withModeNotice(
+    mode,
+    targetNotice(AUTO_MODE_NAME, target),
     ended,
-    { config },
+    async () => {
+      const config = await autoSettings(root)
+      if (config.planFilter?.title !== mode.planFilter?.title || ended.aborted) {
+        return { selectionChanged: true as const }
+      }
+      return runModeTarget({ ...mode, start: mode.startFor(config) }, target, ended, { config })
+    },
   )
-  if (selectionChanged) {
+  if (result.selectionChanged) {
     return REPEAT
   }
+  const { ending, waitReason, deferredReason } = result
   if (waitReason !== undefined) {
     return autoInterruption(mode, ended) ?? { kind: "busy", slug: target.slug, reason: waitReason }
   }

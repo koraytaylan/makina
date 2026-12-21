@@ -3410,8 +3410,13 @@ alone. Auto mode announces the new selection and skips newly excluded plans
 without counting an attempt. If the settings become invalid, it ends with
 the cause. Correct the settings and run `/makina-implement` again.
 
-The watch starts admission checks while its plan start notice is in transit.
-A slow or failed start notice leaves the plan eligible to run.
+Auto mode and the watch start admission checks while the plan start notice
+is in transit. A slow or failed notice leaves the plan eligible to run.
+When a mode leaves plans for you because their requests closed without a
+merge, it can report up to five at a time, with up to 500 characters per
+reason. The notice counts any others. Open the dashboard for details.
+The watch retries failed delivery on a later pass.
+
 The watch checks for settings edits immediately before admitting a plan
 or following a request. If they changed, it starts a fresh pass with the
 new selection, without counting an attempt. It uses the settings it just

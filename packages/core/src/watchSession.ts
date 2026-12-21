@@ -12,6 +12,7 @@ import { HttpRequestError } from "./httpRequestError.ts"
 import type { IntakeInputs, IntakeStep } from "./intakeTypes.ts"
 import type { ModeControl } from "./modeAttempts.ts"
 import type { WatchScope } from "./modeControl.ts"
+import type { LeftPlanNotices } from "./modeNotices.ts"
 import type { ModeRun, PlanStart } from "./modeRuns.ts"
 import type { Log } from "./pluginContract.ts"
 import type { PluginLifetime } from "./pluginLifetime.ts"
@@ -189,6 +190,7 @@ type WatchSession = WatchHost &
     linkedRequest?: string
     /** The last notice successfully delivered per subject. */
     readonly said: Map<string, string>
+    readonly leftNotices: LeftPlanNotices
     readonly activity: WatchActivity
     /** The settings the last pass read; the first ones the command or the load read until then. */
     config: FactoryConfig
