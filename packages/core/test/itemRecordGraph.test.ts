@@ -111,3 +111,22 @@ test("an edge a reader named is dropped when it closes a longer cycle", () => {
   ])
   expect(graph).toEqual([[], ["a"], ["b"]])
 })
+
+test("one scan of each task's files orders only the nearest independent owners", () => {
+  const reads: string[] = []
+  const claimed = (key: string, touches: string[]): GraphTask => ({
+    ...task(key),
+    get touches() {
+      reads.push(key)
+      return touches
+    },
+  })
+  const graph = taskDependencies([
+    claimed("a", ["src/x.ts", "src/y.ts"]),
+    claimed("b", ["src/z.ts"]),
+    claimed("c", ["./src/x.ts"]),
+    claimed("d", ["src/y.ts", "src/z.ts", "src/x.ts", "./src/x.ts"]),
+  ])
+  expect(graph).toEqual([[], [], ["a"], ["b", "c"]])
+  expect(reads).toEqual(["a", "b", "c", "d"])
+})

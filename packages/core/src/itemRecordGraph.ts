@@ -41,27 +41,59 @@ function assertTrackerDependenciesAcyclic(
  */
 function taskDependencies(tasks: readonly GraphTask[]): string[][] {
   const order = new Map(tasks.map((task, index) => [task.key, index]))
-  const byKey = assertTrackerDependenciesAcyclic(tasks)
-  for (const task of tasks) {
-    const own = byKey.get(task.key)
-    for (const key of namedKeys(task.dependsOn, task, order)) {
-      const target = byKey.get(key)
-      if (own && target && !dependencyAncestors(target, byKey).has(task.key)) {
-        own.dependsOn = sortedByItem([...new Set([...own.dependsOn, key])], order)
-      }
-    }
-  }
+  const byKey = readerDependencies(tasks, order)
   const topological = topologicalOrder(tasks, byKey)
+  const lastOwner = new Map<string, number>()
   for (const [position, task] of topological.entries()) {
     const own = byKey.get(task.key)
-    // Nearest first: an edge to a nearer task orders every task it already follows.
-    for (const earlier of topological.slice(0, position).reverse()) {
-      if (own && sharesFile(task, earlier) && !dependencyAncestors(own, byKey).has(earlier.key)) {
+    // Each file's owners already form a chain. Only its nearest owner can add an edge.
+    const previous = new Set<number>()
+    for (const file of new Set(
+      task.touches.filter((path) => !isLockfile(path)).map(canonicalTouch),
+    )) {
+      const owner = lastOwner.get(file)
+      if (owner !== undefined) {
+        previous.add(owner)
+      }
+      lastOwner.set(file, position)
+    }
+    for (const index of [...previous].sort((a, b) => b - a)) {
+      const earlier = topological[index]
+      if (own && !dependencyAncestors(own, byKey).has(earlier.key)) {
         own.dependsOn = sortedByItem([...own.dependsOn, earlier.key], order)
       }
     }
   }
   return tasks.map((task) => byKey.get(task.key)?.dependsOn ?? [])
+}
+
+/** Adding prerequisites never changes who waits on this task. Walk the reverse graph once per reader. */
+function readerDependencies(tasks: readonly GraphTask[], order: ReadonlyMap<string, number>) {
+  const byKey = assertTrackerDependenciesAcyclic(tasks)
+  const reverse = new Map<string, { dependsOn: string[] }>()
+  const addDependent = (key: string, dependent: string) => {
+    reverse.getOrInsertComputed(key, () => ({ dependsOn: [] })).dependsOn.push(dependent)
+  }
+  for (const [key, task] of byKey) {
+    for (const dependency of task.dependsOn) {
+      addDependent(dependency, key)
+    }
+  }
+  for (const task of tasks) {
+    const own = byKey.get(task.key)
+    if (own) {
+      const dependents = dependencyAncestors({ dependsOn: [task.key] }, reverse)
+      const dependencies = new Set(own.dependsOn)
+      for (const key of task.dependsOn) {
+        if (order.has(key) && !(dependents.has(key) || dependencies.has(key))) {
+          dependencies.add(key)
+          addDependent(key, task.key)
+        }
+      }
+      own.dependsOn = sortedByItem([...dependencies], order)
+    }
+  }
+  return byKey
 }
 
 /** The keys of `keys` that are other tasks of the item, once each, in the item's order. */
@@ -78,12 +110,6 @@ function namedKeys(
 
 function sortedByItem(keys: readonly string[], order: ReadonlyMap<string, number>): string[] {
   return [...keys].sort((left, right) => (order.get(left) ?? 0) - (order.get(right) ?? 0))
-}
-
-/** Whether two tasks change one file, a lockfile aside: a tool regenerates it, and a merge takes it as it stands. */
-function sharesFile(left: GraphTask, right: GraphTask): boolean {
-  const files = new Set(left.touches.filter((path) => !isLockfile(path)).map(canonicalTouch))
-  return right.touches.some((path) => !isLockfile(path) && files.has(canonicalTouch(path)))
 }
 
 /**
