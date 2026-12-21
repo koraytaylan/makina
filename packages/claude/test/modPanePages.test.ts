@@ -6,6 +6,7 @@
 import { expect, test } from "bun:test"
 import { PLAN_SCOPE_DOCUMENT } from "@makina/core/planPaths.ts"
 import { sha256Hex } from "@makina/core/sha256.ts"
+import { MAX_TASK_LOG_FILE_LINES } from "@makina/core/taskLog.ts"
 import { readPlanDocs } from "../src/modPaneDocs.ts"
 import { readHeldLines } from "../src/modPanePages.ts"
 import { encodePanePlanDocPage, parsePanePlanDocRequest } from "../src/panePlanDocModel.ts"
@@ -128,5 +129,32 @@ test("growing plan documents with an unchanged first page never mix revisions on
     { plan: "0007-read-widget" },
     held,
   )
+  expect(result).toBe(held)
+})
+
+test("a task log that reaches its rolling limit during a retry keeps the last complete log", async () => {
+  const entries = Array.from({ length: MAX_TASK_LOG_FILE_LINES + 1 }, (_, index) => index)
+  const held = { digest: "prior", lines: [entries[0]] }
+  const beforeRotation = entries.slice(0, -2)
+  const rotated = entries.slice(1)
+  const pages = [
+    { digest: DIGEST_ONE, total: beforeRotation.length - 1, lines: [entries[0]] },
+    { digest: DIGEST_TWO, total: beforeRotation.length, lines: beforeRotation.slice(1) },
+    { digest: DIGEST_TWO, total: beforeRotation.length, lines: [entries[0]] },
+    { digest: DIGEST_THREE, total: rotated.length, lines: rotated.slice(1) },
+  ]
+  const result = await readHeldLines<number>(
+    (start) => {
+      const page = pages.shift()
+      if (!page) {
+        throw new Error("Unexpected log page request")
+      }
+      return Promise.resolve({ ...page, start })
+    },
+    held,
+    CHANGED_TEXT,
+    "log",
+  )
+  expect(pages).toHaveLength(0)
   expect(result).toBe(held)
 })

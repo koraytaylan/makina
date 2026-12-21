@@ -6,6 +6,7 @@
  */
 
 import { REPEAT, repeatSequentially } from "../../core/src/sequential.ts"
+import { MAX_TASK_LOG_FILE_LINES } from "../../core/src/taskLog.ts"
 import type { CommandOutcome } from "./modSupport.ts"
 
 /** The lines of a list as it was last read whole, under the digest that names it. */
@@ -77,7 +78,8 @@ function readRemainingPages<Line>(
       return "changed"
     }
     if (page.digest !== first.digest) {
-      if (allowAppendGrowth && page.total > first.total) {
+      // At the rolling limit new lines can shift every earlier page.
+      if (allowAppendGrowth && page.total > first.total && page.total < MAX_TASK_LOG_FILE_LINES) {
         lines.push(...page.lines)
         return REPEAT
       }

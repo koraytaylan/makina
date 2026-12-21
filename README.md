@@ -1732,6 +1732,9 @@ while its type is offered, which is a turn nothing admitted, kept on record in t
 plugin's diagnostics; its reply is never taken as a report. Gates and independent
 review judge the work either way.
 
+If the log reaches its 1,000-line limit between pages, the pane retries
+once and keeps the last complete log if the pages still disagree.
+
 Returning to an open plan tab checks its documents immediately, including
 new files in nested folders. If they
 haven’t changed, the pane needs only one page request. If the documents

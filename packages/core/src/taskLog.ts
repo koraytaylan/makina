@@ -17,6 +17,9 @@ const MAX_CARD_LOG_LINES = 5
 /** Characters of one log line a record or a card keeps. */
 const MAX_TASK_LOG_CHARACTERS = 160
 
+/** The newest log lines a task exposes. Disk storage can hold up to one more segment. */
+const MAX_TASK_LOG_FILE_LINES = 1000
+
 /** Characters of one line of a task's full log file, which keeps more of a gate's output than a card. */
 const MAX_TASK_LOG_FILE_CHARACTERS = 500
 
@@ -84,6 +87,7 @@ export {
   MAX_CARD_LOG_LINES,
   MAX_TASK_LOG_CHARACTERS,
   MAX_TASK_LOG_FILE_CHARACTERS,
+  MAX_TASK_LOG_FILE_LINES,
   MAX_TASK_LOG_LINES,
   shownTaskLog,
   TASK_LOG_GLYPHS,

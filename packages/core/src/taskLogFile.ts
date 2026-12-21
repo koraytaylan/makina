@@ -20,12 +20,10 @@ import { sha256Hex } from "./sha256.ts"
 import {
   isTaskLogLine,
   MAX_TASK_LOG_FILE_CHARACTERS,
+  MAX_TASK_LOG_FILE_LINES,
   type TaskLogLine,
   taskLogLineOf,
 } from "./taskLog.ts"
-
-/** The newest log lines a task exposes. Disk storage can hold up to one more segment. */
-const MAX_TASK_LOG_FILE_LINES = 1000
 
 const TASK_LOG_SEGMENT_LINES = 100
 const ARCHIVED_LOG_SEGMENTS = Math.ceil(MAX_TASK_LOG_FILE_LINES / TASK_LOG_SEGMENT_LINES)
@@ -295,11 +293,4 @@ function taskLogRecorder(log: (message: string) => void): (event: TaskCardEvent)
   }
 }
 
-export {
-  MAX_TASK_LOG_FILE_LINES,
-  readTaskLog,
-  TASK_LOG_SEGMENT_LINES,
-  taskLogPath,
-  taskLogRecorder,
-  taskLogSegmentPath,
-}
+export { readTaskLog, TASK_LOG_SEGMENT_LINES, taskLogPath, taskLogRecorder, taskLogSegmentPath }

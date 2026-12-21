@@ -9,9 +9,8 @@ import { basename, dirname, join } from "node:path"
 import type { TaskStageEvent } from "@makina/core/factoryTypes.ts"
 import { pathPresent } from "@makina/core/fsPath.ts"
 import { sha256Hex } from "@makina/core/sha256.ts"
-import { MAX_TASK_LOG_FILE_CHARACTERS } from "@makina/core/taskLog.ts"
+import { MAX_TASK_LOG_FILE_CHARACTERS, MAX_TASK_LOG_FILE_LINES } from "@makina/core/taskLog.ts"
 import {
-  MAX_TASK_LOG_FILE_LINES,
   readTaskLog,
   TASK_LOG_SEGMENT_LINES,
   taskLogPath,
