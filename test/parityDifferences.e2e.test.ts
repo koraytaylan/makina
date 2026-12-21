@@ -15,6 +15,15 @@ import {
 import { runHostCommand } from "@makina/claude/commands.ts"
 import { dashboardSummaryPages } from "@makina/claude/dashboardSummary.ts"
 import { bindDirectWorkflows } from "@makina/claude/directBinding.ts"
+import { selectTabPress } from "@makina/claude/modPane.ts"
+import {
+  openPlanDetail,
+  paneLogState,
+  paneTabKey,
+  selectPaneTab,
+} from "@makina/claude/modPaneLog.ts"
+import { PANE_NOW_TAB } from "@makina/claude/paneDetailView.tsx"
+import { encodePanePlanDocPage, panePlanDocRequest } from "@makina/claude/panePlanDocModel.ts"
 import { planRow } from "@makina/claude/panePlans.ts"
 import { queueOf } from "@makina/claude/paneQueue.ts"
 import { nowBandEnvelope } from "@makina/claude/progressBand.ts"
@@ -22,7 +31,14 @@ import { BASH_TIMEOUT, ROLE_BASH_TIMEOUT_MS, RUN_IN_BACKGROUND } from "@makina/c
 import { RETIRED_ROLE_MESSAGE } from "@makina/claude/settingsCommands.ts"
 import { SETTINGS_ROLES } from "@makina/claude/settingsPane.ts"
 import { workRows } from "@makina/claude/summaryWork.ts"
-import { paneModelOf, planFixture } from "@makina/claude/test/claudeDashboardPaneFixtures.ts"
+import {
+  engineRequests,
+  forgetPaneHolder,
+  paneContext,
+  paneModelOf,
+  planFixture,
+} from "@makina/claude/test/claudeDashboardPaneFixtures.ts"
+import { POLL_ATTEMPTS, POLL_INTERVAL_MS } from "@makina/claude/test/claudeMcpHarness.ts"
 import {
   ask,
   CONFINEMENT,
@@ -81,9 +97,11 @@ import { RUN_ADMISSION_GRACE_MS } from "@makina/core/nowAction.ts"
 import { nowView } from "@makina/core/nowView.ts"
 import { workListingNote } from "@makina/core/nowViewText.ts"
 import { Planning } from "@makina/core/planning.ts"
+import { PLAN_SCOPE_DOCUMENT } from "@makina/core/planPaths.ts"
 import { startMakina } from "@makina/core/plugin.ts"
 import { confinedCommand } from "@makina/core/roleConfinement.ts"
 import { notifier, REPORT_FRAME } from "@makina/core/sessionActivity.ts"
+import { sha256Hex } from "@makina/core/sha256.ts"
 import { TMP_VARIABLE, withStateHome } from "@makina/core/test/env.ts"
 import {
   initTestRepository,
@@ -95,7 +113,7 @@ import { scriptedSource } from "@makina/core/test/intakeFixture.ts"
 import { failedPlan, inputs, MINUTE, NOW, SECOND } from "@makina/core/test/nowViewFixture.ts"
 import { mathRepository } from "@makina/core/test/planFixture.ts"
 import { bySandbox } from "@makina/core/test/sandboxMechanism.ts"
-import { within } from "@makina/core/test/timing.ts"
+import { pollUntil, within } from "@makina/core/test/timing.ts"
 import type { ToolCalling } from "@makina/core/types.ts"
 import { startRunStatus } from "@makina/opencode/runStatus.ts"
 import { neutralView } from "@makina/opencode/test/neutralSession.ts"
@@ -109,6 +127,7 @@ import {
 import { statusHost } from "@makina/opencode/test/runStatusFixture.ts"
 import { actionHost } from "@makina/opencode/test/tuiSidebarFixture.ts"
 import { createCachedRootResolver } from "@makina/opencode/tuiCommand.ts"
+import { fileMarkdown } from "@makina/opencode/tuiDashboardModel.tsx"
 import { startDashboardRun } from "@makina/opencode/tuiDashboardRun.tsx"
 import { executionLabel } from "@makina/opencode/tuiDashboardTheme.tsx"
 import { workHeaderNote, workMarkdown } from "@makina/opencode/tuiDashboardWork.ts"
@@ -801,5 +820,43 @@ test("both dashboards report the first unchecked tracker page instead of an empt
   ]) {
     expect(text).toContain(`Page ${nextPage}`)
     expect(text).not.toContain("No open")
+  }
+})
+
+test("OpenCode draws the current document directly and Claude refreshes a hidden plan tab on return", async () => {
+  const file = { path: PLAN_SCOPE_DOCUMENT, content: "Scope after revision" }
+  expect(fileMarkdown(file)).toContain(file.content)
+  forgetPaneHolder()
+  try {
+    const { ctx } = paneContext()
+    const ref = { plan: PLAN_SLUG }
+    openPlanDetail(ref)
+    const key = paneTabKey(ref)
+    const { docs } = paneLogState()
+    docs.set(key, { digest: sha256Hex("old"), lines: [{ kind: "text", text: "Old scope" }] })
+    selectPaneTab(PANE_NOW_TAB)
+    const lines = [{ kind: "text", text: file.content } as const]
+    const digest = sha256Hex(JSON.stringify(lines))
+    const args = panePlanDocRequest({ ...ref, start: 0 })
+    const requests = engineRequests(ctx, {
+      [args]: {
+        ok: true,
+        text: encodePanePlanDocPage({ digest, total: lines.length, start: 0, lines }),
+      },
+    })
+    selectTabPress(ctx, key)
+    expect(
+      await pollUntil(
+        () => {
+          const held = docs.get(key)
+          return typeof held === "object" && held.digest === digest
+        },
+        { attempts: POLL_ATTEMPTS, intervalMs: POLL_INTERVAL_MS },
+      ),
+    ).toBe(true)
+    expect(docs.get(key)).toEqual({ digest, lines })
+    expect(requests).toEqual([args])
+  } finally {
+    forgetPaneHolder()
   }
 })

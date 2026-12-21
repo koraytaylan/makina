@@ -184,13 +184,7 @@ function openPlanDetailPress($: ModHookContext, plan: string): void {
 /** Focuses a detail tab, or a fixed tab, in answer to a press on its tab. */
 function selectTabPress($: ModHookContext, key: string): void {
   selectPaneTab(key)
-  const state = paneLogState()
-  const selected = state.tabs.find((tab) => paneTabKey(tab) === key)
-  if (selected === undefined) {
-    $.ui.invalidate("ui.render")
-    return
-  }
-  if ("task" in selected || typeof state.docs.get(key) !== "object") {
+  if (paneLogState().tabs.some((tab) => paneTabKey(tab) === key)) {
     refreshDetailsAndRedraw($)
     return
   }

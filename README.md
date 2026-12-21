@@ -1731,6 +1731,9 @@ while its type is offered, which is a turn nothing admitted, kept on record in t
 plugin's diagnostics; its reply is never taken as a report. Gates and independent
 review judge the work either way.
 
+Returning to an open plan tab checks its documents immediately. If they
+haven’t changed, the pane needs only one page request.
+
 A plan row's `start`, `resume` or `stop` button in the dashboard pane's `Plans` tab, and the
 same buttons on a card of its `Now` tab, make the pane
 a control panel for the checkout's plans. A press asks in a dialog first; its confirm
