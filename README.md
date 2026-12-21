@@ -2106,7 +2106,9 @@ open issues oldest first. A GitLab title filter needs the entire listing
 within 10 pages. Narrow a larger listing by label or assignee.
 
 GitHub is asked for the labels, assignee and milestone number when makina
-can resolve it. Its 10 pages include matching open issues and pull
+can resolve it. Makina reuses a milestone number for up to one minute.
+Then it checks the title again and drops the old number if the listing
+no longer includes it. The 10 issue pages include matching open issues and pull
 requests (at most 1,000 entries), oldest first.
 
 When the listing exceeds 10 pages and makina must match a title or could

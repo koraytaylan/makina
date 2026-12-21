@@ -1,4 +1,4 @@
-import { expect, test } from "bun:test"
+import { expect, setSystemTime, test } from "bun:test"
 import { errorMessage } from "../src/errorMessage.ts"
 import {
   PARENT_ISSUE_URL_KEY,
@@ -7,7 +7,8 @@ import {
   STATE_REASON_KEY,
   SUB_ISSUES_SUMMARY_KEY,
 } from "../src/externalKeys.ts"
-import { githubSource } from "../src/sourceGithub.ts"
+import { MAX_SERVICE_PAGES } from "../src/httpClient.ts"
+import { githubSource, MILESTONE_CACHE_TTL_MS } from "../src/sourceGithub.ts"
 import { MAX_ITEM_BODY_CHARACTERS, type WorkItem } from "../src/workSource.ts"
 import { type FakeGithub, withFakeGithub } from "./fakeGithub.ts"
 import { FAST_LIMITS, jsonReply, NOT_FOUND, rejectionOf, withService } from "./httpServer.ts"
@@ -190,6 +191,32 @@ test("withParts and hydrated items share the listed-issue cache so read skips re
     )
     await secondSource.items()
     expect(github.requests.filter((r) => r.path.endsWith("/milestones"))).toHaveLength(1)
+  })
+})
+
+test("a renamed milestone cannot hide work when the new number falls beyond the refresh page cap", async () => {
+  await withGithub(async (github) => {
+    const milestone = "Release"
+    const labels = [LABEL]
+    const old = github.addIssue({ title: "Old", labels, milestone })
+    const source = githubSource(github.connection, { labels, milestone }, LIMITS)
+    expect((await source.items()).map((item) => item.title)).toEqual(["Old"])
+    github.issue(old).milestone = "Previous"
+    for (let i = 0; i < SMALL_PAGE * MAX_SERVICE_PAGES; i += 1) {
+      github.addIssue({ title: "Other", milestone: `Other ${i}` })
+    }
+    github.addIssue({ title: "New", labels, milestone })
+    setSystemTime(Date.now() + MILESTONE_CACHE_TTL_MS)
+    try {
+      expect((await source.items()).map((item) => item.title)).toEqual(["New"])
+      const broad = githubSource(github.connection, { labels: [], milestone }, LIMITS)
+      await expect(broad.items()).rejects.toThrow(
+        `GitHub listed more than ${MAX_SERVICE_PAGES} pages`,
+      )
+      expect(new Set(github.requests.map((request) => request.method))).toEqual(new Set(["GET"]))
+    } finally {
+      setSystemTime()
+    }
   })
 })
 

@@ -14,7 +14,7 @@ import {
   truncatedListing,
 } from "./githubApi.ts"
 import { MAX_GITHUB_LISTING_ITEMS } from "./githubListingCache.ts"
-import { reloadSafeRegistry } from "./hostRegistry.ts"
+import { boundedTtlCache } from "./hostRegistry.ts"
 import { type HttpLimits, MAX_SERVICE_PAGES } from "./httpClient.ts"
 import { HttpRequestError } from "./httpRequestError.ts"
 import { isPlainRecord, isPositiveSafeInteger } from "./record.ts"
@@ -51,24 +51,12 @@ type MilestoneResolution =
 /** TTL for cached GitHub milestone title -> number resolutions across source polls. */
 const MILESTONE_CACHE_TTL_MS = 60_000
 
-interface MilestoneCacheEntry {
-  readonly number: number
-  readonly cachedAt: number
-}
-
-function milestoneCacheFor(connection: GithubConnection): Map<string, MilestoneCacheEntry> {
-  const registry = reloadSafeRegistry<Map<string, Map<string, MilestoneCacheEntry>>>(
-    "githubMilestones",
-    () => new Map(),
-  )
-  const key = `${connection.apiUrl}\0${connection.repository}`
-  let cache = registry.get(key)
-  if (cache === undefined) {
-    cache = new Map()
-    registry.set(key, cache)
-  }
-  return cache
-}
+const MAX_MILESTONE_REPOSITORIES = 64
+const MILESTONE_LISTINGS = boundedTtlCache<ReadonlyMap<string, number>>(
+  "githubMilestoneListings",
+  MAX_MILESTONE_REPOSITORIES,
+  MILESTONE_CACHE_TTL_MS,
+)
 
 /**
  * Resolves a milestone title to its repository number via `GET /milestones?state=all`, caching
@@ -77,26 +65,27 @@ function milestoneCacheFor(connection: GithubConnection): Map<string, MilestoneC
 async function resolveMilestone(
   api: GithubApi,
   title: string,
-  cache: Map<string, MilestoneCacheEntry>,
   signal: AbortSignal | undefined,
 ): Promise<MilestoneResolution> {
-  const now = Date.now()
-  const cached = cache.get(title)
-  if (cached !== undefined && now - cached.cachedAt < MILESTONE_CACHE_TTL_MS) {
-    return { kind: "found", number: cached.number }
+  const cached = api.cacheKey && MILESTONE_LISTINGS.get(api.cacheKey)?.get(title)
+  if (typeof cached === "number") {
+    return { kind: "found", number: cached }
   }
   const subject = "the milestones of the repository"
   const listed = await api.list("/milestones", { state: "all" }, subject, signal)
-  const fetchedAt = Date.now()
+  const numbers = new Map<string, number>()
   for (const entry of listed.items) {
     const record = replyRecord(entry, subject, "a milestone")
     const entryTitle = replyString(record, "title", subject, "a milestone title")
     const number = replyInteger(record, "number", subject, "a milestone number")
-    cache.set(entryTitle, { number, cachedAt: fetchedAt })
+    numbers.set(entryTitle, number)
   }
-  const resolved = cache.get(title)
+  if (api.cacheKey) {
+    MILESTONE_LISTINGS.set(api.cacheKey, numbers)
+  }
+  const resolved = numbers.get(title)
   if (resolved !== undefined) {
-    return { kind: "found", number: resolved.number }
+    return { kind: "found", number: resolved }
   }
   if (listed.truncated) {
     return { kind: "truncated" }
@@ -154,10 +143,7 @@ async function listedSelection(
   api: GithubApi,
   filter: IssueFilter,
   signal: AbortSignal | undefined,
-  {
-    milestones,
-    scan,
-  }: WorkItemsOptions & { readonly milestones: Map<string, MilestoneCacheEntry> },
+  { scan }: WorkItemsOptions,
 ): Promise<readonly RepliedIssue[]> {
   const query: Record<string, string> = {
     state: "open",
@@ -167,7 +153,7 @@ async function listedSelection(
   }
   let milestoneResolution: MilestoneResolution | undefined
   if (filter.milestone !== undefined) {
-    milestoneResolution = await resolveMilestone(api, filter.milestone, milestones, signal)
+    milestoneResolution = await resolveMilestone(api, filter.milestone, signal)
     if (milestoneResolution.kind === "missing") {
       return []
     }
@@ -208,7 +194,6 @@ async function selectedIssues(
   signal: AbortSignal | undefined,
   options: WorkItemsOptions & {
     readonly listedIssues: WeakMap<WorkItem, RepliedIssue>
-    readonly milestones: Map<string, MilestoneCacheEntry>
   },
 ): Promise<readonly WorkItem[]> {
   const { listedIssues } = options
@@ -258,14 +243,12 @@ function githubSource(
   const api = githubApi(connection, limits)
   const filter = queryableFilter(settings, "GitHub")
   const listedIssues = new WeakMap<WorkItem, RepliedIssue>()
-  const milestones = milestoneCacheFor(connection)
   const prepared = new WeakSet<WorkItem>()
   return {
     target: trackerTarget("github", connection.apiUrl, connection.repository),
     scanKey: issueScanKey(filter),
     name: "GitHub",
-    items: (signal, options) =>
-      selectedIssues(api, filter, signal, { ...options, listedIssues, milestones }),
+    items: (signal, options) => selectedIssues(api, filter, signal, { ...options, listedIssues }),
     withParts: async (item, signal) => {
       const issue = listedIssues.get(item) ?? (await namedSelection(api, filter, signal, item.key))
       if (issue === undefined) {
@@ -305,4 +288,4 @@ function githubSource(
   }
 }
 
-export { githubSource }
+export { githubSource, MILESTONE_CACHE_TTL_MS }
