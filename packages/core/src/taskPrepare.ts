@@ -9,7 +9,7 @@ import { pathPresent } from "./fsPath.ts"
 import { gitOk, shortOid } from "./git.ts"
 import { branchExists, branchHead } from "./gitRepository.ts"
 import { statusClean } from "./gitStatus.ts"
-import { commitAll } from "./gitTree.ts"
+import { commitChanges } from "./gitTree.ts"
 import { serializedWorktree } from "./gitWorktree.ts"
 import { restorePlanRecord } from "./planRecord.ts"
 import { collectInstructionFiles } from "./promptsInstructions.ts"
@@ -273,7 +273,7 @@ async function claimTask(context: TaskRunContext): Promise<void> {
     await writeTaskStatus(worktree, plan, task, { status: "in_progress" })
     // A stopped task resumes on a branch that already carries its claim.
     if (!(await statusClean(worktree))) {
-      await commitAll(worktree, `chore: claim task ${task.id}`)
+      await commitChanges(worktree, `chore: claim task ${task.id}`)
     }
     return
   }
@@ -302,7 +302,7 @@ async function claimTask(context: TaskRunContext): Promise<void> {
   await writeTaskStatus(worktree, plan, task, { status: "in_progress" })
   // A failed run whose failure record was never committed already carries the claim.
   if (!(await statusClean(worktree))) {
-    await commitAll(worktree, `chore: retry task ${task.id}`)
+    await commitChanges(worktree, `chore: retry task ${task.id}`)
   }
   await saveCheckpoint(root, context.checkpoint)
   log(`task ${task.id}: retrying with a fresh budget`)

@@ -72,11 +72,11 @@ async function commitTree(
 
 /**
  * Stage all changes ({@link stageAll}) and commit with the message read from standard
- * input, so no scratch file can be left behind; return the new HEAD OID. No hook
+ * input, so no scratch file can be left behind. No hook
  * runs, so the commit holds exactly the tree that was staged, and Git is started
  * inside no repository checked out in `cwd`: its commit is recorded as Git records it.
  */
-async function commitAll(cwd: string, message: string): Promise<string> {
+async function commitChanges(cwd: string, message: string): Promise<void> {
   await stageAll(cwd)
   let commitMessage = `${message}\n`
   if (message.endsWith("\n")) {
@@ -85,6 +85,11 @@ async function commitAll(cwd: string, message: string): Promise<string> {
   await gitOk(cwd, ["commit", "-F", "-"], {
     input: commitMessage,
   })
+}
+
+/** Commit the staged checkout and resolve its new tip for callers that need it. */
+async function commitAll(cwd: string, message: string): Promise<string> {
+  await commitChanges(cwd, message)
   return revParse(cwd, "HEAD")
 }
 
@@ -146,6 +151,7 @@ async function showIfPresent(cwd: string, rev: string, path: string): Promise<st
 export type { TreeEntry }
 export {
   commitAll,
+  commitChanges,
   commitTree,
   mergeTree,
   NO_MERGE_BASE_EXIT_CODE,

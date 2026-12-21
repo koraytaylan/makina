@@ -2,7 +2,7 @@ import { executionPath } from "./executionFields.ts"
 import { git, gitOk } from "./git.ts"
 import { diffOmittingLockfiles, isLockfile } from "./gitMerge.ts"
 import { exitFailure } from "./gitProcess.ts"
-import { branchHead, revParse } from "./gitRepository.ts"
+import { BRANCH_REF_PREFIX, branchHead, OBJECT_ID_PATTERN, revParse } from "./gitRepository.ts"
 import { statusClean } from "./gitStatus.ts"
 import { commitAll, commitTree, mergeTree, NO_MERGE_BASE_EXIT_CODE } from "./gitTree.ts"
 import { inPathTree, PLAN_RECORDS_ROOT } from "./planPaths.ts"
@@ -67,6 +67,31 @@ function omittedReviewPath(path: string, planPath: string): boolean {
   return inPathTree(path, planPath) || isLockfile(path)
 }
 
+/** Pin both tips together. Separate reads retain each lookup's own diagnostic on failure. */
+async function reviewTips(worktree: string, branch: string, revision = "HEAD") {
+  const ref = `${BRANCH_REF_PREFIX}${branch}`
+  const result = await git(worktree, [
+    "rev-parse",
+    "--revs-only",
+    "--end-of-options",
+    `${revision}^{commit}`,
+    `${ref}^{commit}`,
+  ])
+  const [head = "", integration = "", ...rest] = result.stdout.trim().split("\n")
+  if (
+    result.code === 0 &&
+    rest.length === 0 &&
+    OBJECT_ID_PATTERN.test(head) &&
+    OBJECT_ID_PATTERN.test(integration)
+  ) {
+    return { head, integration }
+  }
+  return {
+    head: await revParse(worktree, revision),
+    integration: await branchHead(worktree, branch),
+  }
+}
+
 /**
  * Raised when the best common ancestors of a review cannot be combined into one
  * baseline without a conflict outside the plan record, so no review diff exists.
@@ -87,9 +112,8 @@ export async function reviewBaseline(
   if (!(executionPath(planPath) && planPath.startsWith(`${PLAN_RECORDS_ROOT}/`))) {
     throw new Error("Review requires a safe published plan record path")
   }
-  const head = await revParse(worktree, input.head ?? "HEAD")
-  const integration = await branchHead(worktree, planBranch)
-  const bases = await mergeBases(worktree, integration, head)
+  const { head, integration } = await reviewTips(worktree, planBranch, input.head)
+  const bases = (head === integration && [head]) || (await mergeBases(worktree, integration, head))
   const [firstBase] = bases
   if (firstBase === undefined) {
     throw new Error("Review has no merge base")

@@ -14,7 +14,7 @@ import {
   planRecordIntegrityIssues,
   restorePlanRecord,
 } from "./planRecord.ts"
-import { progressDocument, taskPacketDocument } from "./planRecordDocuments.ts"
+import { taskPacketDocument } from "./planRecordDocuments.ts"
 import { repairedPlanDocument } from "./planRecordRepair.ts"
 import { normalizeTaskStatus, packetFilenameId } from "./planStatus.ts"
 import { forEachSequentially } from "./sequential.ts"
@@ -41,55 +41,31 @@ async function inspectRunPlanRecord(
 ): Promise<{ changes: string[]; documents: RepairDocument[] }> {
   const head = await revParse(worktree, "HEAD")
   const approved = approvedPlanRef(checkpoint)
-  const files = await planRecordEntries(worktree, approved, plan.relPath)
-  if (files.size === 0) {
-    throw new Error(`approved plan record is unavailable: ${plan.relPath}`)
-  }
-  let currentFiles = files
-  if (head !== approved) {
-    currentFiles = await planRecordEntries(worktree, head, plan.relPath)
-  }
   const documents: RepairDocument[] = []
-  const done = new Set(
-    Object.entries(checkpoint.tasks)
-      .filter(([, task]) => task.stage === "done")
-      .map(([id]) => id),
-  )
-  await forEachSequentially(files, async ([path, entry]) => {
-    if (!progressDocument(path, plan.relPath)) {
-      return
-    }
-    const current = currentFiles.get(path)
-    let id: string | undefined
-    if (taskPacketDocument(path, plan.relPath)) {
-      id = packetFilenameId(basename(path))
-    } else {
-      id = undefined
-    }
-    const recover = id !== undefined && done.has(id)
-    if (entry.oid === current?.oid && !recover) {
-      return
-    }
-    const approvedText = await gitOk(worktree, ["show", `${approved}:${path}`])
-    let choice: string | undefined
-    if (current) {
-      choice = await gitOk(worktree, ["show", `${head}:${path}`])
-    } else {
-      choice = undefined
-    }
-    const text = await recoveredTaskProgress({
-      worktree,
-      path,
-      planRelPath: plan.relPath,
-      approved: approvedText,
-      text: repairedPlanDocument(path, approvedText, choice, plan.relPath),
-      checkpoint,
-      head,
-    })
-    const working = await readRecordText(join(worktree, path))
-    documents.push({ path, text, changed: text !== working })
+  const changes = await planRecordIntegrityIssues(worktree, plan.relPath, approved, {
+    head,
+    needsUnchanged(path) {
+      const id = packetFilenameId(basename(path))
+      return (
+        id !== undefined &&
+        taskPacketDocument(path, plan.relPath) &&
+        checkpoint.tasks[id]?.stage === "done"
+      )
+    },
+    async inspect(path, approvedText, current) {
+      const text = await recoveredTaskProgress({
+        worktree,
+        path,
+        planRelPath: plan.relPath,
+        approved: approvedText,
+        text: repairedPlanDocument(path, approvedText, current, plan.relPath),
+        checkpoint,
+        head,
+      })
+      const working = await readRecordText(join(worktree, path))
+      documents.push({ path, text, changed: text !== working })
+    },
   })
-  const changes = await planRecordIntegrityIssues(worktree, plan.relPath, approved, head)
   changes.push(...documents.filter((doc) => doc.changed).map((doc) => doc.path))
   if (await planRecordsDirty(worktree, plan.relPath)) {
     changes.push("uncommitted plan-record edits")

@@ -84,10 +84,17 @@ async function planRecordIntegrityIssues(
   repo: string,
   planRelPath: string,
   approvedRef: string,
-  currentRef: string,
+  target: string | ProgressInspection,
 ): Promise<string[]> {
-  const changes = await planRecordChanges(repo, planRelPath, approvedRef, currentRef)
+  const changes = await planRecordChanges(repo, planRelPath, approvedRef, target)
   return changes.map(({ path, issue }) => `${path}: ${issue}`)
+}
+
+/** Repair needs changed progress documents and the original packets of completed tasks. */
+interface ProgressInspection {
+  head: string
+  needsUnchanged: (path: string) => boolean
+  inspect: (path: string, approved: string, current: string | undefined) => Promise<void>
 }
 
 /** One plan-record path that changed between two revisions, and how. */
@@ -110,8 +117,16 @@ async function planRecordChanges(
   repo: string,
   planRelPath: string,
   approvedRef: string,
-  currentRef: string,
+  target: string | ProgressInspection,
 ): Promise<PlanRecordChange[]> {
+  let currentRef: string
+  let repair: ProgressInspection | undefined
+  if (typeof target === "string") {
+    currentRef = target
+  } else {
+    repair = target
+    currentRef = target.head
+  }
   // The same revision lists the same record, so it is read once.
   const approvedRead = planRecordEntries(repo, approvedRef, planRelPath)
   let currentRead = approvedRead
@@ -119,6 +134,9 @@ async function planRecordChanges(
     currentRead = planRecordEntries(repo, currentRef, planRelPath)
   }
   const [approved, current] = await Promise.all([approvedRead, currentRead])
+  if (repair && approved.size === 0) {
+    throw new Error(`approved plan record is unavailable: ${planRelPath}`)
+  }
   const issues: PlanRecordChange[] = []
   for (const path of approved.keys()) {
     if (!current.has(path)) {
@@ -134,34 +152,68 @@ async function planRecordChanges(
   // progress documents are read serially so large plans cannot exhaust process slots.
   await forEachSequentially(approved, async ([path, before]) => {
     const after = current.get(path)
-    if (!after) {
-      return
-    }
-    if (before.mode !== after.mode) {
+    const changed = before.oid !== after?.oid
+    const progress = progressDocument(path, planRelPath)
+    const modeChanged = after && !sameMode(before, after)
+    if (modeChanged) {
       issues.push({ path, issue: "changed plan record file mode" })
-      return
-    }
-    if (before.oid === after.oid) {
-      return
-    }
-    if (!progressDocument(path, planRelPath)) {
+    } else if (after && changed && !progress) {
       issues.push({ path, issue: BEYOND_STATUS_FIELDS })
+    }
+    if (!(progress && (changed || repair?.needsUnchanged(path)))) {
       return
     }
-    const approvedText = await gitOk(repo, ["show", `${approvedRef}:${path}`])
-    const currentText = await gitOk(repo, ["show", `${currentRef}:${path}`])
-    const kind = documentKind(path, planRelPath)
-    let preserved: boolean
-    if (kind === "status") {
-      preserved = statusRecordPreserved(approvedText, currentText)
-    } else {
-      preserved = maskPlanDocument(kind, approvedText) === maskPlanDocument(kind, currentText)
+    if (!(repair || sameMode(before, after))) {
+      return
     }
-    if (!preserved) {
+    const comparison = { repo, planRelPath, approvedRef, currentRef, repair }
+    if (!(await progressPreserved(comparison, path, before, after))) {
       issues.push({ path, issue: BEYOND_STATUS_FIELDS })
     }
   })
   return issues
+}
+
+function sameMode(before: PlanRecordEntry, after?: PlanRecordEntry): boolean {
+  return before.mode === after?.mode
+}
+
+/** Inspection and integrity checks consume the same pair of committed documents. */
+async function progressPreserved(
+  {
+    repo,
+    planRelPath,
+    approvedRef,
+    currentRef,
+    repair,
+  }: {
+    repo: string
+    planRelPath: string
+    approvedRef: string
+    currentRef: string
+    repair?: ProgressInspection
+  },
+  path: string,
+  before: PlanRecordEntry,
+  after: PlanRecordEntry | undefined,
+): Promise<boolean> {
+  const approved = await gitOk(repo, ["show", `${approvedRef}:${path}`])
+  let current: string | undefined
+  if (before.oid === after?.oid) {
+    current = approved
+  } else if (after) {
+    current = await gitOk(repo, ["show", `${currentRef}:${path}`])
+  }
+  await repair?.inspect(path, approved, current)
+  // A deletion or mode change already has its own issue.
+  if (!after || before.mode !== after.mode || current === undefined || before.oid === after.oid) {
+    return true
+  }
+  const kind = documentKind(path, planRelPath)
+  if (kind === "status") {
+    return statusRecordPreserved(approved, current)
+  }
+  return maskPlanDocument(kind, approved) === maskPlanDocument(kind, current)
 }
 
 const BEYOND_STATUS_FIELDS = "changed beyond the factory's status fields"

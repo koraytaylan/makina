@@ -12,7 +12,7 @@ import { git, gitOk, shortOid } from "./git.ts"
 import { type MergeResult, mergeBranch } from "./gitMerge.ts"
 import { branchHead, resolveRevision, revParse } from "./gitRepository.ts"
 import { statusClean } from "./gitStatus.ts"
-import { commitAll } from "./gitTree.ts"
+import { commitChanges } from "./gitTree.ts"
 import { type CleanupStep, runCleanupSteps, serializedWorktree } from "./gitWorktree.ts"
 import { hostConfigurationRule, hostConfigurationSince } from "./hostConfigurationChanges.ts"
 import { ignoreRejection, noop } from "./noop.ts"
@@ -297,7 +297,7 @@ async function finishTaskLanding(
   const { integrationWorktree } = checkpoint
   const tstate = checkpoint.tasks[task.id]
   await writeTaskStatus(integrationWorktree, plan, task, landedTaskUpdates(taskOid))
-  await commitAll(integrationWorktree, `chore: record landing of ${task.id}`)
+  await commitChanges(integrationWorktree, `chore: record landing of ${task.id}`)
   tstate.stage = "done"
   tstate.finishedAt = Date.now()
   tstate.landingOid = taskOid

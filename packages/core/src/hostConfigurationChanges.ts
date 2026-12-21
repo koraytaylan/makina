@@ -12,7 +12,7 @@ import { refusalOf } from "./errorMessage.ts"
 import { excerpt } from "./excerpt.ts"
 import { git, shortOid } from "./git.ts"
 import { exitFailure } from "./gitProcess.ts"
-import { revParse } from "./gitRepository.ts"
+import { OBJECT_ID_PATTERN, revParse } from "./gitRepository.ts"
 import { diffNameOnly, uncommittedPaths } from "./gitStatus.ts"
 import { NO_MERGE_BASE_EXIT_CODE } from "./gitTree.ts"
 import { hostConfigurationName } from "./hostConfigurationPaths.ts"
@@ -88,7 +88,9 @@ function taskScopeRefusal(
  * brings cannot be told.
  */
 async function singleMergeBase(checkout: string, base: string, head: string): Promise<string> {
-  const [baseOid, headOid] = await Promise.all([revParse(checkout, base), revParse(checkout, head)])
+  // merge-base itself verifies the pinned commits. Only symbolic names need resolving.
+  const baseOid = (OBJECT_ID_PATTERN.test(base) && base) || (await revParse(checkout, base))
+  const headOid = (OBJECT_ID_PATTERN.test(head) && head) || (await revParse(checkout, head))
   const args = ["merge-base", "--all", baseOid, headOid]
   const result = await git(checkout, args)
   const bases = result.stdout.split("\n").filter(Boolean)

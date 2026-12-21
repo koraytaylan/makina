@@ -1,4 +1,4 @@
-/** Run explicitly with bun test ./packages/opencode/test/factory.bench.ts. */
+/** Keep the real two-task lifecycle within its operation budgets on both CI platforms. */
 import { expect, spyOn, test } from "bun:test"
 import { mkdir, writeFile } from "node:fs/promises"
 import { join } from "node:path"
@@ -21,6 +21,8 @@ import { ACCEPT, DEVELOP } from "./factoryE2eScripts.ts"
 
 registerFactoryE2eHooks()
 
+const MAX_GIT_OPERATIONS = 260
+const MAX_CHECKOUT_SCANS = 16
 const TRACKED_FIXTURE_FILES = 2000
 const FILE_BYTES = 1024
 const SEED_CONCURRENCY = 16
@@ -161,9 +163,11 @@ test(
     const summary = summarize(events)
     expect(summary.runTimings).toBe(1)
     expect(summary.checkoutScans.count).toBeGreaterThan(0)
+    expect(summary.checkoutScans.count).toBeLessThanOrEqual(MAX_CHECKOUT_SCANS)
     expect(summary.gateCommands.count).toBeGreaterThan(0)
     expect(summary.gatesPassed).toBe(summary.gateCommands.count)
     expect(summary.gitCommands.count).toBeGreaterThan(0)
+    expect(summary.gitCommands.count).toBeLessThanOrEqual(MAX_GIT_OPERATIONS)
     process.stdout.write(
       `${JSON.stringify({
         trackedFixtureFiles: TRACKED_FIXTURE_FILES,

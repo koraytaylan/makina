@@ -9,7 +9,7 @@ import { migrateLocalSettings } from "./factoryLocalSettings.ts"
 import { assertLandedTree, mergePlan } from "./factoryMerge.ts"
 import type { FactoryDeps, FactoryExecutionState, IntegrationAcceptance } from "./factoryTypes.ts"
 import { gitOk, shortOid } from "./git.ts"
-import { branchHead, currentBranch, revParse } from "./gitRepository.ts"
+import { branchHead, currentBranch, headAndBranch, revParse } from "./gitRepository.ts"
 import {
   type CleanupStep,
   removeRegisteredWorktree,
@@ -68,13 +68,14 @@ const LANDING_BASE_PRESERVED = "preserving user work and the unlanded plan branc
  */
 async function assertLandingBase(deps: FactoryDeps, checkpoint: Checkpoint): Promise<void> {
   const { root, config } = deps
-  const branch = await currentBranch(root)
+  const checkout = await headAndBranch(root)
+  const branch = checkout?.branch ?? (await currentBranch(root))
   if (branch !== config.baseBranch) {
     throw new Error(
       `refused: base checkout ${root} is on ${branchLabel(branch)}, not ${config.baseBranch}; ${LANDING_BASE_PRESERVED}`,
     )
   }
-  const head = await revParse(root, "HEAD")
+  const head = checkout?.head ?? (await revParse(root, "HEAD"))
   if (head !== checkpoint.base) {
     throw new Error(
       `refused: ${config.baseBranch} moved from the run's base ${shortOid(checkpoint.base)} to ${shortOid(head)} during implementation; ${LANDING_BASE_PRESERVED}`,

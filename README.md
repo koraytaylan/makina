@@ -2621,8 +2621,10 @@ Makina collects untracked paths in the same Git status call, so an existing
 proof for a checkout with untracked directories may need one fresh run.
 Declare `inputs` only when they cover every input that can affect the check.
 To measure a two-task run from admission through landing, run
-`bun test ./packages/opencode/test/factory.bench.ts` at the repository root.
-It uses scripted roles and 2,000 extra tracked files. Compare the time in each
+`bun test ./packages/opencode/test/factory.bench.test.ts` at the repository root.
+It uses scripted roles and 2,000 extra tracked files. CI allows up to 260 Git
+calls and 16 checkout scans. Elapsed time is reported for comparison.
+Compare the time in each
 stage with the checkout scans and gate commands recorded during the run.
 `gitCommandsByName` counts Git calls by subcommand so you can track repeated
 queries separately from changes in command duration.

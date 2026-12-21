@@ -10,6 +10,7 @@ import {
   branchHead,
   currentBranch,
   gitCommonDir,
+  headAndBranch,
   isAncestor,
   repositoryRoot,
   revParse,
@@ -94,7 +95,11 @@ async function assertBaselineCheckout(
   head: string,
   when: string,
 ): Promise<void> {
-  if ((await currentBranch(root)) !== branch || (await revParse(root, "HEAD")) !== head) {
+  const checkout = await headAndBranch(root)
+  if (
+    (checkout?.branch ?? (await currentBranch(root))) !== branch ||
+    (checkout?.head ?? (await revParse(root, "HEAD"))) !== head
+  ) {
     throw new Error(`Execution baseline checkout changed ${when}`)
   }
   const records = await planRecordsRefusal(root)

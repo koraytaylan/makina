@@ -5,7 +5,7 @@ import { writeTaskStatus } from "./factoryContext.ts"
 import { blockingFindings } from "./factoryFindings.ts"
 import type { TaskRunContext } from "./factoryTypes.ts"
 import { statusClean } from "./gitStatus.ts"
-import { commitAll } from "./gitTree.ts"
+import { commitChanges } from "./gitTree.ts"
 import { approvedPlanRef, restorePlanRecord } from "./planRecord.ts"
 import {
   type ChangedLines,
@@ -275,7 +275,7 @@ async function commitReviewSnapshot(context: TaskRunContext): Promise<void> {
     `Task ${task.id}: committing its changes for review.`,
     { stage: "review" },
   )
-  await commitAll(worktree, `chore: submit task ${task.id} for review`)
+  await commitChanges(worktree, `chore: submit task ${task.id} for review`)
 }
 
 /**
