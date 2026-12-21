@@ -12,6 +12,7 @@ import {
   MAX_PAYLOAD_BYTES,
 } from "../src/bridgeProtocol.ts"
 import { ATTACH_ATTEMPTS } from "../src/modAttach.ts"
+import { paneHolder } from "../src/modPaneRead.ts"
 import { ENGINE_ADDRESS_REGISTRY_NAME } from "../src/modSupport.ts"
 import { ENGINE_TEST_ENDPOINT } from "./claudeFakeEngine.ts"
 import { BRIDGE_TEST_TOKEN, EFFECT, NOTICE } from "./claudeMcpHarness.ts"
@@ -92,6 +93,20 @@ test("a stream that never comes up is attached ATTACH_ATTEMPTS times with doubli
   expect(await until(() => !t.attachment.running)).toBe(true)
   expect(t.attaches).toHaveLength(ATTACH_ATTEMPTS + ATTACH_ATTEMPTS)
   expect(t.h.logs).toEqual([lost, lost])
+})
+
+test("the pane says the engine is lost and how to reconnect, in place of the view it drew last", async () => {
+  const t = attachHarness({
+    attach: { silent: true, onAttach: (attach) => attach.end(FAILED_EXIT) },
+  })
+  paneHolder().state = undefined
+  t.attach()
+  expect(await until(() => !t.attachment.running)).toBe(true)
+  expect(paneHolder().state).toBe(
+    "makina: lost the connection to the engine (the engine server closed the connection). Run a makina command to reconnect; if that fails, reconnect the makina server with /mcp.",
+  )
+  expect(t.h.invalidations()).toBeGreaterThan(0)
+  paneHolder().state = undefined
 })
 
 test("a stream a newer attach took the place of is not attached again, and nothing is said", async () => {

@@ -14,6 +14,7 @@ import { intakeDirectory, stepQueue } from "./intakeRecord.ts"
 import type { IntakeRecord, IntakeRetry, IntakeSourceKind } from "./intakeRecordShape.ts"
 import { retakeAuthored, retakeInterrupted } from "./intakeRetake.ts"
 import { intakeScan } from "./intakeScan.ts"
+import { shownIntake } from "./intakeShown.ts"
 import { deferItem, takeItem } from "./intakeTake.ts"
 import type { IntakeInputs, IntakeStep } from "./intakeTypes.ts"
 import { PLAN_DOCUMENT_READ_LIMIT } from "./planPaths.ts"
@@ -132,6 +133,39 @@ async function nextItem(
   return found
 }
 
+/** Take an item in flight further: read it again after an interrupted reading, else approve its plan. */
+async function continueRecord(context: IntakeContext, record: IntakeRecord): Promise<IntakeStep> {
+  const item = recordItem(record)
+  if (record.state === "planning") {
+    return await shownIntake(context, takingStep(item), () => retakeInterrupted(context, record))
+  }
+  let running = "Checking the approval"
+  if (context.automatic) {
+    running = "Approving the plan"
+  }
+  return await shownIntake(
+    context,
+    {
+      item,
+      running,
+      note: "Its planning branch is ready.",
+      stage: "approve",
+      ...(record.branch !== undefined && { branch: record.branch }),
+    },
+    async () => (await retakeAuthored(context, record)) ?? (await continueReady(context, record)),
+  )
+}
+
+/** How the view names the taking of `item`. */
+function takingStep(item: { key: string; title: string }) {
+  return {
+    item,
+    running: "Taking the item",
+    note: "Claiming it on the tracker, reading it and recording what it needs.",
+    stage: "read" as const,
+  }
+}
+
 async function continueOrTake(
   context: IntakeContext,
   queue: IntakeQueue,
@@ -145,10 +179,7 @@ async function continueOrTake(
       if (wait !== undefined) {
         return wait
       }
-      if (record.state === "planning") {
-        return await retakeInterrupted(context, record)
-      }
-      return (await retakeAuthored(context, record)) ?? (await continueReady(context, record))
+      return await continueRecord(context, record)
     })
     if (result?.kind === "deferred") {
       noteDeferred(context, result.item, result.retry)
@@ -180,7 +211,9 @@ async function continueOrTake(
   const next = await nextItem(context, items, queue)
   context.signal.throwIfAborted()
   if (next !== undefined) {
-    return await takeItem(context, next.prepared, next.previous)
+    return await shownIntake(context, takingStep(next.prepared.item), () =>
+      takeItem(context, next.prepared, next.previous),
+    )
   }
   // Only advance after checking every candidate, so taking one never skips its neighbours.
   await cursor?.save()
@@ -188,6 +221,20 @@ async function continueOrTake(
     return { kind: "scanning", page: cursor.scan.nextPage }
   }
   return pending
+}
+
+/** Close a finished item, with the close on the view. */
+function shownClose(context: IntakeContext, record: IntakeRecord): Promise<IntakeStep> {
+  return shownIntake(
+    context,
+    {
+      item: recordItem(record),
+      running: "Closing the item",
+      note: "Its plans are complete: recording that on the tracker.",
+      stage: "closed",
+    },
+    () => closeItem(context, record),
+  )
 }
 
 /** A refused close never takes another item's turn. Only an explicit retry skips the delay. */
@@ -203,7 +250,7 @@ async function step(context: IntakeContext): Promise<IntakeStep> {
   }
   const due = retry === undefined || retry.at <= Date.now() || order === "now"
   if (finished !== undefined && due && (retry === undefined || order !== "last")) {
-    return await closeItem(context, finished)
+    return await shownClose(context, finished)
   }
   const waiting = finished ?? approved[0]
   const work = await continueOrTake(context, queue, waiting)
@@ -211,7 +258,7 @@ async function step(context: IntakeContext): Promise<IntakeStep> {
     return work
   }
   if (finished !== undefined && due) {
-    return await closeItem(context, finished)
+    return await shownClose(context, finished)
   }
   return work ?? waitingStep(context, waiting, retry)
 }

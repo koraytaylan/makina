@@ -157,7 +157,11 @@ async function role(
   options: PlanningRole,
 ): Promise<string> {
   const row = run.card?.role(options.title)
-  const report = roleReport(state, parent, options.title)
+  const chat = roleReport(state, parent, options.title)
+  const report = (text: string): void => {
+    run.card?.note(`${options.title}: ${text}`)
+    chat(text)
+  }
   try {
     return await repeatSequentially(async (attempt) => {
       run.controller.signal.throwIfAborted()

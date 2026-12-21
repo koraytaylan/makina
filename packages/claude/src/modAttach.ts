@@ -28,6 +28,7 @@ import {
 } from "./modAttachScheduler.ts"
 import { scheduleRedraw } from "./modDelivery.ts"
 import { postFirstFacts } from "./modFacts.ts"
+import { markEngineLost } from "./modPaneRead.ts"
 import type { ModProcessResult } from "./modServiceTypes.js"
 import {
   engineAccess,
@@ -197,6 +198,8 @@ async function stayAttached($: ModHookContext, signal: AbortSignal): Promise<voi
       failures = 0
     }
     if (failures === ATTACH_ATTEMPTS) {
+      markEngineLost(ended.cause)
+      $.ui.invalidate("ui.render")
       logTranscript(
         $,
         `lost the connection to the ${PRODUCT_NAME} engine: ${ended.cause}; the next ${PRODUCT_NAME} command reconnects`,

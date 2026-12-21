@@ -92,7 +92,21 @@ interface TaskAgentEvent {
  * listener tells them apart by `"agent" in event`, which the compiler requires before it reads a
  * stage.
  */
-type TaskCardEvent = TaskStageEvent | TaskAgentEvent
+/**
+ * What happened to a role's turn without changing its card's stage: a recovery step, a wait for the
+ * provider, or how long the turn has run. It adds one line to the card's log.
+ */
+interface TaskNoticeEvent {
+  /** The checkout the run belongs to. */
+  root: string
+  plan: string
+  /** The card, as a stage report names it. */
+  task: string
+  notice: string
+  at: number
+}
+
+type TaskCardEvent = TaskStageEvent | TaskAgentEvent | TaskNoticeEvent
 
 /** Task-level success or failure returned to the scheduler with a reportable explanation. */
 interface TaskOutcome {
@@ -215,6 +229,7 @@ export type {
   TaskAgentEvent,
   TaskCardEvent,
   TaskLandingOptions,
+  TaskNoticeEvent,
   TaskOutcome,
   TaskPoolContext,
   TaskPoolState,

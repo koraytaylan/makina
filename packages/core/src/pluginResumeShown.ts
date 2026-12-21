@@ -15,6 +15,8 @@ import type { Log } from "./pluginContract.ts"
 interface ShownResume {
   /** Aborted once a person stopped this resume. */
   readonly stopped: AbortSignal
+  /** Say what the resume waits for now. */
+  readonly waiting: (note: string) => void
   /** Keep why makina did not resume the run; the last cause given is the one shown. */
   readonly gaveUp: (cause: string) => void
   /** Take it off the view, leaving why makina gave up on it when it did. */
@@ -30,6 +32,7 @@ function shownResume(operation: Operation, slug: string): ShownResume {
   let cause: string | undefined
   return {
     stopped: operation.stopped,
+    waiting: (note) => operation.doing({ note }),
     gaveUp: (given) => {
       cause = given
     },

@@ -30,7 +30,7 @@ import { sessionCheckoutRoot } from "./sessions.ts"
 import { sourceSelection } from "./sourceSelection.ts"
 import type { FactoryConfig } from "./types.ts"
 import { beginWatch, type WatchWorkflows, watchPorts } from "./watch.ts"
-import { WATCH_NAME } from "./watchSession.ts"
+import { WATCH_NAME } from "./watchNames.ts"
 import { watchStatusText } from "./watchStatus.ts"
 
 /** What one `/makina-watch` asks for. */

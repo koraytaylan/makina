@@ -4,8 +4,6 @@
  * the provider halts a run, the plugin unloads, or it fails outside a step. An unload keeps the
  * record that the watch is on, so the next load resumes the watch; every other end removes it.
  */
-import { IMPLEMENT_COMMAND_NAME, WATCH_COMMAND_TEXT } from "./commandText.ts"
-import { countOf } from "./countText.ts"
 import { errorMessage } from "./errorMessage.ts"
 import { intakeStep } from "./intake.ts"
 import { journalFailure } from "./journal.ts"
@@ -27,14 +25,22 @@ import { workSourceOf } from "./services.ts"
 import type { FactoryConfig } from "./types.ts"
 import { removeWatchActivity } from "./watchActivityRecord.ts"
 import { linkedRequestLook } from "./watchLinked.ts"
-import { watchStep } from "./watchPass.ts"
+import { runName } from "./watchNames.ts"
+import {
+  clearWatchEnds,
+  endNotice,
+  endOutcome,
+  keepWatchEnd,
+  type WatchEnd,
+} from "./watchOutcome.ts"
+import { type RequestWait, watchStep } from "./watchPass.ts"
 import {
   doingNow,
   noteActivity,
   type PassStep,
-  runName,
   sayOnce,
   WAIT_SUBJECT,
+  type WatchActivity,
   type WatchHost,
   type WatchPorts,
   type WatchSession,
@@ -43,17 +49,6 @@ import {
 
 /** Milliseconds in one second of `[watch] poll_seconds`. */
 const MILLISECONDS_PER_SECOND = 1000
-
-/**
- * How a watch ended: a person stopped it, the plugin unloaded, the provider halted `slug`, or it
- * failed on `cause` outside a step, where no wait could take the failure.
- */
-type WatchEnd =
-  | { readonly kind: "stopped" }
-  | { readonly kind: "ended"; readonly notice: string }
-  | { readonly kind: "unloaded" }
-  | { readonly kind: "halted"; readonly slug: string }
-  | { readonly kind: "failed"; readonly cause: string }
 
 /** The workflows a watch drives: runs, and the reading of an item that intake starts. */
 type WatchWorkflows = ImplementDependencies & Pick<PluginWorkflows, "planning">
@@ -92,6 +87,18 @@ function registerWatch(
   return startWatchControl(start.root, lifetime.signal, options)
 }
 
+/** What a watch does before its first pass. */
+function startingActivity(start: WatchStart): WatchActivity {
+  return {
+    sessionId: start.sessionId,
+    startedAt: start.startedAt,
+    now: "starting",
+    busy: true,
+    since: Date.now(),
+    ...(start.item !== undefined && { item: start.item }),
+  }
+}
+
 /**
  * Register the watch of `start.root`'s repository, record that it is on, and run it detached for
  * the plugin's lifetime, reporting to `start.sessionId`. A resume whose saved record is no longer
@@ -119,12 +126,8 @@ async function beginWatch(
     await control.dispose()
     throw error
   }
-  const activity = {
-    sessionId: start.sessionId,
-    startedAt: start.startedAt,
-    now: "starting",
-    ...(start.item !== undefined && { item: start.item }),
-  }
+  const activity = startingActivity(start)
+  await clearWatchEnds(start.root, log)
   watchActivities().set(start.root, activity)
   noteActivity({ root: start.root, activity, log })
   const history = Object.entries(start.history ?? {})
@@ -190,7 +193,11 @@ async function waitPoll(
   const keyed = ("keyed" in step && step.keyed) || reason
   const seconds = watch.config.watchPollSeconds
   // Keep the wait reason in the final report even if the clock fails.
+  if (watch.activity.now !== reason) {
+    watch.activity.since = undefined
+  }
   watch.activity.now = reason
+  watch.activity.busy = undefined
   watch.activity.nextLookAt = undefined
   watch.activity.keyedNow = { said: reason, keyed }
   const delay = watch.ports.pollMs(watch.config)
@@ -207,6 +214,24 @@ async function waitPoll(
   await abortableDelay(Math.min(delay, Math.max(0, lookAt - Date.now())), watch.control.signal)
 }
 
+/**
+ * Keep what a pass could not do, for the view, until a later pass does without a failure: a check of
+ * a request that failed, or a wait that names one.
+ */
+function noteTrouble(activity: WatchActivity, step: PassStep | RequestWait): void {
+  activity.trouble = undefined
+  activity.retryAt = undefined
+  if ("retryAt" in step) {
+    activity.trouble = step.reason
+    if (step.named) {
+      activity.retryAt = step.retryAt
+    }
+  } else if (step.kind === "wait" && step.trouble) {
+    activity.trouble = step.detail ?? step.reason
+    activity.retryAt = step.intakeAt
+  }
+}
+
 /** One pass: its step, then the wait a step that found nothing to do or failed asks for. */
 async function watchPass(watch: WatchSession): Promise<WatchEnd | typeof REPEAT> {
   const ended = endNow(watch)
@@ -218,6 +243,7 @@ async function watchPass(watch: WatchSession): Promise<WatchEnd | typeof REPEAT>
   if (step.kind === "halted" || step.kind === "ended") {
     return step
   }
+  noteTrouble(watch.activity, step)
   if ("retryAt" in step) {
     const delay = Math.min(watch.ports.pollMs(watch.config), Math.max(0, step.retryAt - Date.now()))
     watch.said.delete(WAIT_SUBJECT)
@@ -272,6 +298,10 @@ async function finishWatch(watch: WatchSession, end: WatchEnd): Promise<void> {
       log(`${watch.name} could not remove its record: ${errorMessage(error)}`),
     )
   }
+  const outcome = endOutcome(watch, end)
+  if (outcome !== undefined) {
+    await keepWatchEnd(root, watch.item, outcome, log)
+  }
   await watch.control.dispose()
   await watch.leftNotices.close()
   await watch.notify
@@ -279,34 +309,6 @@ async function finishWatch(watch: WatchSession, end: WatchEnd): Promise<void> {
     .catch((error: unknown) =>
       log(`${watch.name} could not report its end: ${errorMessage(error)}`),
     )
-}
-
-/** The command that starts a run again: `/makina-watch`, or `/makina-implement <item>` for a run scoped to one item. */
-function restartCommand(watch: WatchSession): string {
-  if (watch.item !== undefined) {
-    return `/${IMPLEMENT_COMMAND_NAME} ${watch.item}`
-  }
-  return `/${WATCH_COMMAND_TEXT.name}`
-}
-
-/** The one notice a watch ends with, naming what it was doing. */
-function endNotice(watch: WatchSession, end: WatchEnd): string {
-  const doing = watch.activity.now
-  const attempted = countOf(watch.attempted.size, "plan")
-  const { name } = watch
-  if (end.kind === "ended") {
-    return end.notice
-  }
-  if (end.kind === "stopped") {
-    return `${name} stopped after ${attempted} attempted; it will not resume. When stopped: ${doing}. ${restartCommand(watch)} starts it again.`
-  }
-  if (end.kind === "unloaded") {
-    return `${name} was interrupted by a host plugin reload; the next load resumes it in this conversation. When interrupted: ${doing}.`
-  }
-  if (end.kind === "failed") {
-    return `${name} ended on an unexpected failure: ${end.cause}. It is off; ${restartCommand(watch)} starts it again. When it failed: ${doing}.`
-  }
-  return `${name} ended: the provider rejected the automatic repair of ${end.slug} permanently (for example an exhausted credit balance), so every other plan would fail the same way. Resolve the provider problem, then run ${restartCommand(watch)} or /${IMPLEMENT_COMMAND_NAME} again.`
 }
 
 export type { WatchWorkflows }

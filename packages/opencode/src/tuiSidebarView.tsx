@@ -53,7 +53,8 @@ function viewActions(view: NowView | undefined): NowAction[] {
   if (view === undefined) {
     return []
   }
-  const actions: NowAction[] = []
+  // The watch's own stop is drawn above the blocks, or in the idle view.
+  const actions: NowAction[] = [...(view.watch.actions ?? [])]
   for (const block of view.blocks) {
     actions.push(...block.actions)
     actions.push(...sectionActions(block.sections))

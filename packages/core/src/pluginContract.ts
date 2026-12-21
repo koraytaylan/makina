@@ -201,6 +201,8 @@ type ResumeInput = Omit<AutoResumeScope, "directory"> & {
   stopped?: AbortSignal
   /** Keeps why makina did not resume the run, on the view. */
   gaveUp?: (cause: string) => void
+  /** Says on the view what the resume waits for now. */
+  waiting?: (note: string) => void
 }
 
 /** The resumable checkpoint most recently loaded for one resume, kept for its failure notice. */

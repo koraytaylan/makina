@@ -178,8 +178,9 @@ test("nothing running with a watch on", () => {
     "Watching GitHub issues of owner/name labeled makina ·",
     "waiting for work · next look in 42s",
     "Last: read #128",
+    "[ stop the watch ]",
     "",
-    "New work starts by itself.",
+    "New work starts by itself. /makina-stop stops it.",
   ])
 })
 

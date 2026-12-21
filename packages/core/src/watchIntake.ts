@@ -15,6 +15,7 @@ import type { ResolvedTracker } from "./services.ts"
 import { planSelected } from "./sourceFilter.ts"
 import { plansLeftOutText } from "./sourceSelection.ts"
 import { MAX_WATCH_STEP_CHARACTERS } from "./watchActivityRecord.ts"
+import { intakeDid, intakeWait, refusalSuffix } from "./watchIntakeWords.ts"
 import {
   didSomething,
   doingNow,
@@ -26,20 +27,6 @@ import {
   waitFor,
 } from "./watchSession.ts"
 import type { WorkSource } from "./workSource.ts"
-
-/** A step of intake that changed something. */
-type ChangingStep = Extract<IntakeStep, { kind: "planned" | "blocked" | "closed" | "completed" }>
-
-/** A step of intake that waits: for an item's plan to complete, or for a person's approval. */
-type WaitingStep = Extract<IntakeStep, { kind: "in-progress" | "awaiting-approval" }>
-
-/** The cause an approval in code was refused for, as a sentence ending a notice; nothing when there was none. */
-function refusalSuffix(cause: string | undefined): string {
-  if (cause === undefined) {
-    return ""
-  }
-  return ` Approval in code was refused: ${cause}.`
-}
 
 /** How a run scoped to one item ends, from the step that found nothing more for it to do; undefined while it goes on. */
 function itemEnding(
@@ -58,11 +45,13 @@ function itemEnding(
     case "closed":
       return {
         kind: "ended",
+        done: true,
         notice: `${name} finished: every plan of it is complete, and it is closed on the tracker.${step.warning ?? ""}`,
       }
     case "completed":
       return {
         kind: "ended",
+        done: true,
         notice: `${name} finished: every plan of it is complete. ${TRACKER_STATE_UNCHANGED}.${step.warning ?? ""}`,
       }
     case "blocked":
@@ -96,34 +85,6 @@ function itemEnding(
     default:
       return undefined
   }
-}
-
-/** What one intake step that changed something did, in words that name its item as `name`. */
-function intakeDid(step: ChangingStep, name: string): string {
-  switch (step.kind) {
-    case "planned":
-      return `read and approved ${name}`
-    case "blocked":
-      return `recorded ${name} as blocked`
-    case "completed":
-      return `completed ${name} without a tracker transition${step.warning ?? ""}`
-    default:
-      return `closed ${name}${step.warning ?? ""}`
-  }
-}
-
-/** Why an intake step waits, in words that name its item as `name`. */
-function intakeWait(step: WaitingStep, name: string): string {
-  if (step.kind === "awaiting-approval") {
-    if (step.cause !== undefined) {
-      return `waiting to retry approval of ${step.branch}, read from ${name}`
-    }
-    return `waiting for a person to approve ${name} with /${APPROVE_COMMAND_NAME} ${step.branch}`
-  }
-  if (step.cause !== undefined) {
-    return `waiting to retry closing ${name}`
-  }
-  return `waiting for the plans of ${name} (${step.plans.join(", ")}) to complete`
 }
 
 /**
@@ -171,7 +132,17 @@ function intakeOutcome(
     }
   }
   if (step.kind === "in-progress" || step.kind === "awaiting-approval") {
-    return { kind: "wait", reason: intakeWait(step, name), keyed: intakeWait(step, keyedName) }
+    return {
+      kind: "wait",
+      reason: intakeWait(step, name),
+      keyed: intakeWait(step, keyedName),
+      // A refused close is a failure of the tracker; a refused approval shows on its own block.
+      ...(step.kind === "in-progress" &&
+        step.cause !== undefined && {
+          trouble: true as const,
+          detail: `${intakeWait(step, name)}: ${step.cause}`,
+        }),
+    }
   }
   didSomething(watch, intakeDid(step, name), intakeDid(step, keyedName))
   return NEXT_PASS
@@ -273,7 +244,7 @@ async function intakePass(
   if (control.signal.aborted) {
     return NEXT_PASS
   }
-  doingNow(watch, `taking work from ${source.name}`)
+  doingNow(watch, `taking work from ${source.name}`, { busy: true })
   let scope: Pick<IntakeInputs, "only" | "skipInProgress" | "retryClose">
   if (watch.item === undefined) {
     scope = { skipInProgress: true, retryClose: watch.retryClose ?? "last" }

@@ -9,6 +9,7 @@
 import { timingSafeEqual } from "node:crypto"
 import { asRefusal } from "@makina/core/errorMessage.ts"
 import { isPlainRecord } from "@makina/core/record.ts"
+import { tellStateChange } from "@makina/core/stateChange.ts"
 import {
   BEARER_SCHEME,
   BRIDGE_HELLO_TOOL,
@@ -240,6 +241,9 @@ function createMainSessionFacts(): MainSessionFactsStore {
       }
       const changed = facts.model !== recorded.model || facts.effort !== recorded.effort
       recorded = facts
+      if (changed) {
+        tellStateChange()
+      }
       return { ok: true, changed }
     },
     current: () => ({ ...recorded }),

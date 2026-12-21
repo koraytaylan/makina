@@ -72,7 +72,16 @@ interface NowSubject {
 }
 
 type RunActionKind = "approve" | "start" | "resume" | "stop" | "retry" | "item" | "check"
-type NowActionKind = RunActionKind | "repair" | "log" | "plans" | "plan" | "dismiss"
+type NowActionKind =
+  | RunActionKind
+  | "repair"
+  | "log"
+  | "plans"
+  | "plan"
+  | "dismiss"
+  /** Start the watch of the repository, and stop the one that runs. */
+  | "watch"
+  | "unwatch"
 
 /** One action, as data: `actionCommand` in `nowAction.ts` says the command it runs, or that it opens a view. */
 interface NowAction {
@@ -256,6 +265,8 @@ interface NowWatch {
   readonly text: string
   /** `Last: <what it did>`, when it did something. */
   readonly last?: string
+  /** The stop of a watch that runs. */
+  readonly actions?: readonly NowAction[]
 }
 
 /** What the view says when nothing is running. */

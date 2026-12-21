@@ -30,13 +30,8 @@ import { plansLeftOut } from "./modeRuns.ts"
 import { plansLeftOutText, sourceSelection } from "./sourceSelection.ts"
 import type { FactoryConfig } from "./types.ts"
 import { readWatchActivity } from "./watchActivityRecord.ts"
-import {
-  keyedStep,
-  runName,
-  WATCH_NAME,
-  type WatchActivity,
-  watchActivities,
-} from "./watchSession.ts"
+import { runName, WATCH_NAME } from "./watchNames.ts"
+import { keyedStep, type WatchActivity, watchActivities } from "./watchSession.ts"
 
 /** Who reads a status: a person, who is shown each tracker item's title, or a model, which is not. */
 type StatusReader = "person" | "model"

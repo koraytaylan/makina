@@ -55,7 +55,7 @@ async function hostDriven(name: string, script: Script, configText?: string, thr
   const h = await harness(name, "true", script, {
     configText,
     onTaskStage: (event) => {
-      if (!("agent" in event)) {
+      if ("stage" in event) {
         events.push(event)
       }
       if (throwing) {

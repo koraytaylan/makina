@@ -18,6 +18,7 @@ import {
   remoteForgeFor,
   saveSettings,
 } from "./initSettings.ts"
+import { shownSetup } from "./initShown.ts"
 import { checkedSettings, checkReport } from "./initVerify.ts"
 import { planGuide } from "./planGuide.ts"
 import { PLAN_RECORDS_ROOT, plansDirPath } from "./planPaths.ts"
@@ -53,7 +54,18 @@ async function initializeMakina(
   toolCalling: ToolCalling,
   options: InitOptions = {},
 ): Promise<{ directory: string; report: string }> {
-  const { root, isRoot, present } = await initializationDirectory(directory, folder ?? "")
+  const target = await initializationDirectory(directory, folder ?? "")
+  return await shownSetup({ root: target.root, shown: target.isRoot }, options, (shownOptions) =>
+    initialize(target, toolCalling, shownOptions),
+  )
+}
+
+/** The setup of the folder `initializationDirectory` found. */
+async function initialize(
+  { root, isRoot, present }: Awaited<ReturnType<typeof initializationDirectory>>,
+  toolCalling: ToolCalling,
+  options: InitOptions,
+): Promise<{ directory: string; report: string }> {
   // Refusals that need no answer come before the first question.
   let existing: Awaited<ReturnType<typeof baseBranchOf>> | undefined
   if (isRoot) {

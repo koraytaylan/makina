@@ -3,7 +3,7 @@ import { beforeEach, expect, test } from "bun:test"
 import { forEachSequentially } from "@makina/core/sequential.ts"
 import { commandLabel, MOD_REQUEST_COMMAND_NAME } from "../src/commandCatalog.ts"
 import { refreshOpenPane } from "../src/modPane.ts"
-import { PANE_UNREADABLE_TEXT, paneHolder } from "../src/modPaneRead.ts"
+import { paneHolder } from "../src/modPaneRead.ts"
 import { PANE_DIGEST_CHARACTERS } from "../src/paneFields.ts"
 import {
   encodePaneModel,
@@ -243,7 +243,9 @@ test("a refused page shows the unavailable line, logs once without the request c
   await forEachSequentially(Array.from({ length: FAILING_TICKS }), () =>
     refreshOpenPane(ctx, REFRESH),
   )
-  expect(drawnText(await drawPane(hooks, ctx))).toEqual([PANE_UNREADABLE_TEXT])
+  expect(drawnText(await drawPane(hooks, ctx))).toEqual([
+    "makina: dashboard data could not be read (the dashboard request did not run: no pages today). It is read again at the next update; if it stays, reconnect the makina server with /mcp.",
+  ])
   expect(logs).toEqual([
     "the dashboard pane could not be refreshed: the dashboard request did not run: no pages today",
   ])
@@ -262,7 +264,9 @@ test("an unreadable page shows the unavailable line and logs the data as unreada
     [panePlansRequest(model.plans.digest, 0)]: { ok: true, text: "not a page" },
   })
   await refreshOpenPane(ctx, REFRESH)
-  expect(drawnText(await drawPane(hooks, ctx))).toEqual([PANE_UNREADABLE_TEXT])
+  expect(drawnText(await drawPane(hooks, ctx))).toEqual([
+    "makina: dashboard data could not be read (the Makina engine sent dashboard data that cannot be read). It is read again at the next update; if it stays, reconnect the makina server with /mcp.",
+  ])
   expect(logs).toEqual([
     "the dashboard pane could not be refreshed: the Makina engine sent dashboard data that cannot be read",
   ])

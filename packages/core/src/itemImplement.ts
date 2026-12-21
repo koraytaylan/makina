@@ -20,7 +20,7 @@ import { isPositiveSafeInteger } from "./record.ts"
 import { DIGEST_PATTERN } from "./sha256.ts"
 import type { FactoryConfig } from "./types.ts"
 import type { WatchWorkflows } from "./watch.ts"
-import { itemRunName } from "./watchSession.ts"
+import { itemRunName } from "./watchNames.ts"
 import { sourceSkipsCompletion } from "./workSource.ts"
 
 /** Positive base-10 issue number without leading zeros. */

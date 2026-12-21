@@ -41,7 +41,7 @@ test("nothing running under a watch says what it watches, when it looks next and
 
 test("a watch scoped to one item names the item, and the other watch states say what is wrong", () => {
   const scoped = nowView(inputs({ watch: { kind: "on", item: "128" } }), NOW)
-  expect(scoped.watch.text).toBe("Watching #128")
+  expect(scoped.watch.text).toBe("Implementing #128")
   const resumes = nowView(inputs({ watch: { kind: "resumes", since: NOW } }), NOW)
   expect(resumes.watch.kind).toBe("resumes")
   expect(resumes.idle?.lines).toEqual(["The watch was on and resumes when the host starts."])

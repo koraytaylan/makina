@@ -10,6 +10,8 @@
 
 /** `/makina-stop`, the kill switch: confirmed by a dialog where the host offers one, `--yes` otherwise. */
 const STOP_COMMAND_NAME = "makina-stop"
+/** What a view says under work that runs: how to stop it. */
+const STOP_EVERY_RUN_TEXT = `/${STOP_COMMAND_NAME} stops every run`
 
 /** `/makina-implement`, the implementation command; its prefix is parsed from this name. */
 const IMPLEMENT_COMMAND_NAME = "makina-implement"
@@ -154,6 +156,7 @@ export {
   RETRY_TASK_COMMAND_NAME,
   RETRY_TASK_COMMAND_TEXT,
   STOP_COMMAND_NAME,
+  STOP_EVERY_RUN_TEXT,
   STOP_PLAN_ARGUMENT_HINT,
   STOP_PLAN_COMMAND_TEXT,
   STOP_PLAN_DESCRIPTION,

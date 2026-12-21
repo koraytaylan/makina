@@ -89,6 +89,25 @@ function repairStageReport(
   }
 }
 
+/** A notice of a repair's role turn, to its operation's card and to the card of its plan. */
+function repairNoticeReport(
+  host: { readonly onTaskStage?: (event: TaskCardEvent) => void },
+  run: {
+    readonly root: string
+    readonly targets?: readonly string[]
+    readonly scope?: readonly string[]
+    readonly operation?: Operation
+  },
+): (notice: string) => void {
+  return (notice) => {
+    run.operation?.log(notice)
+    const plan = repairCardPlan(run)
+    if (plan !== undefined) {
+      host.onTaskStage?.({ root: run.root, plan, task: REPAIR_CARD, notice, at: Date.now() })
+    }
+  }
+}
+
 /**
  * The sink of the agents a repair's roles are: its own operation's card, and the card of its first
  * target plan.
@@ -273,6 +292,7 @@ export {
   REPAIR_WAIT_STAGE,
   repairAdmissionReport,
   repairAgentSink,
+  repairNoticeReport,
   repairPassNote,
   repairProofReport,
   repairStageReport,

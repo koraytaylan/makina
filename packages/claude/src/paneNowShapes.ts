@@ -230,6 +230,7 @@ const WATCH_SHAPE: Shape<NowWatch> = {
   kind: required(words(WATCH_KINDS)),
   text: required(text),
   last: optional(text),
+  actions: optional(actions),
 }
 
 const IDLE_SHAPE: Shape<NowIdle> = {

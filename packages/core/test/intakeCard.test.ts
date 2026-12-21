@@ -89,13 +89,18 @@ test(
         request.onReader?.({ kind: "task-started", key: String(first) })
         request.onReader?.({ kind: "task-read", key: String(first), files: 1 })
         request.onReader?.({ kind: "task-left", key: String(second), reason: REASON })
-        await pollUntil(async () => (await cardsOf(harness))[0]?.left !== undefined, CARD_POLLS)
+        await pollUntil(
+          async () => (await cardsOf(harness)).some((card) => card.left !== undefined),
+          CARD_POLLS,
+        )
         seen.push(await cardsOf(harness))
       })
       expect((await intakeStep(inputs)).kind).toBe("planned")
       stop()
-      const [during] = seen
-      expect(during).toHaveLength(1)
+      const [every] = seen
+      // The intake step's own card stands beside the reading's while both run.
+      expect(every?.map((card) => card.kind).sort()).toEqual(["operation", "reading"])
+      const during = every?.filter((card) => card.kind === "reading")
       expect(during?.[0]).toMatchObject({
         id: `reading:${issue}`,
         kind: "reading",

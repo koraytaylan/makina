@@ -10,6 +10,7 @@ import {
   selectTabPress,
 } from "../src/modPane.ts"
 import { paneLogState } from "../src/modPaneLog.ts"
+import { PANE_UNREADABLE_TEXT } from "../src/modPaneRead.ts"
 import type { PaneDetailTask } from "../src/paneDetailTask.ts"
 import { encodePaneModel, PANE_ID, PANE_REQUEST_ARGUMENT } from "../src/paneModel.ts"
 import { panePlanDocRequest } from "../src/panePlanDocModel.ts"
@@ -47,9 +48,7 @@ test("a pane whose engine read fails shows the unreadable line and logs only the
     throw new Error("engine down")
   }).services.http.fetch
   await refreshOpenPane(ctx, new AbortController().signal)
-  expect(drawnText(await drawPane(hooks, ctx))).toEqual([
-    "makina: dashboard data could not be read",
-  ])
+  expect(drawnText(await drawPane(hooks, ctx))).toEqual([PANE_UNREADABLE_TEXT])
   expect(logs).toEqual(["the dashboard pane could not be refreshed"])
   expect(transcript).toEqual([])
 })
@@ -65,7 +64,7 @@ test("a pane the engine refuses shows the unreadable line, and its refusal names
   })).services.http.fetch
   await refreshOpenPane(ctx, new AbortController().signal)
   expect(drawnText(await drawPane(hooks, ctx))).toEqual([
-    "makina: dashboard data could not be read",
+    "makina: dashboard data could not be read (the dashboard request did not run: no Claude Code session id). It is read again at the next update; if it stays, reconnect the makina server with /mcp.",
   ])
   expect(logs).toEqual([
     "the dashboard pane could not be refreshed: the dashboard request did not run: no Claude Code session id",
@@ -81,9 +80,7 @@ test("a pane whose listing fails stops drawing the model it had, and shows the u
   expect(drawnText(await drawPane(hooks, ctx))).toEqual(DRAWN_ONE_PLAN_TEXT)
   ctx.ui.panes = () => Promise.reject(new Error("panes down"))
   await refreshOpenPane(ctx, new AbortController().signal)
-  expect(drawnText(await drawPane(hooks, ctx))).toEqual([
-    "makina: dashboard data could not be read",
-  ])
+  expect(drawnText(await drawPane(hooks, ctx))).toEqual([PANE_UNREADABLE_TEXT])
 })
 
 test("a persistent pane failure over many refresh ticks writes one debug line and no transcript line, and a success re-arms it", async () => {

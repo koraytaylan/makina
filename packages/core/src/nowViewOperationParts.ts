@@ -8,22 +8,41 @@ import { MAX_NOW_LOG_LINES, NOW_CAUSE_CHARACTERS, NOW_TITLE_CHARACTERS } from ".
 import { repairTrack, stageWord } from "./nowViewCards.ts"
 import type { NowContext, NowDraft } from "./nowViewContext.ts"
 import { END_WORDS, type Shown, STOP_QUESTIONS, words } from "./nowViewOperationWords.ts"
-import { planSubject, railKindOf, railOf } from "./nowViewRail.ts"
+import { itemSubject, itemSubjectKey, planSubject, railKindOf, railOf } from "./nowViewRail.ts"
 import { hasRequest, runStep } from "./nowViewRunParts.ts"
 import { rowsSection } from "./nowViewSections.ts"
-import { ageText, clockText, oneLine } from "./nowViewText.ts"
+import { ageText, clockText, itemLabel, oneLine } from "./nowViewText.ts"
 import type {
   NowAction,
   NowCard,
   NowRail,
   NowRow,
   NowSection,
+  NowStep,
   NowSubject,
   NowTone,
 } from "./nowViewTypes.ts"
+import { watchRail, watchStops } from "./nowViewWatchBlocks.ts"
 import type { OperationCard } from "./operationRecords.ts"
-import { operationEnded } from "./operationShape.ts"
+import {
+  INTAKE_OPERATION,
+  ITEM_RUN_OPERATION,
+  operationEnded,
+  WATCH_OPERATION,
+} from "./operationShape.ts"
 import { REPAIR_CARD } from "./taskStages.ts"
+
+/** The operations whose rail is the watch's, and the step of an item's rail each stage sits at. */
+const WATCH_OPERATIONS: ReadonlySet<string> = new Set([
+  INTAKE_OPERATION,
+  WATCH_OPERATION,
+  ITEM_RUN_OPERATION,
+])
+const ITEM_STEPS: Readonly<Record<string, NowStep>> = {
+  read: "read",
+  approve: "approve",
+  closed: "closed",
+}
 
 /** The published plans an operation names, in its order. */
 function plansOf(ctx: NowContext, card: OperationCard): DashboardPlan[] {
@@ -32,9 +51,13 @@ function plansOf(ctx: NowContext, card: OperationCard): DashboardPlan[] {
   )
 }
 
-/** What an operation's card and subject name at the right: its first plan, else its batch. */
+/** What an operation's card and subject name at the right: its first plan, else its batch or item. */
 function asideOf(card: OperationCard): string | undefined {
-  return card.operation.plans?.[0] ?? card.operation.branch
+  const named = card.operation.plans?.[0] ?? card.operation.branch
+  if (named === undefined && card.item !== undefined) {
+    return itemLabel(card.item)
+  }
+  return named
 }
 
 /** The actions of an operation that ended: the command that starts it again, when it says one. */
@@ -44,6 +67,9 @@ function retryActions({ card, state }: Shown): NowAction[] {
     return []
   }
   const { kind, label, target } = retry
+  if (kind === "watch") {
+    return [{ kind, label, primary: true }]
+  }
   if (kind === "start" || kind === "resume" || kind === "check") {
     return [{ kind, label, primary: true, plan: target }]
   }
@@ -62,7 +88,11 @@ function dismissActions({ card, state }: Shown): NowAction[] {
 
 /** The stop button of a live operation that can be stopped. */
 function stopActions(ctx: NowContext, { card, state }: Shown): NowAction[] {
-  const { control, ref } = card.operation
+  const { control, ref, name } = card.operation
+  // An intake step is the watch's: its stop is the watch's.
+  if (name === INTAKE_OPERATION && !operationEnded(state)) {
+    return watchStops(ctx)
+  }
   if (control === undefined || operationEnded(state) || state === "stopping") {
     return []
   }
@@ -147,7 +177,11 @@ function subjectOf(ctx: NowContext, card: OperationCard): NowSubject {
   if (plan !== undefined) {
     return planSubject(plan, ctx.owners.get(plan.slug))
   }
-  const aside = card.operation.branch
+  const record = ctx.inputs.intake.find((entry) => entry.key === card.item)
+  if (record !== undefined) {
+    return itemSubject(record)
+  }
+  const aside = asideOf(card)
   return {
     title: oneLine(card.title, NOW_TITLE_CHARACTERS),
     ...(aside !== undefined && { aside }),
@@ -160,6 +194,9 @@ function ownRail(ctx: NowContext, card: OperationCard, tone: NowTone): NowRail {
   if (plan !== undefined) {
     const owner = ctx.owners.get(plan.slug)
     return railOf(ctx, railKindOf(owner, hasRequest(plan)), runStep(plan), tone)
+  }
+  if (WATCH_OPERATIONS.has(card.operation.name)) {
+    return watchRail(ctx, ITEM_STEPS[card.stage] ?? "read", tone)
   }
   if (card.operation.repair && card.operation.branch === undefined) {
     return { steps: ["repair"], current: 0, tone }
@@ -204,12 +241,17 @@ function questionRows({ card, state }: Shown): NowSection[] {
   )
 }
 
+/** The plans, planning batch and tracker item an operation works on. */
 function subjectsOf(card: OperationCard): string[] {
   const { plans = [], branch } = card.operation
-  if (branch === undefined) {
-    return [...plans]
+  const subjects = [...plans]
+  if (branch !== undefined) {
+    subjects.push(branch)
   }
-  return [...plans, branch]
+  if (card.item !== undefined) {
+    subjects.push(itemSubjectKey(card.item))
+  }
+  return subjects
 }
 
 export {

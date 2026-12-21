@@ -31,6 +31,14 @@ interface WatchActivityRecord {
   last?: string
   /** When the watch looks again, while it waits for that. */
   nextLookAt?: number
+  /** When the step in `now` began. */
+  since?: number
+  /** The watch works on the step, rather than waiting for its next look. */
+  busy?: true
+  /** What the last pass could not do; absent once a pass does without a failure. */
+  trouble?: string
+  /** When the watch tries again, where a service or the watch named a time. */
+  retryAt?: number
   updatedAt: number
 }
 
@@ -40,9 +48,26 @@ interface WatchActivityState {
   readonly now: string
   readonly last?: string
   readonly nextLookAt?: number
+  readonly since?: number
+  readonly busy?: boolean
+  readonly trouble?: string
+  readonly retryAt?: number
 }
 
-const KEYS: ReadonlySet<string> = new Set(["startedAt", "now", "last", "nextLookAt", "updatedAt"])
+const KEYS: ReadonlySet<string> = new Set([
+  "startedAt",
+  "now",
+  "last",
+  "nextLookAt",
+  "since",
+  "busy",
+  "trouble",
+  "retryAt",
+  "updatedAt",
+])
+
+/** The keys that hold a time, each a whole number of at least 0 when present. */
+const OPTIONAL_TIMES = ["nextLookAt", "since", "retryAt"] as const
 
 function isStep(value: unknown): boolean {
   return (
@@ -68,11 +93,25 @@ function watchActivityIssue(value: unknown): string | undefined {
   if (!isStep(value.now)) {
     return "now must be one printable line"
   }
+  return detailIssue(value)
+}
+
+/** The issue of the keys a record may leave out. */
+function detailIssue(value: Record<string, unknown>): string | undefined {
   if (value.last !== undefined && !isStep(value.last)) {
     return "last must be one printable line"
   }
-  if (value.nextLookAt !== undefined && !isNonNegativeSafeInteger(value.nextLookAt)) {
-    return "nextLookAt must be a whole number of at least 0"
+  if (value.trouble !== undefined && !isStep(value.trouble)) {
+    return "trouble must be one printable line"
+  }
+  if (value.busy !== undefined && value.busy !== true) {
+    return "busy must be true"
+  }
+  const time = OPTIONAL_TIMES.find(
+    (key) => value[key] !== undefined && !isNonNegativeSafeInteger(value[key]),
+  )
+  if (time !== undefined) {
+    return `${time} must be a whole number of at least 0`
   }
   return undefined
 }
@@ -126,8 +165,18 @@ function activityRecord(activity: WatchActivityState, at: number): WatchActivity
   if (last !== "") {
     record.last = last
   }
-  if (activity.nextLookAt !== undefined) {
-    record.nextLookAt = activity.nextLookAt
+  for (const key of OPTIONAL_TIMES) {
+    const time = activity[key]
+    if (time !== undefined) {
+      record[key] = time
+    }
+  }
+  if (activity.busy === true) {
+    record.busy = true
+  }
+  const trouble = printableStart(activity.trouble ?? "", MAX_WATCH_STEP_CHARACTERS)
+  if (trouble !== "") {
+    record.trouble = trouble
   }
   return record
 }

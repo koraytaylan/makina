@@ -12,6 +12,8 @@ import { removeWorkCard, saveWorkCard } from "./workCards.ts"
 interface WorkCardLine {
   /** Start saving the card under the repository `root` belongs to; the card as it stands is saved now. */
   readonly bind: (root: string) => void
+  /** Settles once every write asked for so far did; never rejects. */
+  readonly written: () => Promise<void>
   /** Change the card by `change`, which is given the time of the change; a reducer that throws changes nothing. */
   readonly update: (change: (card: WorkCard, at: number) => WorkCard) => void
   /** Remove the card once every earlier write settled; settles even when a write failed. */
@@ -63,6 +65,7 @@ function workCardLine(initial: WorkCard, log: (message: string) => void): WorkCa
       queue("saved", (target) => saveWorkCard(target, saved))
     },
     update,
+    written: () => tail,
     keep(change) {
       update(change)
       ended = true

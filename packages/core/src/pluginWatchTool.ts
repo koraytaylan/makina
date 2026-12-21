@@ -11,12 +11,13 @@ import { factoryConfigPath, writeFactoryConfigText } from "./config.ts"
 import type { DirectWorkflows } from "./directWorkflows.ts"
 import { asRefusal, errorMessage, refusalOf } from "./errorMessage.ts"
 import { readWatchRecord, registeredWatchOf, unverifiedWatchText } from "./modeControl.ts"
+import { startOperation } from "./operation.ts"
 import { MAKINA_PERMISSIONS, toolResult } from "./permissions.ts"
 import type { Log, MakinaTool, MakinaToolResult, ToolExecution } from "./pluginContract.ts"
 import { isPlainRecord } from "./record.ts"
 import { type SessionApi, sessionCheckoutRoot } from "./sessions.ts"
 import { sourceSelection } from "./sourceSelection.ts"
-import { itemRunName } from "./watchSession.ts"
+import { itemRunName } from "./watchNames.ts"
 import { watchStatusText } from "./watchStatus.ts"
 import {
   type ProposedSettings,
@@ -159,6 +160,36 @@ async function startWatchAndRollback(
   }
 }
 
+/** What the proposed source selects, with the proof on the view while the tracker is asked. */
+async function checkedItems(
+  { log }: WatchToolDependencies,
+  { root, signal }: WatchToolCall,
+  proposal: ProposedSettings,
+): Promise<Awaited<ReturnType<typeof selectedItems>>> {
+  const operation = await startOperation(
+    root,
+    {
+      name: "Source check",
+      running: "Checking the source",
+      title: sourceSelection(proposal.config),
+      note: "Listing what the source selects, before anything is saved or started.",
+      keeps: false,
+    },
+    log,
+  ).catch((error: unknown) => {
+    log(`could not show the check of the source: ${errorMessage(error)}`)
+  })
+  try {
+    let bound = signal
+    if (operation !== undefined) {
+      bound = AbortSignal.any([signal, operation.stopped])
+    }
+    return await selectedItems(root, proposal.config, bound)
+  } finally {
+    await operation?.settle()
+  }
+}
+
 /**
  * Prove the settings' source, then for a start save a changed source and start the watch. A watch
  * that already runs reads the settings at each pass, so a saved source needs no restart. A start
@@ -171,7 +202,7 @@ async function startOrCheck(
 ): Promise<MakinaToolResult> {
   const { root, input } = call
   const proposal = await proposedSettings(root, input.source)
-  const selected = await selectedItems(root, proposal.config, call.signal)
+  const selected = await checkedItems(dependencies, call, proposal)
   const answer = { selects: sourceSelection(proposal.config), ...selected }
   if (input.action === "check") {
     return toolResult({ ok: true, settings: settingsState(proposal, false), ...answer })

@@ -10,7 +10,7 @@ import { augmented, endedDraft, liveDraft } from "./nowViewOperationDrafts.ts"
 import { plansOf, subjectsOf } from "./nowViewOperationParts.ts"
 import type { Shown } from "./nowViewOperationWords.ts"
 import { isOperationCard, type OperationCard, operationLive } from "./operationRecords.ts"
-import { type OperationState, operationEnded } from "./operationShape.ts"
+import { INTAKE_OPERATION, type OperationState, operationEnded } from "./operationShape.ts"
 
 /** The state the view shows `card` in: a live one whose process died was interrupted. */
 function shownState(card: OperationCard): OperationState | undefined {
@@ -95,6 +95,10 @@ function latestLive(newest: readonly Shown[]): Shown[] {
 function shownOperations(ctx: NowContext): Shown[] {
   const newest = ctx.inputs.workCards
     .filter(isOperationCard)
+    // While an item is read, the reading's own card says what the intake step does.
+    .filter(
+      (card) => card.operation.name !== INTAKE_OPERATION || !ctx.readings.has(card.item ?? ""),
+    )
     .toSorted((a, b) => b.updatedAt - a.updatedAt)
     .flatMap((card): Shown[] => {
       const state = shownState(card)

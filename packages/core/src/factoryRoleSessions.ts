@@ -13,6 +13,7 @@ import { SessionQuotaError } from "./sessionQuotaError.ts"
 import { SessionStallError } from "./sessionStallError.ts"
 import type { PromptOptions, SessionApi, SpawnOptions } from "./sessions.ts"
 import { SessionTransportError } from "./sessionTransportError.ts"
+import { reportTaskNotice } from "./taskStages.ts"
 import type { TokenStage, TokenTotals } from "./tokenUsage.ts"
 import type { Plan } from "./types.ts"
 import { correctionDiscardsRejection } from "./verdictCorrection.ts"
@@ -35,7 +36,12 @@ const MAX_ROLE_SESSION_RECOVERIES = 3
  */
 function roleTurnOptions(
   deps: Pick<FactoryDeps, "config" | "recordTokens"> &
-    Partial<Pick<FactoryDeps, "api" | "invokingSessionID">>,
+    Partial<
+      Pick<
+        FactoryDeps,
+        "api" | "invokingSessionID" | "root" | "plan" | "drivenTask" | "onTaskStage" | "log"
+      >
+    >,
   signal: AbortSignal | undefined,
   stage: TokenStage,
 ): PromptOptions {
@@ -46,8 +52,9 @@ function roleTurnOptions(
   } else {
     choice = {}
   }
-  // Every recovery step and long wait of a role turn reaches the invoking conversation.
+  // Every recovery step and long wait of a role turn reaches its card and the invoking conversation.
   const report = (text: string): void => {
+    reportTaskNotice(deps, text)
     if (api !== undefined && invokingSessionID !== undefined) {
       ignoreRejection(roleMilestone(api, invokingSessionID, text, { stage }))
     }

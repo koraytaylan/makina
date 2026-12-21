@@ -1,68 +1,46 @@
-/** The small parts of the Now view around its blocks: the watch, the idle view, the hint, the band and the state word. */
+/** The small parts of the Now view around its blocks: the idle view, the hint, the band and the state word. */
 
-import { WATCH_COMMAND_TEXT, WATCH_STATUS_ARGUMENT } from "./commandText.ts"
-import { NOW_NOTE_CHARACTERS } from "./nowViewBounds.ts"
+import { STOP_COMMAND_NAME, WATCH_COMMAND_TEXT, WATCH_STATUS_ARGUMENT } from "./commandText.ts"
 import type { NowDraft } from "./nowViewContext.ts"
 import { isActiveWork } from "./nowViewOpen.ts"
-import { ageOfMs, dotted, itemLabel, lowerFirst, oneLine } from "./nowViewText.ts"
+import { itemLabel, lowerFirst } from "./nowViewText.ts"
 import type { NowBand, NowBlock, NowIdle, NowState, NowWatch } from "./nowViewTypes.ts"
+import { phaseOf } from "./nowViewWatchLine.ts"
 import type { WatchView } from "./watchView.ts"
 
 /** The invented sentences around the blocks. */
 const WATCH_OFF = "The watch is off."
-const WATCH_RESUMES = "The watch was on and resumes when the host starts."
 const AUTO_LINE = "Auto mode is on: it starts the next plan by itself."
+/** The idle view's headline while the watch works on a step of its own, and while it ends. */
+const WATCH_AT_WORK = "The watch is at work."
+const WATCH_STOPPING = "Stopping the watch."
+/** How every hint of a running watch ends. */
+const STOP_HINT = `/${STOP_COMMAND_NAME} stops it.`
 
 /** The hints that depend on the state alone. */
 const STATE_HINTS: Readonly<Record<"repairing" | "watching" | "auto", string>> = {
   repairing: "Nothing needs you during a repair.",
-  watching: "New work starts by itself.",
+  watching: `New work starts by itself. ${STOP_HINT}`,
   auto: "The next plan starts by itself.",
 }
 
-/** The watch as the view says it, with the selection the settings name. */
-function watchOf(view: WatchView, selection: string, now: number): NowWatch {
-  switch (view.kind) {
-    case "off":
-      return { kind: "off", text: "" }
-    case "resumes":
-      return { kind: "resumes", text: WATCH_RESUMES }
-    case "unverified":
-      return {
-        kind: "unverified",
-        text: oneLine(`The watch cannot be verified: ${view.cause}`, NOW_NOTE_CHARACTERS),
-      }
-    case "unreadable":
-      return {
-        kind: "unreadable",
-        text: oneLine(`The watch cannot be read: ${view.cause}`, NOW_NOTE_CHARACTERS),
-      }
-    default: {
-      let target = selection
-      if (view.item !== undefined) {
-        target = itemLabel(view.item)
-      }
-      let next: string | undefined
-      if (view.nextLookAt !== undefined) {
-        next = `next look in ${ageOfMs(Math.max(0, view.nextLookAt - now))}`
-      }
-      let current: string | undefined
-      if (view.now !== undefined) {
-        current = oneLine(view.now, NOW_NOTE_CHARACTERS)
-      }
-      return {
-        kind: "on",
-        text: dotted([`Watching ${target}`, current, next]),
-        ...(view.last !== undefined && {
-          last: `Last: ${oneLine(view.last, NOW_NOTE_CHARACTERS)}`,
-        }),
-      }
-    }
+/** The headline of a view with no block, by what the watch does. */
+function idleHeadline(view: WatchView): string {
+  const phase = phaseOf(view)
+  if (phase === "stopping") {
+    return WATCH_STOPPING
   }
+  if (view.kind === "on" && view.item !== undefined) {
+    return `Implementing ${itemLabel(view.item)}.`
+  }
+  if (phase === "busy") {
+    return WATCH_AT_WORK
+  }
+  return "Nothing is running."
 }
 
 /** What the view says when nothing is running: auto mode's line, else the watch's, then what the watch last did. */
-function idleOf(watch: NowWatch, auto: boolean): NowIdle {
+function idleOf(view: WatchView, watch: NowWatch, auto: boolean): NowIdle {
   const lines: string[] = []
   if (auto) {
     lines.push(AUTO_LINE)
@@ -75,11 +53,11 @@ function idleOf(watch: NowWatch, auto: boolean): NowIdle {
   if (watch.last !== undefined) {
     lines.push(watch.last)
   }
-  return { headline: "Nothing is running.", lines }
+  return { headline: idleHeadline(view), lines }
 }
 
 /** The header word: what a person most needs to know about all blocks, else the watch, else auto mode. */
-function stateOf(blocks: readonly NowBlock[], watch: NowWatch, auto: boolean): NowState {
+function stateOf(blocks: readonly NowBlock[], view: WatchView, auto: boolean): NowState {
   if (blocks.some((block) => block.state === "needs you")) {
     return "needs you"
   }
@@ -92,8 +70,12 @@ function stateOf(blocks: readonly NowBlock[], watch: NowWatch, auto: boolean): N
       return state
     }
   }
-  if (watch.kind === "on") {
+  const phase = phaseOf(view)
+  if (phase === "waiting") {
     return "watching"
+  }
+  if (phase !== undefined) {
+    return "working"
   }
   if (auto) {
     return "auto"
@@ -130,15 +112,38 @@ function idleHint(watch: NowWatch): string {
 }
 
 /** The hint under a view held in review, by whether the watch looks at the request. */
-function reviewHint(watch: NowWatch): string {
-  if (watch.kind === "on") {
+function reviewHint(view: WatchView): string {
+  if (view.kind === "on" && view.trouble !== undefined) {
+    return "The watch could not check it and tries again by itself."
+  }
+  if (view.kind === "on") {
     return "Nothing needs you until the request is merged."
   }
   return "After the request is merged, check it here or start the watch."
 }
 
+/** The hint of work the watch does that no task's block shows. */
+function workHint(view: WatchView): string {
+  const phase = phaseOf(view)
+  if (phase === "stopping") {
+    return "It ends once it has stopped its work."
+  }
+  if (view.kind === "on" && view.item !== undefined) {
+    return `makina implements ${itemLabel(view.item)}, then ends. ${STOP_HINT}`
+  }
+  if (phase === "busy") {
+    return `Nothing needs you. ${STOP_HINT}`
+  }
+  return "Nothing needs you."
+}
+
 /** The one line under the view, told from what the view shows and not from its state word alone. */
-function hintOf(state: NowState, blocks: readonly NowBlock[], watch: NowWatch): string {
+function hintOf(
+  state: NowState,
+  blocks: readonly NowBlock[],
+  watch: NowWatch,
+  view: WatchView,
+): string {
   const waiting = blocks.find((block) => block.waits !== undefined)
   if (waiting !== undefined && (state === "idle" || state === "watching" || state === "auto")) {
     return `Nothing is running: ${waiting.waits}.`
@@ -158,9 +163,9 @@ function hintOf(state: NowState, blocks: readonly NowBlock[], watch: NowWatch): 
       if (blocks.some(namesTask)) {
         return "Press a task to open its log."
       }
-      return "Nothing needs you."
+      return workHint(view)
     case "in review":
-      return reviewHint(watch)
+      return reviewHint(view)
     case "idle":
       return idleHint(watch)
     default:
@@ -205,4 +210,4 @@ function bandOf(first: NowDraft | undefined): NowBand | undefined {
   }
 }
 
-export { AUTO_LINE, bandOf, hintOf, idleOf, stateOf, watchOf }
+export { AUTO_LINE, bandOf, hintOf, idleOf, stateOf }

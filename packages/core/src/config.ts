@@ -29,6 +29,7 @@ import {
 import { DEFAULT_GATE_SLOTS } from "./gateSlots.ts"
 import { LOCAL_FACTORY_SETTINGS } from "./gitStatus.ts"
 import { registerServiceSecrets } from "./serviceSecrets.ts"
+import { tellStateChange } from "./stateChange.ts"
 import { repositoryIdentity } from "./stateHome.ts"
 import { DEFAULT_BASE_BRANCH, type FactoryConfig } from "./types.ts"
 
@@ -153,6 +154,7 @@ async function writeFactoryConfigText(root: string, text: string): Promise<void>
   } else {
     await writeFileKeepingMode(target, choice)
   }
+  tellStateChange()
 }
 
 const FACTORY_KEYS = [

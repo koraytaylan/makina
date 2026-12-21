@@ -23,6 +23,8 @@ import {
 } from "./tuiNowPanelActionFixture.ts"
 import { actionHost } from "./tuiSidebarFixture.ts"
 
+const modeControl = await import("@makina/core/modeControl.ts")
+
 /** Milliseconds a press is given to send something, when the test expects it not to. */
 const QUIET_MS = 60
 const { frame: waitForFrame, press, renderPanel } = actionPanelFixture()
@@ -95,6 +97,17 @@ test("a confirmed stop bypasses the running session queue and writes the dashboa
   expect(host.confirms[0]?.label).toEqual({ confirm: "Stop it ✓", cancel: "Cancel" })
   expect(host.toasts[0]?.title).toBe("Stop requested")
   expect(stop).toHaveBeenCalledWith("repo", "0001-a", "dashboard")
+  expect(host.sent).toEqual([])
+})
+
+test("a confirmed stop of the watch writes its marker at once and sends nothing to the session", async () => {
+  const host = actionHost("repo", { running: true })
+  const stop = spyOn(modeControl, "requestWatchStop").mockResolvedValue(undefined)
+  await renderPanel(host, "nothing running with a watch")
+  await press("▸ stop the watch")
+  expect(await pollUntil(() => host.toasts.length > 0, SETTLE)).toBe(true)
+  expect(stop).toHaveBeenCalledWith("repo")
+  expect(host.toasts[0]?.title).toBe("Stop requested")
   expect(host.sent).toEqual([])
 })
 

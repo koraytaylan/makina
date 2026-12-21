@@ -84,6 +84,26 @@ function reportTaskStage(
   }
 }
 
+/**
+ * Add a notice of a role's turn to the log of the card these deps work on: the driven task's, else
+ * the run's integration card. A listener failure is logged and never changes the work.
+ */
+function reportTaskNotice(
+  deps: Partial<Pick<FactoryDeps, "root" | "plan" | "drivenTask" | "onTaskStage" | "log">>,
+  notice: string,
+): void {
+  const { root, plan, onTaskStage, drivenTask: task = INTEGRATION_CARD } = deps
+  if (onTaskStage === undefined || root === undefined || plan?.slug === undefined) {
+    return
+  }
+  try {
+    journalEvent("notice", { plan: plan.slug, task, notice })
+    onTaskStage({ root, plan: plan.slug, task, notice, at: Date.now() })
+  } catch (error) {
+    deps.log?.(`task ${task}: a notice could not be reported: ${errorMessage(error)}`)
+  }
+}
+
 /** Where the agent reports of one card go: the card of a plan's run or repair and the feed's listener. */
 interface CardFeed {
   readonly root: string
@@ -207,6 +227,7 @@ export {
   INTEGRATION_CARD,
   REPAIR_CARD,
   RUN_CARD_IDS,
+  reportTaskNotice,
   reportTaskStage,
   runCardAgentSink,
 }

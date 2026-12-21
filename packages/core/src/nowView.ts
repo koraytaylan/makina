@@ -5,7 +5,7 @@
  * person first, and bounds everything it holds.
  */
 
-import { AUTO_LINE, bandOf, hintOf, idleOf, stateOf, watchOf } from "./nowViewBand.ts"
+import { AUTO_LINE, bandOf, hintOf, idleOf, stateOf } from "./nowViewBand.ts"
 import {
   MAX_NEEDS_BLOCKS,
   MAX_NOW_BLOCKS,
@@ -20,7 +20,11 @@ import { withOperations } from "./nowViewOperation.ts"
 import { quietSections } from "./nowViewQuiet.ts"
 import { runDraft } from "./nowViewRun.ts"
 import { oneLine, workListingNote } from "./nowViewText.ts"
-import type { NowView } from "./nowViewTypes.ts"
+import type { NowView, NowWatch } from "./nowViewTypes.ts"
+import { watchTroubleDrafts } from "./nowViewWatchBlocks.ts"
+import { watchOf } from "./nowViewWatchLine.ts"
+import { isOperationCard, operationLive } from "./operationRecords.ts"
+import { ITEM_RUN_OPERATION, WATCH_OPERATION } from "./operationShape.ts"
 
 /** Queued work shares the working rail but follows all live work and reviews. */
 const GROUP_ORDER: readonly (NowGroup | "waiting")[] = [
@@ -40,6 +44,7 @@ function allDrafts(ctx: NowContext): NowDraft[] {
       drafts.push(draft)
     }
   }
+  drafts.push(...watchTroubleDrafts(ctx))
   return withOperations(ctx, drafts)
 }
 
@@ -88,14 +93,29 @@ function failureLines(ctx: NowContext): string[] {
   return lines.slice(0, MAX_NOW_FAILURES).map((line) => oneLine(line, NOW_FAILURE_CHARACTERS))
 }
 
+/** `watch` as the view says it: one whose resume failed says so instead of that it will resume. */
+function notResumed(inputs: NowViewInputs, watch: NowWatch): NowWatch {
+  const failed = inputs.workCards
+    .filter(isOperationCard)
+    .some(
+      (card) =>
+        !operationLive(card) &&
+        (card.operation.name === WATCH_OPERATION || card.operation.name === ITEM_RUN_OPERATION),
+    )
+  if (watch.kind !== "resumes" || !failed) {
+    return watch
+  }
+  return { ...watch, text: "The watch was on and was not resumed." }
+}
+
 /** The view of `inputs` at `now`. */
 function nowView(inputs: NowViewInputs, now: number): NowView {
   const ctx = nowContext(inputs, now)
   const drafts = ordered(allDrafts(ctx))
-  const watch = watchOf(inputs.watch, inputs.settings.selection, now)
+  const watch = notResumed(inputs, watchOf(inputs.watch, inputs.settings.selection, now))
   const state = stateOf(
     drafts.map((draft) => draft.block),
-    watch,
+    inputs.watch,
     inputs.auto,
   )
   const needs = drafts.filter((draft) => draft.group === "needs")
@@ -105,7 +125,7 @@ function nowView(inputs: NowViewInputs, now: number): NowView {
   const blocks = shown.map((draft) => draft.block)
   const slugs = new Set(drafts.flatMap((draft) => draft.slugs))
   const items = inputs.work && inputs.work.items.length + inputs.work.more
-  let hint = hintOf(state, blocks, watch)
+  let hint = hintOf(state, blocks, watch, inputs.watch)
   if (ctx.intakeQueueBlocked && state === "watching") {
     hint = "The watch's intake queue cannot be read in full."
   }
@@ -114,7 +134,7 @@ function nowView(inputs: NowViewInputs, now: number): NowView {
     blocks,
     moreBlocks: kept.length - shown.length,
     quiet: quietSections(ctx, slugs, [...demoted]),
-    ...(shown.length === 0 && { idle: idleOf(watch, inputs.auto) }),
+    ...(shown.length === 0 && { idle: idleOf(inputs.watch, watch, inputs.auto) }),
     hint: [workListingNote(inputs.work), inputs.work?.refresh, hint].filter(Boolean).join(" "),
     counts: {
       plans: inputs.plans.filter((plan) => plan.invalidRecord !== true).length,

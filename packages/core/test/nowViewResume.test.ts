@@ -21,8 +21,10 @@ import type { AutoResumeScope } from "../src/pluginContract.ts"
 import { PluginLifetime } from "../src/pluginLifetime.ts"
 import { initTestRepository, scratchDirectories } from "./execution.ts"
 import { packetBody, packetFrontmatter, writePlanDirectory } from "./planFixture.ts"
+import { pollUntil } from "./timing.ts"
 
 const scratch = scratchDirectories("now-view-resume-")
+const LOCK_POLLS = { attempts: 500, intervalMs: 10 }
 const SLUG = "0001-widget"
 const SESSION = "ses_main"
 /** More host reloads than a resume is tried after. */
@@ -152,4 +154,22 @@ test("a resume makina gives up on stays with its cause", async () => {
   const shown = await block(root)
   expect(shown).toMatchObject({ headline: "Resume failed", state: "needs you" })
   expect(shown?.sentence).toContain("host reload attempts")
+})
+
+test("a resume that waits for the run lock says so on the view", async () => {
+  const root = await interrupted()
+  const release = await acquireLock(root, SLUG)
+  const said: string[] = []
+  const resumed = autoResumeInterruptedRuns({
+    ...scope(root, [], {}),
+    lockWait: { retries: 200, baseDelayMs: 20, maxDelayMs: 20 },
+  })
+  await pollUntil(async () => {
+    const shown = await block(root)
+    said.push(shown?.sentence ?? "")
+    return said.at(-1)?.includes("run lock") === true
+  }, LOCK_POLLS)
+  await release()
+  expect(said.at(-1)).toContain("Waiting for the run lock of an earlier host to release")
+  await resumed
 })

@@ -12,7 +12,7 @@ import type { NowSection, NowView } from "../../core/src/nowViewTypes.ts"
 import type { ModNode } from "./modTypes.js"
 import { truncate } from "./paneDraw.ts"
 import { blockHead } from "./paneNowBlock.tsx"
-import type { NowDraw } from "./paneNowButtons.tsx"
+import { actionButtons, actionLines, type NowDraw } from "./paneNowButtons.tsx"
 import { cardsSection, rowsSection } from "./paneNowRows.tsx"
 
 /** The mark a line of what could not be read starts with. */
@@ -38,6 +38,24 @@ function blockNode(draw: NowDraw, block: NowView["blocks"][number]): ModNode {
   )
 }
 
+/** The stop of a running watch: its button, or the command where the surface draws none. */
+function watchActionNodes(draw: NowDraw, view: NowView): ModNode[] {
+  const { Box } = draw.elements
+  const actions = view.watch.actions ?? []
+  if (actions.length === 0) {
+    return []
+  }
+  const buttons = actionButtons(draw, actions, "watch")
+  if (buttons.length === 0) {
+    return actionLines(draw, actions, draw.columns)
+  }
+  return [
+    <Box flexDirection="row" columnGap={1}>
+      {buttons}
+    </Box>,
+  ]
+}
+
 /** What the view says when nothing is running: its headline bold, then its lines. */
 function idleNodes(draw: NowDraw, view: NowView): ModNode[] {
   const { Box, Text } = draw.elements
@@ -50,6 +68,7 @@ function idleNodes(draw: NowDraw, view: NowView): ModNode[] {
     <Box flexDirection="column" marginTop={1}>
       <Text weight="bold">{idle.headline}</Text>
       {lines}
+      {watchActionNodes(draw, view)}
     </Box>,
   ]
 }
@@ -126,6 +145,7 @@ function watchNodes(draw: NowDraw, view: NowView): ModNode[] {
         {truncate(view.watch.text, draw.columns)}
       </Text>
       {lastLine}
+      {watchActionNodes(draw, view)}
     </Box>,
   ]
 }

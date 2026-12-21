@@ -176,7 +176,7 @@ async function runHostStageDrive(hostName: string) {
       log: noop,
       loadSample: () => IDLE_MACHINE,
       onTaskStage: (event) => {
-        if (!("agent" in event)) {
+        if ("stage" in event) {
           stages.push(event.stage)
         }
       },
@@ -221,7 +221,7 @@ function stageScenarios(hostName: string): void {
         {
           toolCalling: toolCallingOf(hostName),
           onTaskStage: (event) => {
-            if (!("agent" in event)) {
+            if ("stage" in event) {
               stages.push(event.stage)
             }
           },

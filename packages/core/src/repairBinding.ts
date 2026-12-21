@@ -6,7 +6,7 @@ import { commandArgument, repairCommandPrefixPattern } from "./patterns.ts"
 import { MAKINA_PERMISSIONS, permissionCallName } from "./permissions.ts"
 import { formatDuration } from "./progress.ts"
 import { draftRepairPacket, repairPacket } from "./promptsRepair.ts"
-import { repairAgentSink, repairStageReport } from "./repairCard.ts"
+import { repairAgentSink, repairNoticeReport, repairStageReport } from "./repairCard.ts"
 import { RepairDriver } from "./repairDriver.ts"
 import { type AdmittedRun, checkoutOf } from "./repairRun.ts"
 import { roleMilestone } from "./sessionActivity.ts"
@@ -66,8 +66,9 @@ function bindRepairDriver(
   const notice = requiredTargetsNotice(run.targets)
   // The raw request leads so attachment mention offsets stay valid.
   const brief = `${run.prompt.text ?? ""}\n\n${packet}\n\n${notice}`
+  const onCards = repairNoticeReport(deps, run)
   const report = (text: string): void => {
-    run.operation?.log(text)
+    onCards(text)
     ignoreRejection(roleMilestone(deps.api, parentId, `Repair: ${text}`, { stage: "repair" }))
   }
   const turns = {

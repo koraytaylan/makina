@@ -39,6 +39,10 @@ function itemAction(
 /** Why the record of an item no step works on is waiting, or undefined while a step does work on it. */
 function betweenSteps(ctx: NowContext, record: NowIntake): string | undefined {
   const { plans, state, branch } = record
+  // The block of the intake step, or of the reading, says what happens to it.
+  if (ctx.working.has(record.key)) {
+    return undefined
+  }
   if (record.partsRetry !== undefined) {
     return oneLine(`deferred. ${record.partsRetry.cause}`, NOW_NOTE_CHARACTERS)
   }

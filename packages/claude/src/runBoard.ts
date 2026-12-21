@@ -9,11 +9,21 @@
 
 import { agentsAfterStage, type CardAgent, withAgent } from "@makina/core/cardAgents.ts"
 import { printableStart } from "@makina/core/excerpt.ts"
-import type { TaskAgentEvent, TaskCardEvent, TaskStageEvent } from "@makina/core/factoryTypes.ts"
+import type {
+  TaskAgentEvent,
+  TaskCardEvent,
+  TaskNoticeEvent,
+  TaskStageEvent,
+} from "@makina/core/factoryTypes.ts"
 import { reloadSafeRegistry } from "@makina/core/hostRegistry.ts"
 import type { RoleTaskRef } from "@makina/core/sessionShapes.ts"
 import type { StageCard, StageRecord } from "@makina/core/stageRecord.ts"
-import { appendTaskLog, type TaskLogLine, taskLogLineOf } from "@makina/core/taskLog.ts"
+import {
+  appendTaskLog,
+  type TaskLogLine,
+  taskLogLineOf,
+  taskNoticeLine,
+} from "@makina/core/taskLog.ts"
 import { PANE_TEXT_CHARACTERS } from "./paneFields.ts"
 
 /** How many tasks the board remembers; the task least recently heard of is dropped first. */
@@ -125,8 +135,20 @@ function recordCardAgent({ plan, task, agent }: TaskAgentEvent): void {
 function recordTaskStage(event: TaskCardEvent): void {
   if ("agent" in event) {
     recordCardAgent(event)
+  } else if ("notice" in event) {
+    recordCardNotice(event)
   } else {
     recordStageReport(event)
+  }
+}
+
+/** Adds one notice to its card's log; a card the board has no stage of drops it. */
+function recordCardNotice(event: TaskNoticeEvent): void {
+  const key = boardKey(event.plan, event.task)
+  const entry = boardEntries().get(key)
+  if (entry !== undefined) {
+    const log = appendTaskLog(entry.log, taskNoticeLine(event))
+    holdEntry(boardEntries(), key, { ...entry, log })
   }
 }
 

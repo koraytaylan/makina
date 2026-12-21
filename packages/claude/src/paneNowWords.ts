@@ -61,6 +61,8 @@ const ACTION_KINDS: Readonly<Record<NowActionKind, true>> = {
   repair: true,
   plan: true,
   dismiss: true,
+  watch: true,
+  unwatch: true,
 }
 const AGENT_STATES: Readonly<Record<NowAgentState, true>> = {
   queued: true,

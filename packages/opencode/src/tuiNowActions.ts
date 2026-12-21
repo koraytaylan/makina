@@ -12,6 +12,7 @@ import { checkoutRoot } from "@makina/core/dashboard.ts"
 import { errorMessage } from "@makina/core/errorMessage.ts"
 import { SESSION_ID_FIELD } from "@makina/core/externalKeys.ts"
 import { reloadSafeRegistry } from "@makina/core/hostRegistry.ts"
+import { requestWatchStop } from "@makina/core/modeControl.ts"
 import {
   type ActionChoice,
   type ActionCommand,
@@ -73,6 +74,7 @@ function viewActionKeys(scope: string, view: NowView): Set<string> {
       keys.add(actionKey(scope, action))
     }
   }
+  add(view.watch.actions ?? [])
   for (const block of view.blocks) {
     add(block.actions)
   }
@@ -283,13 +285,46 @@ async function pressNowAction(
   }
 }
 
+/** What a confirmed action came to: nothing, done and already said, or a command sent. */
+type Carried = "nothing" | "done" | { readonly queuedIn?: string }
+
+/** Do what was confirmed: a stop or a dismissal at once, anything else as a command to the session. */
+async function carryOut(
+  context: TuiContext,
+  action: NowAction,
+  choice: ActionChoice,
+  origin: SidebarOrigin,
+): Promise<Carried> {
+  const { sessionId, root: scope } = origin
+  switch (action.kind) {
+    case "stop":
+      if (await stopDashboardPlan(context, scope, choice.args)) {
+        return "done"
+      }
+      return "nothing"
+    case "dismiss":
+      await dismissOperation(scope, choice.args)
+      return "done"
+    case "unwatch":
+      // Asked for at once: a command would wait behind the conversation's turn.
+      await requestWatchStop(scope)
+      tell(context, "It interrupts active work, then stops.", "info", "Stop requested")
+      return "done"
+    default:
+      if ((await sendCommandToSession(context, sessionId, choice)) === "queue") {
+        return { queuedIn: sessionId }
+      }
+      return {}
+  }
+}
+
 async function confirmAction(
   context: TuiContext,
   action: NowAction,
   origin: SidebarOrigin,
   steps: NonNullable<ReturnType<typeof actionSteps>>,
 ): Promise<void> {
-  const { sessionId, root: scope } = origin
+  const { root: scope } = origin
   const key = actionKey(scope, action)
   const holds = actionHolds()
   const held = holds.get(key)
@@ -298,7 +333,7 @@ async function confirmAction(
     return
   }
   holds.set(key, { scope, sent: false, expiresAt: Number.POSITIVE_INFINITY })
-  let queuedIn: string | undefined
+  let carried: Carried = "nothing"
   let choice: ActionChoice | undefined
   try {
     choice = await chosenStep(context, steps, action.kind === "dismiss")
@@ -312,19 +347,7 @@ async function confirmAction(
       showStale(context, action)
       return
     }
-    if (action.kind === "stop") {
-      if (!(await stopDashboardPlan(context, scope, choice.args))) {
-        holds.delete(key)
-        return
-      }
-    } else if (action.kind === "dismiss") {
-      await dismissOperation(scope, choice.args)
-    } else {
-      const delivery = await sendCommandToSession(context, sessionId, choice)
-      if (delivery === "queue") {
-        queuedIn = sessionId
-      }
-    }
+    carried = await carryOut(context, action, choice, origin)
   } catch (cause) {
     holds.delete(key)
     tell(
@@ -335,8 +358,16 @@ async function confirmAction(
     )
     return
   }
+  if (carried === "nothing") {
+    holds.delete(key)
+    return
+  }
+  let queuedIn: string | undefined
+  if (carried !== "done") {
+    ;({ queuedIn } = carried)
+  }
   holds.set(key, { scope, sent: true, queuedIn, expiresAt: Date.now() + RUN_ADMISSION_GRACE_MS })
-  if (action.kind !== "stop" && action.kind !== "dismiss") {
+  if (carried !== "done") {
     showSent(context, choice, queuedIn)
   }
 }

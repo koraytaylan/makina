@@ -10,6 +10,8 @@ import {
   REPAIR_COMMAND_NAME,
   RETRY_TASK_COMMAND_NAME,
   STOP_PLAN_COMMAND_TEXT,
+  WATCH_COMMAND_TEXT,
+  WATCH_STOP_ARGUMENT,
 } from "./commandText.ts"
 import { itemLabel } from "./nowViewText.ts"
 import type { NowAction } from "./nowViewTypes.ts"
@@ -38,6 +40,7 @@ const ITEM_CONFIRM_LABEL = "Take it up ✓"
 const REPAIR_CONFIRM_LABEL = "Review it ✓"
 const PLAN_CONFIRM_LABEL = "Plan it ✓"
 const DISMISS_CONFIRM_LABEL = "Dismiss it ✓"
+const WATCH_CONFIRM_LABEL = "Start the watch ✓"
 
 /** Characters of a goal the question of planning it again quotes. */
 const QUOTED_GOAL_CHARACTERS = 120
@@ -110,6 +113,10 @@ function actionCommand(action: NowAction): ActionCommand | undefined {
     case "dismiss":
       // The stop command also removes the notice of work that already ended.
       return commandOf(STOP_PLAN_COMMAND_TEXT.name, action.target)
+    case "watch":
+      return { name: WATCH_COMMAND_TEXT.name, args: "" }
+    case "unwatch":
+      return { name: WATCH_COMMAND_TEXT.name, args: WATCH_STOP_ARGUMENT }
     default:
       return undefined
   }
@@ -166,6 +173,10 @@ function singleStep(action: NowAction, command: ActionCommand): [string, string]
       return [`Plan this goal again: ${quoted(command.args)}`, PLAN_CONFIRM_LABEL]
     case "dismiss":
       return ["Dismiss this notice? Nothing else changes.", DISMISS_CONFIRM_LABEL]
+    case "watch":
+      return ["Start the watch of this repository?", WATCH_CONFIRM_LABEL]
+    case "unwatch":
+      return [action.question ?? "Stop the watch?", STOP_PLAN_CONFIRM_LABEL]
     default:
       return undefined
   }
@@ -252,4 +263,5 @@ export {
   retryEffect,
   START_CONFIRM_LABEL,
   STOP_PLAN_CONFIRM_LABEL,
+  WATCH_CONFIRM_LABEL,
 }

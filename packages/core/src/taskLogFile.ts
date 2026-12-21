@@ -8,7 +8,7 @@ import { mkdir, rm } from "node:fs/promises"
 import { dirname, join } from "node:path"
 import { slugDir } from "./checkpoint.ts"
 import { errorMessage } from "./errorMessage.ts"
-import type { TaskCardEvent, TaskStageEvent } from "./factoryTypes.ts"
+import type { TaskCardEvent, TaskNoticeEvent, TaskStageEvent } from "./factoryTypes.ts"
 import { readBoundedStateFile } from "./fsBoundedRead.ts"
 import { PRIVATE_DIRECTORY_MODE, PRIVATE_FILE_MODE, writeFileAtomic } from "./fsPath.ts"
 import { reloadSafeRegistry } from "./hostRegistry.ts"
@@ -23,6 +23,7 @@ import {
   MAX_TASK_LOG_FILE_LINES,
   type TaskLogLine,
   taskLogLineOf,
+  taskNoticeLine,
 } from "./taskLog.ts"
 
 const TASK_LOG_SEGMENT_LINES = 100
@@ -225,7 +226,7 @@ async function removeObsoleteSegment(path: string, task: string, index: number):
   }
 }
 
-async function appendLogLine(event: TaskStageEvent, path: string): Promise<void> {
+async function appendLogLine(event: TaskStageEvent | TaskNoticeEvent, path: string): Promise<void> {
   const { root, plan, task } = event
   const source = await readTaskLogSource(root, plan, task)
   const existing = parseTaskLog(source?.text, task)
@@ -261,7 +262,7 @@ async function appendLogLine(event: TaskStageEvent, path: string): Promise<void>
       )
     })
   }
-  const line = taskLogLineOf(event, MAX_TASK_LOG_FILE_CHARACTERS)
+  const line = logLineOf(event)
   const lines = [...previousLines.slice(archivedCount * TASK_LOG_SEGMENT_LINES), line]
   await writeFileAtomic(path, JSON.stringify({ task, index: nextIndex, lines }), {
     mode: PRIVATE_FILE_MODE,
@@ -273,6 +274,14 @@ async function appendLogLine(event: TaskStageEvent, path: string): Promise<void>
   if (source?.fromHashed) {
     await rm(hashedTaskLogPath(root, plan, task), { force: true })
   }
+}
+
+/** The line the full log keeps of `event`. */
+function logLineOf(event: TaskStageEvent | TaskNoticeEvent): TaskLogLine {
+  if ("notice" in event) {
+    return taskNoticeLine(event, MAX_TASK_LOG_FILE_CHARACTERS)
+  }
+  return taskLogLineOf(event, MAX_TASK_LOG_FILE_CHARACTERS)
 }
 
 /** The named file changes atomically after publishing completed segments and before pruning them. */

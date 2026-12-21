@@ -8,6 +8,7 @@ import {
   type OperationDetail,
   type OperationEndState,
   type OperationRetry,
+  type OperationState,
 } from "./operationShape.ts"
 import { sha256Hex } from "./sha256.ts"
 import {
@@ -45,7 +46,11 @@ interface OperationStart {
   readonly request?: string
   readonly plans?: readonly string[]
   readonly branch?: string
+  /** The key of the tracker item it works on. */
+  readonly item?: string
   readonly cause?: string
+  /** It begins by waiting for a person, so its first card already says so. */
+  readonly person?: boolean
   /** The action offered when its process dies before it settles. */
   readonly retry?: OperationRetry
 }
@@ -96,9 +101,14 @@ function newCard(ref: string, start: OperationStart, control: string | undefined
   if (start.request !== undefined) {
     request = sha256Hex(start.request).slice(0, DIGEST_CHARACTERS)
   }
+  let state: OperationState = "working"
+  if (start.person === true) {
+    state = "person"
+  }
   return {
     id: `${OPERATION_CARD_PREFIX}${ref}`,
     kind: "operation",
+    ...(start.item !== undefined && { item: start.item }),
     title: bounded(start.title, MAX_WORK_TEXT_CHARACTERS) || start.name,
     stage: bounded(start.stage ?? "setup", MAX_WORK_STAGE_CHARACTERS),
     note: bounded(start.note, MAX_WORK_NOTE_CHARACTERS),
@@ -110,7 +120,7 @@ function newCard(ref: string, start: OperationStart, control: string | undefined
       ref,
       name: start.name,
       running: start.running,
-      state: "working",
+      state,
       ...(start.repair === true && { repair: true }),
       ...(start.augments === true && { augments: true }),
       ...(start.yields === true && { yields: true }),

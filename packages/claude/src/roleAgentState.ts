@@ -7,6 +7,7 @@ import type { createSerializer } from "@makina/core/sequential.ts"
 import type { BridgeProducer } from "./bridgeQueue.ts"
 import type { RoleStartScope } from "./roleAgentLaunch.ts"
 import type { createHostProof } from "./roleAgentProbe.ts"
+import type { RoleWaits } from "./roleAgentShown.ts"
 import type { AgentRole, AgentTurn } from "./roleAgentTurns.ts"
 import type { RoleChannel } from "./roleChannel.ts"
 import type { RoleCredentials } from "./roleRegistry.ts"
@@ -87,6 +88,8 @@ interface AgentState {
   prove: ReturnType<typeof createHostProof>
   /** The person was told a stop of the session is holding roles back. */
   pausedNotice: boolean
+  /** What roles wait for right now, as the view shows it. */
+  readonly waits: RoleWaits
   watch: ReturnType<typeof setInterval> | undefined
   probing: boolean
   /** The id of the stopped role every finished role's agent is bound to, once one was retired. */

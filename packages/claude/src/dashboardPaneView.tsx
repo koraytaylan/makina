@@ -12,7 +12,7 @@
  * first model arrives, or when reading it failed, the tree shows that state in one line instead.
  */
 
-import { STOP_COMMAND_NAME } from "../../core/src/commandText.ts"
+import { STOP_COMMAND_NAME, STOP_EVERY_RUN_TEXT } from "../../core/src/commandText.ts"
 import { displayWidth } from "../../core/src/displayWidth.ts"
 import type { NowAction } from "../../core/src/nowViewTypes.ts"
 import type { ModElements, ModNode } from "./modTypes.js"
@@ -74,7 +74,7 @@ const MIN_PANE_COLUMNS = 30
 const LOADING_TEXT = `Loading the ${PANE_TITLE} dashboard...`
 
 /** The footer's tail while anything is under way: how to stop it. */
-const FOOTER_TEXT = `/${STOP_COMMAND_NAME} stops every run`
+const FOOTER_TEXT = STOP_EVERY_RUN_TEXT
 /** What the footer leads with while a plan row draws a button. */
 const PLAN_PRESS_HINT_TEXT = "Press start or stop on a plan"
 
@@ -176,7 +176,9 @@ function footerLines(
   } else if (active === PANE_NOW_TAB && hint !== "") {
     parts.push(hint)
   }
-  if (RUNNING_STATES.includes(state)) {
+  // A hint of the view that already says how to stop is not followed by the same words.
+  const said = active === PANE_NOW_TAB && hint.includes(`/${STOP_COMMAND_NAME}`)
+  if (RUNNING_STATES.includes(state) && !said) {
     parts.push(FOOTER_TEXT)
   }
   if (parts.length === 0) {

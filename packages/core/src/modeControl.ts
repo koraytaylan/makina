@@ -387,6 +387,12 @@ function requestWatchStop(checkout: string): Promise<void> {
   return requestControlStop(WATCH, checkout, WATCH_TOKEN)
 }
 
+/** Whether the watch of `checkout`'s repository was asked to stop and has not ended yet. */
+async function watchStopRequested(checkout: string, repository?: string): Promise<boolean> {
+  const resolved = repository ?? (await repositoryIdentity(checkout))
+  return pathPresent(controlStopPath(WATCH, resolved, WATCH_TOKEN))
+}
+
 function watchRecordPath(repository: string): string {
   return join(controlDir(WATCH, repository), WATCH_RECORD_NAME)
 }
@@ -554,5 +560,6 @@ export {
   WATCH_STOP_REASON,
   watchIsLive,
   watchRecordPath,
+  watchStopRequested,
   writeWatchRecord,
 }

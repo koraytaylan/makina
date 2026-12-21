@@ -52,7 +52,7 @@ test(
       },
       {
         onTaskStage: (event) => {
-          if (!("agent" in event)) {
+          if ("stage" in event) {
             events.push(event)
           }
         },

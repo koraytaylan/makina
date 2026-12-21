@@ -15,11 +15,16 @@ type OperationEndState = "failed" | "rejected" | "answers" | "interrupted" | "ac
 
 type OperationState = OperationLiveState | OperationEndState
 
+/** The operations of an intake step, of a watch that ended and of one item's run that ended. */
+const INTAKE_OPERATION = "Intake"
+const WATCH_OPERATION = "Watch"
+const ITEM_RUN_OPERATION = "Item run"
+
 /** The action that starts an ended operation again, or takes it further. */
 interface OperationRetry {
-  kind: "repair" | "approve" | "start" | "resume" | "plan" | "check"
+  kind: "repair" | "approve" | "start" | "resume" | "plan" | "check" | "watch"
   label: string
-  /** The command's argument: a repair's or an approval's target, the plan of a start or resume, or the goal to plan. */
+  /** The command's argument: a repair's or an approval's target, the plan of a start or resume, the goal to plan, or `watch`. */
   target: string
 }
 
@@ -92,7 +97,7 @@ const RETRY_RULES: readonly Rule[] = [
   {
     key: "kind",
     required: true,
-    valid: oneOf(["repair", "approve", "start", "resume", "plan", "check"]),
+    valid: oneOf(["repair", "approve", "start", "resume", "plan", "check", "watch"]),
     expected: "an action kind",
   },
   { key: "label", required: true, valid: name, expected: "a line" },
@@ -173,10 +178,13 @@ export type {
   OperationState,
 }
 export {
+  INTAKE_OPERATION,
+  ITEM_RUN_OPERATION,
   MAX_OPERATION_LINES,
   MAX_OPERATION_PLANS,
   MAX_OPERATION_TEXT_CHARACTERS,
   MAX_RETRY_TARGET_CHARACTERS,
   operationEnded,
   operationIssue,
+  WATCH_OPERATION,
 }

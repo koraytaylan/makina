@@ -264,7 +264,7 @@ test("a direct-calling host resumes an unloaded run and reports its stages", asy
   await directInstance(neutralView(api), root, {
     ...DIRECT_CALLING,
     onTaskStage: (event) => {
-      if (!("agent" in event)) {
+      if ("stage" in event) {
         stages.push(event.stage)
       }
     },

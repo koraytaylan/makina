@@ -21,6 +21,7 @@ import type { Notifier } from "./sessionActivity.ts"
 import { SessionInterruptedError } from "./sessionInterruptedError.ts"
 import type { FactoryConfig } from "./types.ts"
 import { saveWatchActivity } from "./watchActivityRecord.ts"
+import { WATCH_NAME } from "./watchNames.ts"
 import type { WorkSource } from "./workSource.ts"
 
 /**
@@ -30,12 +31,21 @@ import type { WorkSource } from "./workSource.ts"
  */
 type PassStep =
   | { readonly kind: "next" }
-  | { readonly kind: "ended"; readonly notice: string }
+  | {
+      readonly kind: "ended"
+      readonly notice: string
+      /** The run did what it was asked, so nothing of it stays on the view. */
+      readonly done?: true
+    }
   | {
       readonly kind: "wait"
       readonly reason: string
       readonly keyed?: string
       readonly intakeAt?: number
+      /** The pass could not do something: the view shows the reason until a pass does without one. */
+      readonly trouble?: true
+      /** What the view says of the failure, where it says more than the reason does. */
+      readonly detail?: string
     }
   | { readonly kind: "scan"; readonly reason: string }
   | { readonly kind: "halted"; readonly slug: string }
@@ -48,36 +58,19 @@ function waitFor(reason: string): Extract<PassStep, { kind: "wait" }> {
   return { kind: "wait", reason }
 }
 
+/** The wait of a step that failed for `reason`. */
+function troubleFor(reason: string): Extract<PassStep, { kind: "wait" }> {
+  return { kind: "wait", reason, trouble: true }
+}
+
 function intakeFailure(watch: WatchSession, what: string, error: unknown): PassStep {
   const reason = `${what}: ${errorMessage(error)}`
   const at = HttpRequestError.retryTime(error)
   if (at !== undefined && at > Date.now() + watch.ports.pollMs(watch.config)) {
     watch.intakeRetry = { config: watch.config, reason, at }
-    return { kind: "wait", reason, intakeAt: at }
+    return { kind: "wait", reason, intakeAt: at, trouble: true }
   }
-  return waitFor(reason)
-}
-
-/** The watch's name at the start of its notices. */
-const WATCH_NAME = "Makina watch"
-
-/** An item key that is an issue number. */
-const NUMBER_KEY = /^\d+$/u
-
-/** The name a run scoped to one tracker item begins its notices with: `Makina implementation of #335`, or of its key. */
-function itemRunName(key: string): string {
-  if (NUMBER_KEY.test(key)) {
-    return `Makina implementation of #${key}`
-  }
-  return `Makina implementation of ${key}`
-}
-
-/** What a watch is called in its notices and status: the watch, or the item it is scoped to. */
-function runName(item: string | undefined): string {
-  if (item === undefined) {
-    return WATCH_NAME
-  }
-  return itemRunName(item)
+  return troubleFor(reason)
 }
 
 /** What the watch reaches outside itself; the command binds the real ones (see `watchPorts`). */
@@ -142,6 +135,13 @@ interface WatchActivity {
   keyedNow?: KeyedStep
   /** When it looks again, in milliseconds since the epoch, while it waits for that. */
   nextLookAt?: number
+  /** When the step in `now` began, in milliseconds since the epoch. */
+  since?: number
+  /** It works on the step in `now`, rather than waiting for its next look. */
+  busy?: boolean
+  /** What the last pass could not do, and when it is tried again where that time is known. */
+  trouble?: string
+  retryAt?: number
 }
 
 /**
@@ -184,7 +184,15 @@ type WatchSession = WatchHost &
     /** A failed look delays only that delivery, while its record and phase stay the same. */
     readonly requestRetries: Map<
       string,
-      { state: string; feedbackStopped?: true; failures: number; at: number; reason: string }
+      {
+        state: string
+        feedbackStopped?: true
+        failures: number
+        at: number
+        reason: string
+        /** The service named the time of the next look. */
+        named?: true
+      }
     >
     /** The current linked blocker has its own retry, distinct even from an identical local slug. */
     linkedRequest?: string
@@ -216,15 +224,20 @@ function noteActivity(watch: Pick<WatchSession, "root" | "activity" | "log">): v
 
 /**
  * Record what the watch does now. `keyed` is the same step with its tracker item named by key
- * alone, where it names one by title; `lookAt` is when it looks again, while it waits for that.
+ * alone, where it names one by title; `lookAt` is when it looks again, while it waits for that;
+ * `busy` says it works on the step. A step repeated in the same words keeps the time it began.
  */
 function doingNow(
   watch: Pick<WatchSession, "root" | "activity" | "log">,
   now: string,
-  options: { keyed?: string; lookAt?: number } = {},
+  options: { keyed?: string; lookAt?: number; busy?: boolean } = {},
 ): void {
   const { activity } = watch
+  if (activity.now !== now || activity.since === undefined) {
+    activity.since = Date.now()
+  }
   activity.now = now
+  activity.busy = options.busy
   activity.nextLookAt = options.lookAt
   if (options.keyed !== undefined) {
     activity.keyedNow = { said: now, keyed: options.keyed }
@@ -289,15 +302,13 @@ export {
   didSomething,
   doingNow,
   intakeFailure,
-  itemRunName,
   keyedStep,
   NEXT_PASS,
   noteActivity,
-  runName,
   say,
   sayOnce,
+  troubleFor,
   WAIT_SUBJECT,
-  WATCH_NAME,
   waitFor,
   watchActivities,
 }

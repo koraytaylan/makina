@@ -59,6 +59,13 @@ function ViewTail(props: ListProps & { view: NowView }) {
           <For each={idleLines(props.view, props.drawing)}>
             {(line) => <LineView line={line} palette={props.palette} />}
           </For>
+          <ActionLines
+            actions={props.view.watch.actions ?? []}
+            drawing={props.drawing}
+            indent=""
+            palette={props.palette}
+            onAct={props.onAct}
+          />
         </box>
       </Show>
       <For each={props.view.quiet}>
@@ -129,6 +136,15 @@ function NowPanel(props: {
           <For each={watchLines(view(), props.drawing)}>
             {(line) => <LineView line={line} palette={props.palette} />}
           </For>
+          <Show when={!view().idle}>
+            <ActionLines
+              actions={view().watch.actions ?? []}
+              drawing={props.drawing}
+              indent=""
+              palette={props.palette}
+              onAct={props.onAct}
+            />
+          </Show>
           <For each={failureLines(view(), props.error, props.drawing.width)}>
             {(line) => (
               <text fg={props.palette.error} wrapMode="none">

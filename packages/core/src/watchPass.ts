@@ -53,6 +53,7 @@ import {
   type PassStep,
   say,
   sayOnce,
+  troubleFor,
   type WatchSession,
 } from "./watchSession.ts"
 
@@ -72,6 +73,8 @@ interface RequestWait {
   readonly reason: string
   readonly keyed: string
   readonly retryAt: number
+  /** Whether the service named that time, as a rate limit does, rather than the watch's backoff. */
+  readonly named?: boolean
 }
 
 /** A watch cannot continue with a stale restart record. */
@@ -255,7 +258,7 @@ async function followLinkedBlocker(
   if (recheck !== undefined) {
     return recheck
   }
-  doingNow(watch, `looking at the request of ${name}`)
+  doingNow(watch, `looking at the request of ${name}`, { busy: true })
   try {
     const result = await watch.ports.lookLinked(
       root,
@@ -311,6 +314,7 @@ async function delayRequest(
     failures,
     at: Math.max(Date.now() + delay, retryAt),
     reason,
+    ...(retryAt > 0 && { named: true }),
   })
   didLast(watch, reason, `could not look at the request of ${plan.slug}`)
   await sayOnce(watch, requestSubject(plan.slug), `${watch.name}: ${reason}`)
@@ -337,7 +341,7 @@ async function lookAtRequest(
     return
   }
   const { slug } = plan
-  doingNow(watch, `looking at the request of ${slug}`)
+  doingNow(watch, `looking at the request of ${slug}`, { busy: true })
   const unanswered = watch.rounds.get(slug) === plan.state
   if (unanswered) {
     await sayOnce(
@@ -474,6 +478,7 @@ function reviewWait(watch: WatchSession, plan: PlanInReview): PassStep | Request
       reason: retry.reason,
       keyed,
       retryAt: retry.at,
+      ...(retry.named && { named: true }),
     }
   }
   let request = "its request"
@@ -500,10 +505,9 @@ async function readSettings(watch: WatchSession): Promise<PassStep | undefined> 
     watch.config = await loadFactoryConfig(watch.root)
     return undefined
   } catch (error) {
-    return {
-      kind: "wait",
-      reason: `the factory settings cannot be read (${errorMessage(error)}); fix them and the watch carries on`,
-    }
+    return troubleFor(
+      `the factory settings cannot be read (${errorMessage(error)}); fix them and the watch carries on`,
+    )
   }
 }
 
@@ -609,7 +613,7 @@ async function runNextPlan(
   if (held !== undefined) {
     return { kind: "wait", reason: refusalReason(held.refusal) }
   }
-  doingNow(watch, `running ${target.slug}`)
+  doingNow(watch, `running ${target.slug}`, { busy: true })
   if (watch.said.has(deferredSubject(target.slug))) {
     return admitTarget(watch, target)
   }
@@ -674,7 +678,7 @@ async function passStep(watch: WatchSession): Promise<PassStep | RequestWait> {
   }
   const { log, root, notify, control } = watch
   const read = plansForPass(() => readPlans(watch))
-  doingNow(watch, "looking for a run under way")
+  doingNow(watch, "looking for a run under way", { busy: true })
   const underway = await awaitUnderwayRun(
     root,
     undefined,
@@ -714,8 +718,9 @@ function watchStep(watch: WatchSession): Promise<PassStep | RequestWait> {
     if (someWrappedError(error, (cause) => cause instanceof WatchHistoryError)) {
       throw error
     }
-    return { kind: "wait", reason: errorMessage(error) }
+    return troubleFor(errorMessage(error))
   })
 }
 
+export type { RequestWait }
 export { watchStep }

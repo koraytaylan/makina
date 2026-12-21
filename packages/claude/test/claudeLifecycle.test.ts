@@ -250,7 +250,7 @@ test("a task stage reaches the host's own listener first, then asks the mod to r
   const stage = { root: "/repo", plan: "0001-plan", task: "widget", stage: "gate", at: 1 }
   const heard: string[] = []
   redrawingStageListener((event) => {
-    if (!("agent" in event)) {
+    if ("stage" in event) {
       heard.push(`${event.task}:${event.stage}:${calls.length}`)
     }
   }, queue)(stage)

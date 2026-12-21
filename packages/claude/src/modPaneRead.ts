@@ -23,6 +23,7 @@ import {
 import { type CommandOutcome, engineCommandOutcome, logDebug } from "./modSupport.ts"
 import type { ModHookContext } from "./modTypes.js"
 import { LEGACY_PANE_REQUEST_ARGUMENT, PANE_REQUEST_ARGUMENT, parsePaneModel } from "./paneModel.ts"
+import { markBandUnavailable } from "./progressBandHook.ts"
 
 /**
  * Registry name of the pane state the dashboard render hook draws, shared by the command and the
@@ -75,6 +76,7 @@ function liveActionKeys(shown: PaneShown): Set<string> {
       addSection(section)
     }
   }
+  addActions(shown.now.view.watch.actions ?? [])
   for (const block of shown.now.view.blocks) {
     addBlock(block)
   }
@@ -108,14 +110,20 @@ function reconcilePressedActions(shown: PaneShown): void {
   }
 }
 
-/** The line the pane shows when the engine's pane model cannot be read. */
-const PANE_UNREADABLE_TEXT = `${PRODUCT_NAME}: dashboard data could not be read`
+/** What the pane says after a failed read, so a person knows what happens next. */
+const PANE_NEXT_STEP = `It is read again at the next update; if it stays, reconnect the ${PRODUCT_NAME} server with /mcp.`
+
+/** The line the pane shows when the engine's pane model cannot be read and no cause may be shown. */
+const PANE_UNREADABLE_TEXT = `${PRODUCT_NAME}: dashboard data could not be read. ${PANE_NEXT_STEP}`
 
 /** The debug sentence for a pane refresh that failed; the raw error stays out of it. */
 const PANE_REFRESH_FAILED_TEXT = "the dashboard pane could not be refreshed"
 
 /** Most characters of a failure a debug line carries; the rest is omitted. */
 const MAX_REPORTED_ERROR_CHARACTERS = 512
+
+/** The most characters of a cause the pane's line carries. */
+const MAX_SHOWN_CAUSE_CHARACTERS = 200
 
 /** What a failure line calls the pane's internal request, in place of the request command's name. */
 const PANE_REQUEST_LABEL = "the dashboard request"
@@ -167,6 +175,16 @@ function paneHolder(): PaneHolder {
 /** The debug line of a failed read; its detail never shows the internal request command. */
 function readFailure(detail: string): string {
   return `${PANE_REFRESH_FAILED_TEXT}: ${detail.replaceAll(commandLabel(MOD_REQUEST_COMMAND_NAME), PANE_REQUEST_LABEL)}`
+}
+
+/** The pane's line for a failed read, with the cause the failure names, if it names one. */
+function unreadableLine(failure: string): string {
+  const prefix = `${PANE_REFRESH_FAILED_TEXT}: `
+  if (!failure.startsWith(prefix)) {
+    return PANE_UNREADABLE_TEXT
+  }
+  const cause = printableExcerpt(failure.slice(prefix.length), MAX_SHOWN_CAUSE_CHARACTERS)
+  return `${PRODUCT_NAME}: dashboard data could not be read (${cause}). ${PANE_NEXT_STEP}`
 }
 
 /** The mod's internal request command, sent with the argument of each read the pane makes. */
@@ -222,7 +240,7 @@ async function readDashboardPane($: ModHookContext): Promise<string | undefined>
     return undefined
   }
   if (typeof read === "string") {
-    holder.state = PANE_UNREADABLE_TEXT
+    holder.state = unreadableLine(read)
     return read
   }
   holder.plans = read.plans
@@ -235,6 +253,17 @@ async function readDashboardPane($: ModHookContext): Promise<string | undefined>
     logPaneFailure($, readFailure(plainCauseText(error)))
   }
   return undefined
+}
+
+/**
+ * The pane's and band's state once the mod gave up on the engine: nothing the engine sends can say
+ * so, and the view last drawn would read as current. A read in flight is overtaken.
+ */
+function markEngineLost(cause: string): void {
+  const holder = paneHolder()
+  holder.reading += 1
+  holder.state = `${PRODUCT_NAME}: lost the connection to the engine (${printableExcerpt(cause, MAX_SHOWN_CAUSE_CHARACTERS)}). Run a ${PRODUCT_NAME} command to reconnect; if that fails, reconnect the ${PRODUCT_NAME} server with /mcp.`
+  markBandUnavailable()
 }
 
 /** Refreshes the pane's model; a failure is logged once per run of identical failures, and a success clears the run. */
@@ -262,6 +291,7 @@ export {
   actionPressKey,
   DASHBOARD_PANE_REGISTRY_NAME,
   logPaneFailure,
+  markEngineLost,
   PANE_REFRESH_FAILED_TEXT,
   PANE_UNREADABLE_TEXT,
   paneHolder,

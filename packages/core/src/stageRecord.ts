@@ -11,7 +11,12 @@ import { agentsAfterStage, type CardAgent, isCardAgents, withAgent } from "./car
 import { slugDir } from "./checkpoint.ts"
 import { errorMessage } from "./errorMessage.ts"
 import { codePointPrefix } from "./excerpt.ts"
-import type { TaskAgentEvent, TaskCardEvent, TaskStageEvent } from "./factoryTypes.ts"
+import type {
+  TaskAgentEvent,
+  TaskCardEvent,
+  TaskNoticeEvent,
+  TaskStageEvent,
+} from "./factoryTypes.ts"
 import { readBoundedStateFile } from "./fsBoundedRead.ts"
 import { PRIVATE_DIRECTORY_MODE, PRIVATE_FILE_MODE, writeFileAtomic } from "./fsPath.ts"
 import { reloadSafeRegistry } from "./hostRegistry.ts"
@@ -23,7 +28,13 @@ import {
   isPositiveSafeInteger,
 } from "./record.ts"
 import { createKeyedSerializer } from "./sequential.ts"
-import { appendTaskLog, isTaskLogLine, type TaskLogLine, taskLogLineOf } from "./taskLog.ts"
+import {
+  appendTaskLog,
+  isTaskLogLine,
+  type TaskLogLine,
+  taskLogLineOf,
+  taskNoticeLine,
+} from "./taskLog.ts"
 import type { WorkCardWriter } from "./workCardShape.ts"
 import { workCardWriter } from "./workCards.ts"
 
@@ -112,6 +123,16 @@ function recordedAgent(record: StageRecord, event: TaskAgentEvent): StageRecord 
   return { ...record, cards: { ...record.cards, [event.task]: { ...card, agents } } }
 }
 
+/** `record` with the notice on its card's log; a card the record has no stage of drops it. */
+function recordedNotice(record: StageRecord, event: TaskNoticeEvent): StageRecord {
+  const card = record.cards[event.task]
+  if (card === undefined) {
+    return record
+  }
+  const log = appendTaskLog(card.log, taskNoticeLine(event))
+  return { ...record, cards: { ...record.cards, [event.task]: { ...card, log } } }
+}
+
 /**
  * `record` after `event`. A stage report replaces the task's card with its log extended and its
  * agents kept as its stage allows, preserves the stage start clock across same-stage updates, and
@@ -121,6 +142,9 @@ function recordedAgent(record: StageRecord, event: TaskAgentEvent): StageRecord 
 function recordedStage(record: StageRecord, event: TaskCardEvent): StageRecord {
   if ("agent" in event) {
     return recordedAgent(record, event)
+  }
+  if ("notice" in event) {
+    return recordedNotice(record, event)
   }
   const previous = record.cards[event.task]
   const sameStage = previous !== undefined && previous.stage === event.stage

@@ -10,9 +10,10 @@ import {
   liveModeAttempts,
   readWatchRecord,
   registeredWatchOf,
+  watchStopRequested,
 } from "./modeControl.ts"
 import { repositoryIdentity } from "./stateHome.ts"
-import { readWatchActivity } from "./watchActivityRecord.ts"
+import { readWatchActivity, type WatchActivityRecord } from "./watchActivityRecord.ts"
 
 /**
  * Where the watch stands. `on` has `now`, `last` and `nextLookAt` when the watch's own record of
@@ -38,7 +39,33 @@ type WatchView =
       readonly now?: string
       readonly last?: string
       readonly nextLookAt?: number
+      /** When the step in `now` began. */
+      readonly nowSince?: number
+      /** It works on the step, rather than waiting for its next look. */
+      readonly busy?: true
+      /** What its last pass could not do, and when it tries again where that time is known. */
+      readonly trouble?: string
+      readonly retryAt?: number
+      /** A person asked it to stop, and it has not ended yet. */
+      readonly stopping?: true
     }
+
+/** What the watch's own record of its steps says, as the view carries it. */
+function stepOf(activity: WatchActivityRecord | undefined) {
+  if (activity === undefined) {
+    return {}
+  }
+  const { now, last, nextLookAt, since, busy, trouble, retryAt } = activity
+  return {
+    now,
+    ...(last !== undefined && { last }),
+    ...(nextLookAt !== undefined && { nextLookAt }),
+    ...(since !== undefined && { nowSince: since }),
+    ...(busy !== undefined && { busy }),
+    ...(trouble !== undefined && { trouble }),
+    ...(retryAt !== undefined && { retryAt }),
+  }
+}
 
 /** The watch of `root`'s repository as a view reads it. */
 async function watchView(root: string, repository?: string | Promise<string>): Promise<WatchView> {
@@ -60,15 +87,13 @@ async function watchView(root: string, repository?: string | Promise<string>): P
       return { kind: "resumes", ...scoped, since: record.startedAt }
     }
     const activity = await readWatchActivity(root, record?.startedAt, resolved)
+    const stopping = await watchStopRequested(root, resolved)
     return {
       kind: "on",
       ...scoped,
       ...(record !== undefined && { since: record.startedAt }),
-      ...(activity !== undefined && {
-        now: activity.now,
-        ...(activity.last !== undefined && { last: activity.last }),
-        ...(activity.nextLookAt !== undefined && { nextLookAt: activity.nextLookAt }),
-      }),
+      ...stepOf(activity),
+      ...(stopping && { stopping: true as const }),
     }
   } catch (error) {
     return { kind: "unreadable", cause: errorMessage(error) }

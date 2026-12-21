@@ -20,6 +20,11 @@ import {
   runTaskTallyCount,
 } from "./runTaskView.ts"
 
+/** How a block names the tracker item `key` it is about, beside the plans and branches it names. */
+function itemSubjectKey(key: string): string {
+  return `item:${key}`
+}
+
 /** The item a tracker record names, for a card or a block that belongs to it. */
 function itemRef(record: NowIntake): NowItemRef {
   const { url: address } = record
@@ -139,4 +144,13 @@ function tasksText(count: number): string {
 }
 
 export type { RailKind }
-export { itemRef, itemSubject, planSubject, progressOf, railKindOf, railOf, tasksText }
+export {
+  itemRef,
+  itemSubject,
+  itemSubjectKey,
+  planSubject,
+  progressOf,
+  railKindOf,
+  railOf,
+  tasksText,
+}

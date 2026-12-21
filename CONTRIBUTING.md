@@ -380,6 +380,11 @@ reviewers must check these manually:
   shown beside it is a violation of this article, even when the work is correct
   and only waiting: the gap between a card appearing and its first visible
   activity is a defect to fix at its source, never a delay to accept.
+- Every slash command of either host, every tool a model can call and every
+  piece of work a host holds in the background is classified in
+  `test/viewClassification.ts`: the tests that read the Now view while it runs,
+  or why it ends at once. A new one does not land without its entry and, where
+  it takes long enough to see, its test.
 - An install or uninstall changes only the hosts it names: the other host's
   entries and settings stay byte for byte, and an install for OpenCode alone
   never needs Claude Code.

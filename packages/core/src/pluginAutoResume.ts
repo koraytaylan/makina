@@ -217,7 +217,7 @@ async function resumeShownRun(input: ResumeInput, shown: ShownResume | undefined
       throw error
     }
   }
-  await resumeInterruptedRun({ ...input, stopped, gaveUp: shown?.gaveUp })
+  await resumeInterruptedRun({ ...input, stopped, gaveUp: shown?.gaveUp, waiting: shown?.waiting })
 }
 
 /**
@@ -326,6 +326,7 @@ type LockWaitResult = { kind: ResumeOutcome } | DeferredResume
  */
 async function announceLockWait(input: ResumeInput, loaded: LoadedResume): Promise<void> {
   const { root, slug } = input
+  input.waiting?.("Waiting for the run lock of an earlier host to release, then resuming.")
   const checkpoint = loaded.checkpoint ?? (await loadCheckpoint(root, slug).catch(() => undefined))
   const sessionId = checkpoint?.invokingSessionID
   if (sessionId !== undefined) {

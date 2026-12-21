@@ -243,6 +243,7 @@ function createRoleAgents(options: RoleAgentOptions): RoleAgents {
     watch: undefined,
     probing: false,
     pausedNotice: false,
+    waits: new Map(),
     retired: undefined,
   }
   return {

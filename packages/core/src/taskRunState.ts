@@ -12,7 +12,7 @@ import { isFatalRunFault } from "./selfRepair.ts"
 import { roleMilestone } from "./sessionActivity.ts"
 import type { PromptOptions } from "./sessions.ts"
 import type { TaskProgress } from "./taskDriveTypes.ts"
-import { announceHostStage, type TaskStageDetail } from "./taskStages.ts"
+import { announceHostStage, reportTaskNotice, type TaskStageDetail } from "./taskStages.ts"
 import type { TokenStage } from "./tokenUsage.ts"
 
 function taskStage(deps: FactoryDeps, stage: string, detail?: TaskStageDetail): Promise<void> {
@@ -26,21 +26,14 @@ function taskTurnOptions(
   what: string,
   signal: AbortSignal | undefined = deps.taskSignal,
 ): PromptOptions {
+  const report = (text: string): void => {
+    reportTaskNotice(deps, text)
+    ignoreRejection(roleMilestone(deps.api, deps.invokingSessionID, text, { stage: "wait" }))
+  }
   return {
     ...roleTurnOptions(deps, signal, stage),
-    onNotice: (text) =>
-      ignoreRejection(
-        roleMilestone(deps.api, deps.invokingSessionID, `${what}: ${text}`, { stage: "wait" }),
-      ),
-    onWait: (elapsedMs) =>
-      ignoreRejection(
-        roleMilestone(
-          deps.api,
-          deps.invokingSessionID,
-          `${what} still running after ${formatDuration(elapsedMs)}.`,
-          { stage: "wait" },
-        ),
-      ),
+    onNotice: (text) => report(`${what}: ${text}`),
+    onWait: (elapsedMs) => report(`${what} still running after ${formatDuration(elapsedMs)}.`),
   }
 }
 

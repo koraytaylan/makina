@@ -56,6 +56,8 @@ interface PlanningView {
   readonly step: (step: PlanningStep) => void
   /** Say the planning branch and plans, once authoring created them. */
   readonly batch: (record: PlanningRecord) => void
+  /** Add a line to the card's log: a role's recovery step, or how long its turn has run. */
+  readonly note: (text: string) => void
   /** Add the row of a role waiting for a slot; the role reports the rest through the row it gets. */
   readonly role: (name: string) => PlanningRoleRow
   /**
@@ -209,6 +211,7 @@ const NO_PLANNING_VIEW: PlanningView = {
   stopped: new AbortController().signal,
   step: noop,
   batch: noop,
+  note: noop,
   role: () => ({ running: noop, ended: noop }),
   end: () => Promise.resolve(),
 }
@@ -249,6 +252,7 @@ async function openPlanningView(
         retry: repairOf(record),
       })
     },
+    note: (text) => operation.log(text),
     role: roleRows(operation),
     end: (close) => {
       if (close === undefined || operation.stopped.aborted) {

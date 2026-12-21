@@ -11,12 +11,34 @@ import { loadFactoryConfig, parseFactoryConfig } from "./config.ts"
 import { errorMessage, isRefusal } from "./errorMessage.ts"
 import { owningCheckoutRoot, tryRepositoryRoot } from "./gitRepository.ts"
 import { isLegacyScopedWatch, resumableWatch, type WatchRecord } from "./modeControl.ts"
+import type { OperationRetry } from "./operationShape.ts"
 import { canonicalDirectory, type Log } from "./pluginContract.ts"
 import { notifier } from "./sessionActivity.ts"
 import { sessionLocation } from "./sessions.ts"
 import type { FactoryConfig } from "./types.ts"
 import { beginWatch, type WatchWorkflows, watchPorts } from "./watch.ts"
-import { runName, say, WATCH_NAME } from "./watchSession.ts"
+import { runName, WATCH_NAME } from "./watchNames.ts"
+import { keepWatchEnd } from "./watchOutcome.ts"
+import { say } from "./watchSession.ts"
+
+/** Keep on the view of `root` why the watch that was on did not resume, and what starts it again. */
+function keepNotResumed(
+  root: string,
+  item: string | undefined,
+  why: string,
+  log: Log,
+): Promise<void> {
+  let retry: OperationRetry = { kind: "watch", label: "start the watch again", target: "watch" }
+  if (item !== undefined) {
+    retry = { kind: "start", label: "run it again", target: item }
+  }
+  return keepWatchEnd(
+    root,
+    item,
+    { state: "action", cause: why, summary: `It was not resumed: ${why}`, retry },
+    log,
+  )
+}
 
 /** The record of the watch this instance resumes, or undefined when it resumes none. */
 async function watchToResume(
@@ -45,6 +67,12 @@ async function watchToResume(
     log(
       `${WATCH_NAME} of ${root} was not resumed: its conversation ${record.sessionId} cannot be read (${errorMessage(error)}); the record is kept for a later load`,
     )
+    await keepNotResumed(
+      root,
+      record.item,
+      `its conversation cannot be read (${errorMessage(error)}).`,
+      log,
+    )
     return undefined
   }
   if ((await canonicalDirectory(location)) !== (await canonicalDirectory(directory))) {
@@ -66,17 +94,25 @@ async function startingSettings(root: string, log: Log): Promise<FactoryConfig> 
 /** Resume the watch this instance's location hosts, if any; every failure is logged, never thrown. */
 async function resumeWatchAtLoad(workflows: WatchWorkflows, directory: string): Promise<void> {
   const { log } = workflows
+  let resuming: WatchRecord | undefined
   try {
     const record = await watchToResume(workflows, directory)
     if (record === undefined) {
       return
     }
+    resuming = record
     const { root, sessionId, item } = record
     const notify = notifier(workflows.api, sessionId)
     if (isLegacyScopedWatch(record)) {
       await say(
         { log, notify },
         `${runName(record.item)} was not resumed: its saved record has no verified tracker. Verify the original tracker in the settings, then run /${IMPLEMENT_COMMAND_NAME} ${record.item} again.`,
+      )
+      await keepNotResumed(
+        root,
+        item,
+        "its saved record has no verified tracker. Verify the tracker in the settings.",
+        log,
       )
       return
     }
@@ -100,6 +136,9 @@ async function resumeWatchAtLoad(workflows: WatchWorkflows, directory: string): 
     )
   } catch (error) {
     log(`${WATCH_NAME} was not resumed: ${errorMessage(error)}`)
+    if (resuming !== undefined) {
+      await keepNotResumed(resuming.root, resuming.item, errorMessage(error), log)
+    }
   }
 }
 

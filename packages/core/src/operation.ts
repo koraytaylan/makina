@@ -175,6 +175,8 @@ async function startOperation(
   }
   const line = workCardLine(card, log)
   line.bind(root)
+  // On screen before the work it shows begins to change anything.
+  await line.written()
   const stopped = control?.signal ?? new AbortController().signal
   stopped.addEventListener(
     "abort",

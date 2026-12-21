@@ -56,6 +56,14 @@ function taskLogLineOf(
   return { kind, text: codePointPrefix(text, maxCharacters), at: event.at }
 }
 
+/** The line a notice of a role's turn adds to its task's log. */
+function taskNoticeLine(
+  event: { notice: string; at: number },
+  maxCharacters: number = MAX_TASK_LOG_CHARACTERS,
+): TaskLogLine {
+  return { kind: "stage", text: codePointPrefix(event.notice, maxCharacters), at: event.at }
+}
+
 /** Whether `value` is a log line this module wrote, with text no longer than a full log keeps. */
 function isTaskLogLine(value: unknown): value is TaskLogLine {
   return (
@@ -92,4 +100,5 @@ export {
   shownTaskLog,
   TASK_LOG_GLYPHS,
   taskLogLineOf,
+  taskNoticeLine,
 }

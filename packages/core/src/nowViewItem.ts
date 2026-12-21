@@ -8,11 +8,12 @@ import { approvalDrafts } from "./nowViewApproval.ts"
 import { NOW_CAUSE_CHARACTERS, NOW_NOTE_CHARACTERS } from "./nowViewBounds.ts"
 import type { NowContext, NowDraft } from "./nowViewContext.ts"
 import type { NowIntake } from "./nowViewInputs.ts"
-import { itemSubject, railOf } from "./nowViewRail.ts"
+import { itemSubject, itemSubjectKey, railOf } from "./nowViewRail.ts"
 import { cardsSection, leftEntries, leftRows, rowsSection } from "./nowViewSections.ts"
 import { clockText, itemLabel, oneLine } from "./nowViewText.ts"
 import type { NowAction, NowCard, NowSubject } from "./nowViewTypes.ts"
 import { INTAKE_QUEUE_BLOCKED, itemAction } from "./nowViewWatch.ts"
+import { watchStops } from "./nowViewWatchBlocks.ts"
 import { readingCard, readingSentence } from "./nowViewWorkCards.ts"
 import type { StoredWorkCard } from "./workCards.ts"
 
@@ -49,7 +50,7 @@ function readingDraft(ctx: NowContext, card: StoredWorkCard): NowDraft {
         ...cardsSection("working", [readingCard(card, ctx.now)]),
         ...rowsSection("left-out", leftRows(leftEntries(record, card), key)),
       ],
-      actions: [],
+      actions: watchStops(ctx),
     },
     group: "working",
     at: 0,
@@ -115,7 +116,7 @@ function blockedDraft(ctx: NowContext, record: NowIntake, planStaged: boolean): 
     },
     group: "needs",
     at: record.savedAt ?? 0,
-    slugs: [],
+    slugs: [itemSubjectKey(record.key)],
   }
 }
 

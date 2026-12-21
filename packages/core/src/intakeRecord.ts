@@ -3,6 +3,7 @@
  * the authority on what was taken, so an unreadable or invalid record is a failure naming its file,
  * never an empty state, and an item is never taken twice because its record was damaged.
  */
+
 import { lstat, mkdir, readdir } from "node:fs/promises"
 import { join } from "node:path"
 import { compareCodeUnits } from "./compare.ts"
@@ -25,6 +26,7 @@ import {
 import { type IntakeRecord, intakeRecordIssue, withPostedId } from "./intakeRecordShape.ts"
 import { parseJsonTextOrError } from "./jsonSpans.ts"
 import { createKeyedSerializer, type KeyedSerializer, mapBounded } from "./sequential.ts"
+import { tellStateChange } from "./stateChange.ts"
 import { makinaStateHome, repoKey, repositoryIdentity } from "./stateHome.ts"
 import type { TrackerTarget } from "./workSource.ts"
 
@@ -108,6 +110,7 @@ async function saveIntakeRecord(root: string, record: IntakeRecord): Promise<voi
   const path = join(directory, intakeFileName(record.key))
   await mkdir(directory, { recursive: true, mode: PRIVATE_DIRECTORY_MODE })
   await writeFileAtomic(path, JSON.stringify(record), { mode: PRIVATE_FILE_MODE })
+  tellStateChange()
 }
 
 /**

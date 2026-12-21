@@ -19,6 +19,11 @@ interface BandHolder {
   paneShown?: boolean
 }
 
+/** Shows the band as unavailable without asking the engine, which the mod can no longer reach. */
+function markBandUnavailable(): void {
+  progressBandHolder().state = { kind: "unavailable" }
+}
+
 /** The engine's answer to one /makina request: whether it answered, and its text or refusal. */
 interface BandAnswer {
   readonly ok: boolean
@@ -74,4 +79,4 @@ function registerProgressBand(on: ModOn): void {
   })
 }
 
-export { progressBandHolder, refreshProgressBand, registerProgressBand }
+export { markBandUnavailable, progressBandHolder, refreshProgressBand, registerProgressBand }

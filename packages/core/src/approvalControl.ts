@@ -20,6 +20,7 @@ import {
 } from "./backgroundControl.ts"
 import { PLANNING_BRANCH_PREFIX } from "./checkpoint.ts"
 import type { CleanupFailure } from "./gitWorktree.ts"
+import { tellStateChange } from "./stateChange.ts"
 
 /** Abort reason recorded when the kill switch stops an approval. */
 const APPROVAL_STOP_REASON = "plan approval stopped by the Makina kill switch"
@@ -84,13 +85,21 @@ interface ApprovalControlOptions {
  * `label` names the approval for the person (its plan branch or draft) in stop outcomes;
  * the random token identifies it only internally.
  */
-function startApprovalControl(
+async function startApprovalControl(
   checkout: string,
   parent: AbortSignal,
   label: string,
   options: ApprovalControlOptions = {},
 ): Promise<ApprovalControl> {
-  return startControl(APPROVAL, checkout, parent, { ...options, label })
+  const control = await startControl(APPROVAL, checkout, parent, { ...options, label })
+  tellStateChange()
+  return {
+    ...control,
+    dispose: async () => {
+      await control.dispose()
+      tellStateChange()
+    },
+  }
 }
 
 /**

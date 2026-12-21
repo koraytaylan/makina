@@ -4,6 +4,7 @@
  * panel adds only the words of a poll that failed and the text before the first poll settled.
  */
 
+import { STOP_COMMAND_NAME, STOP_EVERY_RUN_TEXT } from "@makina/core/commandText.ts"
 import type { NowView } from "@makina/core/nowViewTypes.ts"
 import {
   type Drawing,
@@ -93,10 +94,18 @@ function moreBlocksLine(view: NowView, drawing: Drawing): DrawLine[] {
 
 /** The hint under the view, wrapped, or none when the view has none. */
 function hintLines(view: NowView, drawing: Drawing): DrawLine[] {
-  if (view.hint === "") {
+  const parts: string[] = []
+  if (view.hint !== "") {
+    parts.push(view.hint)
+  }
+  const running = view.state === "working" || view.state === "repairing"
+  if (running && !view.hint.includes(`/${STOP_COMMAND_NAME}`)) {
+    parts.push(STOP_EVERY_RUN_TEXT)
+  }
+  if (parts.length === 0) {
     return []
   }
-  return wrapped(view.hint, "muted", true, drawing)
+  return wrapped(parts.join(" · "), "muted", true, drawing)
 }
 
 export {

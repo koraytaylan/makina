@@ -35,7 +35,7 @@ function stageLog() {
   // The stage reports of a run: an agent report changes no stage, note or model.
   const listener = {
     onTaskStage: (event: TaskCardEvent) => {
-      if (!("agent" in event)) {
+      if ("stage" in event) {
         events.push(event)
       }
     },

@@ -2,6 +2,7 @@
 import type { DashboardPlan } from "./dashboardTypes.ts"
 import type { NowIntake, NowRunInput, NowViewInputs } from "./nowViewInputs.ts"
 import type { NowBlock } from "./nowViewTypes.ts"
+import { isOperationCard, operationLive } from "./operationRecords.ts"
 import type { StoredWorkCard } from "./workCards.ts"
 
 /** The inputs and the clock, with the lookups every builder needs. */
@@ -13,6 +14,8 @@ interface NowContext {
   readonly runs: ReadonlyMap<string, NowRunInput>
   /** The reading card of each tracker item, by the item's key. */
   readonly readings: ReadonlyMap<string, StoredWorkCard>
+  /** The keys of the items an intake step works on right now. */
+  readonly working: ReadonlySet<string>
   /** The intake record that owns each plan, by the plan's slug. */
   readonly owners: ReadonlyMap<string, NowIntake>
   /** The intake record that owns each planning branch, by its name. */
@@ -62,6 +65,12 @@ function nowContext(inputs: NowViewInputs, now: number): NowContext {
       readings.set(card.item, card)
     }
   }
+  const working = new Set<string>()
+  for (const card of inputs.workCards.filter(isOperationCard)) {
+    if (card.item !== undefined && operationLive(card)) {
+      working.add(card.item)
+    }
+  }
   const owners = new Map<string, NowIntake>()
   const branches = new Map<string, NowIntake>()
   for (const record of inputs.intake) {
@@ -79,6 +88,7 @@ function nowContext(inputs: NowViewInputs, now: number): NowContext {
     published: inputs.plans.filter((plan) => !(plan.staged || plan.invalidRecord)),
     runs: new Map(inputs.runs.map((run) => [run.slug, run])),
     readings,
+    working,
     owners,
     branches,
     approving: new Set(inputs.approving),
