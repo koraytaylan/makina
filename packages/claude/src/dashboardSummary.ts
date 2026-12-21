@@ -2,8 +2,8 @@
  * The headless /makina summary (D4): the dashboard's plan data as text, for a session with no pane.
  * It reads only the host-neutral dashboard data, so the summary shows the same plans and runs the
  * TUI dashboard shows. It opens with the Now view's state word and the plan count, then one line per
- * block of work under way (its subject, its step and its sentence), then one line per plan. A summary
- * too long for one command reply is paged in whole plan lines, so no plan is dropped. When the
+ * block of work under way (its subject, its step and its sentence), then one line per plan. A long summary
+ * is paged in whole plan lines, so no plan is dropped. When the
  * settings name a tracker, its work follows the plans, one line per item.
  */
 
@@ -20,7 +20,7 @@ import { type DashboardPlan, RUN_STATE_LABELS } from "@makina/core/dashboardType
 import { truncateReason } from "@makina/core/dashboardWaveLabels.ts"
 import type { DashboardWork } from "@makina/core/dashboardWork.ts"
 import { refusalReason } from "@makina/core/errorMessage.ts"
-import { excerpt, printableExcerpt } from "@makina/core/excerpt.ts"
+import { excerpt, printableExcerpt, printableStart } from "@makina/core/excerpt.ts"
 import { emptyNowView } from "@makina/core/nowViewEmpty.ts"
 import type { NowBlock, NowView } from "@makina/core/nowViewTypes.ts"
 import { formatDuration } from "@makina/core/progress.ts"
@@ -130,15 +130,17 @@ function planParts(plan: DashboardPlan, view?: PlanDependencyView): string[] {
 
 /** Most characters one block's summary line keeps, so the header of a page stays far under the reply bound. */
 const MAX_BLOCK_LINE_CHARACTERS = 200
-/** Leave space for all six failures beside eight blocks, commands, a work heading and a whole row. */
-const COMPACT_LINE_CHARACTERS = 120
+/** Reserve the same space even when idle so a changing header cannot move page boundaries. */
+const HEADER_RESERVE = 2200
+/** Keep all eight blocks and six failures beside ten action and quiet lines and the watch. */
+const COMPACT_LINE_CHARACTERS = 60
 
 /** One block of work under way as a line: its subject, its current step and its sentence. */
 function blockLine(block: NowBlock, limit: number): string {
   const { label, title } = block.subject
   const subject = [label, title].filter((part) => part !== undefined).join(" ")
   const step = block.rail.steps[block.rail.current] ?? ""
-  return printableExcerpt(
+  return printableStart(
     [subject, step, block.sentence].filter((part) => part !== "").join(" · "),
     limit,
   )
@@ -149,7 +151,11 @@ function blockLine(block: NowBlock, limit: number): string {
  * line for each block of work under way, each followed by the commands it offers, or what the view says
  * when nothing is; the quiet rows that offer a command close them.
  */
-function summaryHeader(plans: readonly DashboardPlan[], view: NowView): string {
+function summaryHeader(
+  plans: readonly DashboardPlan[],
+  view: NowView,
+  limit = MAX_BLOCK_LINE_CHARACTERS,
+): string {
   const lines = [`${view.state}; ${countOf(plans.length, "plan")}.`]
   if (view.idle !== undefined) {
     const { headline, lines: more } = view.idle
@@ -157,12 +163,8 @@ function summaryHeader(plans: readonly DashboardPlan[], view: NowView): string {
       ...[headline, ...more].map((line) => printableExcerpt(line, MAX_BLOCK_LINE_CHARACTERS)),
     )
   }
-  let limit = MAX_BLOCK_LINE_CHARACTERS
-  if (view.failures.length > 0) {
-    limit = COMPACT_LINE_CHARACTERS
-  }
   for (const failure of view.failures) {
-    lines.push(printableExcerpt(failure, limit))
+    lines.push(printableStart(failure, limit))
   }
   const budget = summaryBudget()
   for (const block of view.blocks) {
@@ -175,7 +177,11 @@ function summaryHeader(plans: readonly DashboardPlan[], view: NowView): string {
     lines.push(printableExcerpt(view.watch.text, MAX_BLOCK_LINE_CHARACTERS))
   }
   lines.push(...quietCommandLines(view, budget))
-  return lines.join("\n")
+  const header = lines.join("\n")
+  if (header.length > HEADER_RESERVE && limit > COMPACT_LINE_CHARACTERS) {
+    return summaryHeader(plans, view, COMPACT_LINE_CHARACTERS)
+  }
+  return header
 }
 
 /** The footer of one page: the lines of `noun` it shows, and the page that shows the next ones when there is one. */
@@ -195,15 +201,15 @@ function pageFooter(
 
 /**
  * The ranges of `lines`, as start (inclusive) and end (exclusive) indexes, that each fit a page under
- * `header`. Every range holds at least one line, so paging always advances.
+ * the reserved header and optional section heading. Every range holds at least one line, so paging always advances.
  */
-function pageRanges(header: string, lines: readonly string[]): Array<readonly [number, number]> {
+function pageRanges(lines: readonly string[], heading = ""): Array<readonly [number, number]> {
   const pageLimit = MAX_COMMAND_TEXT_CHARS - PAGE_FOOTER_RESERVE_CHARACTERS
   const ranges: Array<readonly [number, number]> = []
   let start = 0
   while (start < lines.length) {
     let end = start + 1
-    let length = header.length + 1 + lines[start].length
+    let length = HEADER_RESERVE + heading.length + 1 + lines[start].length
     while (end < lines.length && length + 1 + lines[end].length <= pageLimit) {
       length += 1 + lines[end].length
       end += 1
@@ -221,7 +227,7 @@ function workHeader(work: DashboardWork): string {
 
 /**
  * The summary pages of a checkout's plans under the Now view's opening lines, and of the tracker's
- * work when the settings name one, each within the command reply bound. What fits one reply is a single page with no footer; otherwise each
+ * work when the settings name one, within the command reply bound. A single page has no footer. Each numbered
  * page holds a header, whole lines and a footer, every plan line appears on exactly one page, and the
  * work lines follow the plans on pages of their own under their heading.
  */
@@ -249,16 +255,19 @@ function dashboardSummaryPages(
   if (work !== undefined) {
     workTitle = workHeader(work)
   }
-  const whole = [header, ...lines]
+  const whole = [...lines]
   if (workLines.length > 0) {
     whole.push(workTitle, ...workLines)
   }
-  if (whole.join("\n").length <= MAX_COMMAND_TEXT_CHARS) {
-    return [whole.join("\n")]
+  if (
+    HEADER_RESERVE + whole.reduce((size, line) => size + 1 + line.length, 0) <=
+    MAX_COMMAND_TEXT_CHARS
+  ) {
+    return [[header, ...whole].join("\n")]
   }
-  const planRanges = pageRanges(header, lines)
+  const planRanges = pageRanges(lines)
   const workOpening = [header, workTitle].join("\n")
-  const workRanges = pageRanges(workOpening, workLines)
+  const workRanges = pageRanges(workLines, `\n${workTitle}`)
   const pages = planRanges.length + workRanges.length
   return [
     ...planRanges.map(([first, end], index) =>

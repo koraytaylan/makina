@@ -105,6 +105,23 @@ test("a checkout too large for one reply is paged, and every plan keeps its line
   expect(pages.at(-1)).toMatch(LAST_PAGE_FOOTER)
 })
 
+test("following the next page across watch changes neither skips nor repeats a plan", () => {
+  const plans = Array.from({ length: PAGED_PLAN_COUNT }, (_, index) =>
+    plan(
+      `${String(index + 1).padStart(SLUG_NUMBER_WIDTH, "0")}-plan`,
+      "Improve the shared workflow for developers",
+    ),
+  )
+  const watching = dashboardSummaryPages(plans, undefined, watchingView())
+  const idle = dashboardSummaryPages(plans)
+  expect(watching.length).toBeGreaterThan(1)
+  expect(watching[0]).toContain("next look")
+  expect(idle[0]).not.toContain("next look")
+  const rows = (pages: string[]) => linesOfPages(pages).filter((line) => line.includes("-plan ("))
+  expect(rows([watching[0], ...idle.slice(1)])).toEqual(rows(idle))
+  expect(rows([idle[0], ...watching.slice(1)])).toEqual(rows(watching))
+})
+
 test("a checkout that fits one reply is a single page with no footer", () => {
   const pages = dashboardSummaryPages([plan("0001-a", "A"), plan("0002-b", "B")])
   expect(pages).toHaveLength(1)

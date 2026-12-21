@@ -754,6 +754,24 @@ test("a failed read survives an empty checkout in the Now view and the Claude te
   expect(dashboardSummaryPages([], undefined, view)[0]).toContain(cause)
 })
 
+test("OpenCode lists work together and Claude keeps the same work pages when a read fails elsewhere", () => {
+  const items = Array.from({ length: 100 }, (_, index) => ({
+    key: String(index + 1),
+    title: "Improve the shared workflow for developers",
+    url: "",
+    state: "available" as const,
+  }))
+  const work = { service: "GitHub", selection: "selected", items, more: 0 }
+  expect(workMarkdown(work).match(/^- /gmu)).toHaveLength(items.length)
+  const failure = "Cannot read the approvals under way. Check the repository and retry."
+  const changed = nowView(inputs({ work, failures: [failure] }), NOW)
+  const pages = dashboardSummaryPages([], work, changed)
+  expect(pages.length).toBeGreaterThan(1)
+  expect(pages[0]).toContain("Cannot read the approvals")
+  const ranges = (texts: string[]) => texts.map((text) => text.split("\n").at(-1))
+  expect(ranges(pages)).toEqual(ranges(dashboardSummaryPages([], work)))
+})
+
 test("both dashboards report the first unchecked tracker page instead of an empty queue", () => {
   const nextPage = MAX_SERVICE_PAGES + 1
   const work = { service: "Jira", selection: "project = ABC", items: [], more: 0, nextPage }
