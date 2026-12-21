@@ -83,12 +83,16 @@ export function draftRepairPacket(input: {
     objective: brief.objective,
     dependsOn: brief.dependsOn,
   }))
+  let stopped = ""
+  if (record.unresolved) {
+    stopped = `\n# What stopped authoring\nIndependent review still rejected these plans when authoring spent its last round. These findings are your work: correct each one in every place its claim, design, path, test or number appears across PLAN.md, ARCHITECTURE.md, every task packet and execution/, then search once more for the same defect elsewhere. A plan that validates but still holds one of them is not repaired.\n${record.unresolved}\n`
+  }
   return `You are a Makina repair specialist completing an UNAPPROVED planning batch in its own checkout, ${JSON.stringify(record.directory)} on branch ${record.branch} (base ${record.baseBranch} at ${record.baseOid}). Nothing in it is approved or implemented yet, and its authoring may be incomplete: a missing packet, a missing "Done when" or "Steps", an unproven invariant, or a dangling link is unfinished authoring, not a finding to refuse.
 
 # Objective
 Make every plan of this batch pass validation and approval's proofs, so the batch can be reviewed and approved. The agreed plans are fixed:
 ${JSON.stringify(plans, null, 2)}
-
+${stopped}
 # Rules
 - Author what is missing from each plan's agreed objective, following the authoring contract below. Write the packets, criteria, steps and invariant proofs the plan needs; never weaken a requirement, drop an invariant, or invent a scope that the objective does not state.
 - Keep every plan slug, objective and dependency name as agreed. Do not add or remove plans. A dependency on another plan of the batch must name a plan that exists in it, and a task dependency must name a task of its own plan or an existing numbered plan.

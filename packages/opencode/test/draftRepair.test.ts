@@ -132,9 +132,12 @@ test(
       )
       expect((await savedBatch(root, record.branch)).readyOid).toBeUndefined()
       await rm(dirty)
+      record.unresolved = "math-core: a finding that stopped authoring"
+      await savePlanningRecord(record)
       const readyOid = await markDraftReviewed(record)
       expect(readyOid).toBe(await revParse(record.directory, "HEAD"))
       expect((await savedBatch(root, record.branch)).readyOid).toBe(readyOid)
+      expect((await savedBatch(root, record.branch)).unresolved).toBeUndefined()
     })
   },
   TEST_TIMEOUT_MS,

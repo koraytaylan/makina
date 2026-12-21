@@ -200,6 +200,10 @@ test(
     api.controls.add("failReview")
     await expect(author(planner, [briefs[0]])).rejects.toThrow("budget exhausted")
     expect((await listPlanningRecords(root))[0].readyOid).toBeUndefined()
+    // The last findings stay in the record, so the repair that follows knows what to correct.
+    expect((await listPlanningRecords(root))[0].unresolved).toContain(
+      "Clarify the public addition interface.",
+    )
     await expect(approvePlanningBranch(root, "math-tools")).rejects.toThrow(
       "not independently reviewed",
     )

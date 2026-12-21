@@ -27,6 +27,11 @@ export interface PlanningRecord {
   plans: PlanBrief[]
   readyOid?: string
   approvedOid?: string
+  /**
+   * What stopped authoring: each plan's last findings, set when a plan spent its review budget
+   * and cleared once a repair marks the batch reviewed, so the repair knows its work.
+   */
+  unresolved?: string
 }
 
 /** Live workflow state, kept separate from the durable review/approval record. */

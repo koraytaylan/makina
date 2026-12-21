@@ -24,6 +24,18 @@ test("a planning batch repair brief completes the batch's authoring against its 
   expect(brief).not.toContain("stopped run")
 })
 
+test("a planning batch repair brief names the findings that stopped authoring, and only then", () => {
+  const plain = draftRepairPacket({ record, toolCalling: "direct" })
+  expect(plain).not.toContain("What stopped authoring")
+  const stopped = draftRepairPacket({
+    record: { ...record, unresolved: "0020-seam: add region_tests.rs to a quarantine group" },
+    toolCalling: "direct",
+  })
+  expect(stopped).toContain("# What stopped authoring")
+  expect(stopped).toContain("0020-seam: add region_tests.rs to a quarantine group")
+  expect(stopped).toContain("A plan that validates but still holds one of them is not repaired")
+})
+
 test("a planning batch repair's role contracts verify approvability, not a stopped run's refusal", () => {
   expect(roleContract("reviewer", true)).toContain("Independent read-only planning batch review")
   expect(roleContract("architect", true)).toContain("planning batch repair worker")

@@ -14,6 +14,7 @@ import { safePlanningParents } from "./planningBranch.ts"
 import { commitPlanningFiles, planDocumentPaths } from "./planningFiles.ts"
 import type { PlanningFinding } from "./planningFindings.ts"
 import { planAuthorPrompt } from "./planningPrompts.ts"
+import { savePlanningRecord } from "./planningRecords.ts"
 import { review } from "./planningReview.ts"
 import { replyExcerpt, role } from "./planningRole.ts"
 import type { PlanningState } from "./planningState.ts"
@@ -38,6 +39,9 @@ interface PlanPass {
   earlier: readonly PlanningFinding[]
   round: number
 }
+
+/** The characters of one plan's last findings the batch's record keeps for its repair. */
+const UNRESOLVED_CHARACTERS = 6000
 
 /** The most earlier-round findings a pass carries, newest kept, so the ledger stays bounded. */
 const LEDGER_FINDINGS = 16
@@ -105,6 +109,13 @@ function reviewFeedback(pass: PlanPass): string {
   return `${feedback}\nLatest independent review findings: ${latest}`
 }
 
+/** Keep what a plan's spent budget left unresolved in the batch's record, for the repair that follows. */
+async function recordUnresolved(run: PlanningRun, slug: string, findings: string): Promise<void> {
+  const entry = `${slug}: ${excerpt(findings, UNRESOLVED_CHARACTERS)}`
+  run.record.unresolved = [run.record.unresolved, entry].filter(Boolean).join("\n")
+  await savePlanningRecord(run.record)
+}
+
 async function authorPlan(
   state: PlanningState,
   request: { parent: string; run: PlanningRun; plan: PlanBrief; feedback: string },
@@ -136,6 +147,7 @@ async function planPass(
 ): Promise<void> {
   const { parent, run, plan, pass } = request
   if (pass.round >= run.config.planCriticIterations) {
+    await recordUnresolved(run, plan.slug, passFeedback(pass))
     throw new Error(`plan review budget exhausted for ${plan.slug}: ${pass.feedback}`)
   }
   const files = planDocumentPaths(plan.slug)

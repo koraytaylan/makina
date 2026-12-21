@@ -183,7 +183,7 @@ export async function markDraftReviewed(record: PlanningRecord): Promise<string>
     )
   }
   const readyOid = await revParse(record.directory, "HEAD")
-  await savePlanningRecord({ ...record, readyOid })
+  await savePlanningRecord({ ...record, readyOid, unresolved: undefined })
   return readyOid
 }
 

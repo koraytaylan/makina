@@ -71,7 +71,7 @@ function recordShapeIssue(record: Record<string, unknown>): string | undefined {
   if (missing) {
     return `${missing} is not a string`
   }
-  const optional = ["repository", "readyOid", "approvedOid"]
+  const optional = ["repository", "readyOid", "approvedOid", "unresolved"]
   const malformed = optional.find((field) => !isOptionalString(record[field]))
   if (malformed) {
     return `${malformed} is not a string`
