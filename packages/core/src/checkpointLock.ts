@@ -50,7 +50,7 @@ function ownerlessLockCause(lock: string): string {
   return `the lock ${lock} holds no owner; remove it if no makina process is at work on it`
 }
 
-/** The single plan-level guard directory serializing run, admission, and self-repair lock operations. */
+/** The single plan-level guard directory serializing run, admission and repair lock operations. */
 function planGuardPath(root: string, slug: string): string {
   return join(slugDir(root, slug), "lock.guard")
 }
@@ -184,21 +184,28 @@ function runLockIsLive(root: string, slug: string): Promise<boolean> {
 }
 
 /** A young incomplete lock blocks acquisition but cannot confirm a repair to a person. */
-function selfRepairIsLive(
-  root: string,
-  slug: string,
-  options?: { requireOwner: true },
-): Promise<boolean> {
-  const path = selfRepairLockPath(root, slug)
+function repairLockIsLive(path: string, options?: { requireOwner: true }): Promise<boolean> {
   if (options?.requireOwner) {
     return lockIsLive(path, { ...LIVENESS_RULES, staleMs: 0 })
   }
   return lockIsLive(path, LIVENESS_RULES)
 }
 
+function selfRepairIsLive(
+  root: string,
+  slug: string,
+  options?: { requireOwner: true },
+): Promise<boolean> {
+  return repairLockIsLive(selfRepairLockPath(root, slug), options)
+}
+
 /** Whether a repair a person started holds the plan, judged as {@link runLockIsLive} judges a run lock. */
-function repairIsLive(root: string, slug: string): Promise<boolean> {
-  return lockIsLive(repairLockPath(root, slug), LIVENESS_RULES)
+function repairIsLive(
+  root: string,
+  slug: string,
+  options?: { requireOwner: true },
+): Promise<boolean> {
+  return repairLockIsLive(repairLockPath(root, slug), options)
 }
 
 /** Whether a stop marker may target a live repair, automatic repair or admission rather than be a leftover. */
@@ -224,13 +231,15 @@ function admissionIsLive(root: string, slug: string): Promise<boolean> {
 async function runLockActivity(
   root: string,
   slug: string,
+  includeManualRepair = true,
 ): Promise<"repairing" | "starting" | "running" | undefined> {
-  const [repairing, starting, running] = await Promise.all([
+  const [repairing, starting, running, manual] = await Promise.all([
     selfRepairIsLive(root, slug),
     admissionIsLive(root, slug),
     runLockIsLive(root, slug),
+    includeManualRepair && repairIsLive(root, slug),
   ])
-  if (repairing) {
+  if (repairing || manual) {
     return "repairing"
   }
   if (starting) {
@@ -246,7 +255,7 @@ async function runLockActivity(
  * liveness cannot be determined; a repair a person started is the work this leaves out.
  */
 function runWorkIsLive(root: string, slug: string): Promise<boolean> {
-  return runLockActivity(root, slug).then(
+  return runLockActivity(root, slug, false).then(
     (activity) => activity !== undefined,
     () => true,
   )
@@ -256,12 +265,11 @@ function runWorkIsLive(root: string, slug: string): Promise<boolean> {
  * Whether a stop can reach the plan: its run work ({@link runWorkIsLive}) or a repair a person
  * started, including when a lock's liveness cannot be determined.
  */
-async function runIsStoppable(root: string, slug: string): Promise<boolean> {
-  const [work, repair] = await Promise.all([
-    runWorkIsLive(root, slug),
-    repairIsLive(root, slug).catch(() => true),
-  ])
-  return work || repair
+function runIsStoppable(root: string, slug: string): Promise<boolean> {
+  return runLockActivity(root, slug).then(
+    (activity) => activity !== undefined,
+    () => true,
+  )
 }
 
 /** Whether a live process owns or an unreadable lock blocks the run or admission lock for `slug`. */
@@ -271,6 +279,14 @@ async function liveRunOrAdmission(root: string, slug: string): Promise<boolean> 
     liveLockOwner(admissionLockPath(root, slug), parseLockOwner, pidIsLive).catch(() => true),
   ])
   return runOwner !== undefined || admissionOwner !== undefined
+}
+
+/** A manual repair may need a run lock itself, but no admission or automatic repair can take over its plan. */
+function refuseManualRepair(root: string, slug: string, policy: ReturnType<typeof lockPolicy>) {
+  return refuseLiveLock(repairLockPath(root, slug), repairIsLive(root, slug), {
+    ...policy,
+    message: `a repair appears active for plan '${slug}'`,
+  })
 }
 
 async function acquireAdmissionLock(
@@ -286,6 +302,7 @@ async function acquireAdmissionLock(
     runLocks: options.runLocks,
     ...policy,
     beforeCheck: async () => {
+      await refuseManualRepair(root, slug, policy)
       await refuseLiveLock(runLockPath(root, slug), runLockIsLive(root, slug), {
         ...policy,
         message: `a makina run appears active for plan '${slug}'`,
@@ -314,6 +331,7 @@ async function acquireSelfRepairLock(root: string, slug: string, runLocks?: RunL
     runLocks,
     ...policy,
     beforeCheck: async () => {
+      await refuseManualRepair(root, slug, policy)
       await refuseLiveLock(admissionLockPath(root, slug), admissionIsLive(root, slug), {
         ...policy,
         message: `a start of plan '${slug}' is already being admitted`,

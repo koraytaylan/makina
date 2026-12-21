@@ -1,10 +1,16 @@
 import { readdir } from "node:fs/promises"
 import { basename } from "node:path"
-import { admissionLockPath, runLockPath, selfRepairLockPath, slugDir } from "./checkpoint.ts"
+import {
+  admissionLockPath,
+  repairLockPath,
+  runLockPath,
+  selfRepairLockPath,
+  slugDir,
+} from "./checkpoint.ts"
 import { cacheableSignature, isMissingFileError } from "./fsPath.ts"
 import { boundedCacheScan } from "./hostRegistry.ts"
 
-const LOCK_PATHS = [runLockPath, selfRepairLockPath, admissionLockPath] as const
+const LOCK_PATHS = [runLockPath, selfRepairLockPath, admissionLockPath, repairLockPath] as const
 const MAX_LOCK_FREE_DIRECTORIES = 4096
 
 /** Keep the last poll readable even when this poll visits more directories than fit. */

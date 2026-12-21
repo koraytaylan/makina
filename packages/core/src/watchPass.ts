@@ -149,8 +149,8 @@ async function readPlans(watch: WatchSession): Promise<DashboardPlan[]> {
   const { root, planPoll, attempted } = watch
   const plans = await named("read the plans", () => loadDashboardPlans(root, "schedule", planPoll))
   const active = plans.filter(
-    ({ slug, execution }) =>
-      !attempted.has(slug) &&
+    ({ slug, execution, manualRepair }) =>
+      !(manualRepair || attempted.has(slug)) &&
       (executionRunsTasks(execution) || execution === RUN_STATE_LABELS.repairing),
   )
   await forEachSequentially(active, async ({ slug, checkpoint, execution }) => {

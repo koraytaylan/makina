@@ -30,7 +30,7 @@ interface DashboardFile {
  * liveness, the checkpoint phase and the cooperative stop marker. `unverified`
  * means a run lock exists whose owner cannot be determined; like the host's
  * lock acquisition, displays treat it as possibly live (fail closed).
- * `repairing` is a run whose automatic repair holds its self-repair lock, and `starting` a start
+ * `repairing` covers both manual and automatic repairs, and `starting` a start
  * being admitted under its admission lock before its first checkpoint or run lock exists. `review` is a delivered plan whose
  * request awaits its merge: no process holds it, nothing repairs it, and it is not complete.
  */
@@ -106,6 +106,7 @@ interface DashboardPlan {
   checkpointError?: string
   /** Why the run lock's owner could not be verified, when execution is "lock unverified". */
   lockError?: string
+  manualRepair?: true
   /**
    * Why some plan documents or directories could not be read, kept apart from
    * `checkpointError` so an unreadable document never relabels the run state.
@@ -135,6 +136,7 @@ interface TaskCompletionCounts {
 interface ObservedRunState {
   state: RunState
   lockError?: string
+  manualRepair?: true
 }
 
 export type {

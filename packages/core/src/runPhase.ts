@@ -99,6 +99,14 @@ function runPhase(
 ): RunPhase | undefined {
   switch (plan.execution) {
     case "repairing":
+      if (plan.manualRepair) {
+        return {
+          plan: plan.slug,
+          tone: "repair",
+          headline: "Repairing",
+          detail: [repairStage].filter(Boolean),
+        }
+      }
       return repairPhase(plan, now, repairStage)
     case "starting":
       if (activity?.stage === "preflight") {

@@ -1,12 +1,15 @@
 import { expect, spyOn, test } from "bun:test"
-import { saveCheckpoint } from "../src/checkpoint.ts"
+import { saveCheckpoint, stopRequestPath } from "../src/checkpoint.ts"
 import { acquireAdmissionLock, acquireSelfRepairLock } from "../src/checkpointLock.ts"
 import { requestStop, stopRequestReason } from "../src/checkpointStop.ts"
+import { loadDashboardPlans } from "../src/dashboard.ts"
+import { canRequestStop, offeredForImplementation } from "../src/dashboardRun.ts"
 import { RunLocks } from "../src/lockOwner.ts"
 import { settleStopping } from "../src/modeRuns.ts"
 import type { RunEnding } from "../src/pluginContract.ts"
 import { PluginLifetime } from "../src/pluginLifetime.ts"
 import { repairFailedRun } from "../src/pluginSelfRepair.ts"
+import { holdRepairPlans } from "../src/repairStopHold.ts"
 import { watchStep } from "../src/watchPass.ts"
 import { baseCheckpoint } from "./checkpointFixtures.ts"
 import { seedPermissionPlan } from "./dashboardFixtures.ts"
@@ -98,3 +101,32 @@ test.each(["repairing", "stopping"])(
     expect(start).not.toHaveBeenCalled()
   },
 )
+
+test("the dashboard offers stop during a manual repair and the watch waits without spending an attempt", async () => {
+  const root = await scratch()
+  await initTestRepository(root)
+  await seedPermissionPlan(root)
+  const slug = "0001-partial"
+  await saveCheckpoint(
+    root,
+    baseCheckpoint(root, { slug, phase: "failed", failureReason: "failure" }),
+  )
+  await Bun.write(stopRequestPath(root, slug), "earlier stop")
+  const watch = watchSessionFixture(root)
+  const hold = await holdRepairPlans(root, [slug], () => undefined)
+  try {
+    const [plan] = await loadDashboardPlans(root)
+    expect(plan).toMatchObject({ execution: "repairing", manualRepair: true })
+    expect(canRequestStop(plan)).toBe(true)
+    expect(offeredForImplementation(plan)).toBe(false)
+    expect(await watchStep(watch)).toMatchObject({
+      kind: "wait",
+      reason: expect.stringContaining("being repaired"),
+    })
+    expect(watch.attempted.size).toBe(0)
+  } finally {
+    await hold.release()
+  }
+  const [plan] = await loadDashboardPlans(root)
+  expect(offeredForImplementation(plan)).toBe(true)
+})

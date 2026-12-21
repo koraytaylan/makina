@@ -1,6 +1,6 @@
 import { LEGACY_APPROVAL_PREFIX } from "./approvalWording.ts"
 import { PLANNING_BRANCH_PREFIX } from "./checkpoint.ts"
-import { admissionIsLive, runLockIsLive, selfRepairIsLive } from "./checkpointLock.ts"
+import { admissionIsLive, repairIsLive, runLockIsLive, selfRepairIsLive } from "./checkpointLock.ts"
 import { stopRequested } from "./checkpointStop.ts"
 import type { Checkpoint, TaskCheckpoint } from "./checkpointTypes.ts"
 import { APPROVE_COMMAND_NAME, REPAIR_COMMAND_NAME } from "./commandText.ts"
@@ -145,6 +145,10 @@ async function observeRunState(
     return settledRunState(checkpoint)
   }
   try {
+    // A manual repair can hold a run lock for its own proofs and inherit a previous run's stop.
+    if (await repairIsLive(root, slug, { requireOwner: true })) {
+      return { state: "repairing", manualRepair: true }
+    }
     if (await runLockIsLive(root, slug)) {
       if (checkpoint?.phase === "stopping" || (await stopRequested(root, slug))) {
         return { state: "stopping" }

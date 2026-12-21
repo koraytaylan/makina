@@ -10,6 +10,7 @@ import {
   LockHeldError,
   repairIsLive,
   runIsStoppable,
+  runLockActivity,
 } from "../src/checkpointLock.ts"
 import {
   liftAutomaticRepairStop,
@@ -18,6 +19,7 @@ import {
   stopRequestReason,
 } from "../src/checkpointStop.ts"
 import { compareCodeUnits } from "../src/compare.ts"
+import { observeRunState } from "../src/dashboardRun.ts"
 import { holdRepairPlans } from "../src/repairStopHold.ts"
 import { liveFactoryPlans } from "../src/stopTargets.ts"
 import { NONEXISTENT_PID, plantStaleOwnerlessLock } from "./checkpointFixtures.ts"
@@ -139,6 +141,30 @@ test.each([
   }
 })
 
+test("a live manual repair excludes admissions and automatic repairs without consuming its stop", async () => {
+  const root = await scratch()
+  const { hold, stops } = await held(root, SLUG)
+  try {
+    expect(await runLockActivity(root, SLUG)).toBe("repairing")
+    await requestStop(root, SLUG, "chat")
+    const marker = await markerText(root)
+    const message = `a repair appears active for plan '${SLUG}'`
+    await expect(acquireAdmissionLock(root, SLUG)).rejects.toThrow(message)
+    await expect(acquireAdmissionLock(root, SLUG, { allowSelfRepair: true })).rejects.toThrow(
+      message,
+    )
+    await expect(acquireSelfRepairLock(root, SLUG)).rejects.toThrow(message)
+    expect(await markerText(root)).toBe(marker)
+    expect(await pollUntil(() => stops.length > 0, POLLS)).toBe(true)
+    expect(stops).toEqual(["stop requested from /makina-stop-plan"])
+  } finally {
+    await hold.release()
+  }
+  expect(await runLockActivity(root, SLUG)).toBeUndefined()
+  const release = await acquireAdmissionLock(root, SLUG)
+  await release()
+})
+
 test("a repair lock of a crashed process reads as dead and takes no stop", async () => {
   const root = await scratch()
   await mkdir(slugDir(root, SLUG), { recursive: true })
@@ -158,6 +184,10 @@ test("a repair lock whose owner cannot be judged fails toward stopping", async (
   await plantStaleOwnerlessLock(repairLockPath(root, SLUG))
   expect(await runIsStoppable(root, SLUG)).toBe(true)
   await requestStop(root, SLUG, "dashboard")
+  expect(await stopRequestReason(root, SLUG)).toBe("stop requested from the dashboard")
+  expect((await observeRunState(root, SLUG, undefined)).state).toBe("unverified")
+  await expect(acquireAdmissionLock(root, SLUG)).rejects.toThrow("cannot determine owner")
+  await expect(acquireSelfRepairLock(root, SLUG)).rejects.toThrow("cannot determine owner")
   expect(await stopRequestReason(root, SLUG)).toBe("stop requested from the dashboard")
   await expect(holdRepairPlans(root, [SLUG], () => undefined)).rejects.toThrow(
     "cannot determine owner",

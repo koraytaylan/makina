@@ -51,6 +51,15 @@ test("a run that is working its tasks has no host phase, whatever an old activit
   expect(runPhase(plan("running", { phase: "integrating" }), undefined, NOW)).toBeUndefined()
 })
 
+test("a manual repair names its stage without promising an automatic resume", () => {
+  expect(
+    runPhase({ ...plan("repairing"), manualRepair: true }, undefined, NOW, "checking"),
+  ).toMatchObject({
+    headline: "Repairing",
+    detail: ["checking"],
+  })
+})
+
 test("a run under automatic repair names how long and the blocker, never the finished sweep", () => {
   const failed = {
     phase: "failed" as const,

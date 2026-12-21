@@ -298,11 +298,11 @@ async function readSummary(
     files,
     ...(options.live?.detail && selection === "summary" && { summaryOnly: true as const }),
     staged,
-    // A planning-branch proposal is a batch: it awaits approval only once its authoring reached a reviewed head.
     ...(source && planningBatchFields(source)),
     checkpoint,
     ...metrics,
     ...(checkpointError && { checkpointError }),
+    ...(observed?.manualRepair && { manualRepair: true as const }),
     ...(observed?.lockError && { lockError: observed.lockError }),
     ...(readError && { readError }),
     execution,

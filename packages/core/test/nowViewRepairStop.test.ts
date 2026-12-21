@@ -29,6 +29,13 @@ function stoppedPlan() {
   })
 }
 
+test("a manual repair lock offers stop before its stage card arrives", () => {
+  const plans = [plan(SLUG, { execution: "repairing", manualRepair: true })]
+  const block = only(nowView(inputs({ plans }), NOW))
+  expect(block.headline).toBe("Repairing")
+  expect(block.actions).toEqual([STOP])
+})
+
 test.each([
   ["a failed", failedPlan(SLUG)],
   ["a stopped", stoppedPlan()],

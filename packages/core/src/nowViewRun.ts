@@ -269,7 +269,7 @@ function stoppedByPerson(plan: DashboardPlan): boolean {
 /** The block a plan's run makes, or none when it is quiet: parked, in review without a request under way, landed or not started. */
 function runDraft(ctx: NowContext, plan: DashboardPlan): NowDraft | undefined {
   const owner = ctx.owners.get(plan.slug)
-  if (restingExecutions.has(plan.execution) && hasLiveRepair(ctx, plan)) {
+  if (plan.manualRepair || (restingExecutions.has(plan.execution) && hasLiveRepair(ctx, plan))) {
     return ownRepairDraft(ctx, plan, owner)
   }
   switch (plan.execution) {

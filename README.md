@@ -908,8 +908,9 @@ plan it repairs, from its admission until it ends: the repair interrupts its rol
 reports that it stopped, and removes the stop marker it consumed, so a stop of a
 repair never stops the next run or repair of the plan, and a stop marker an earlier
 run left there is not a stop of the repair. The Now view shows a stop button on the
-block of a repair you started while it is live. A second repair of a plan that a
-repair holds is refused until it ends. Stopping also cancels
+block of a repair you started while it is live. The dashboard shows the plan
+as repairing. Until you finish that repair, Makina refuses competing starts
+and repairs, and the watch waits without counting an attempt. Stopping also cancels
 pending recovery notices and admission checks for a resumed run. An automatic repair steps
 aside only for a live process its lock names; a repair lock that names no owner
 stops the repair with `the lock <path> holds no owner; remove it if no makina
