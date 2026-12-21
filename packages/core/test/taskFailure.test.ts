@@ -8,12 +8,14 @@ import type { TaskRunContext } from "../src/factoryTypes.ts"
 import { gitOk } from "../src/git.ts"
 import { branchHead, revParse } from "../src/gitRepository.ts"
 import { statusClean } from "../src/gitStatus.ts"
+import { withJournal } from "../src/journal.ts"
 import { loadPlan } from "../src/plan.ts"
 import { createSerializer } from "../src/sequential.ts"
 import type { SessionApi } from "../src/sessions.ts"
 import { failTask, stopTask } from "../src/taskFailure.ts"
 import { taskScopeFailure } from "../src/taskGateScope.ts"
 import { removeFixtures } from "./execution.ts"
+import { journalOfType, testJournal } from "./journalFixture.ts"
 import {
   fixture,
   RECOVERY_TEST_TIMEOUT_MS,
@@ -82,6 +84,30 @@ async function taskContext(): Promise<{
   }
   return { context, root: h.root, taskPath: h.taskPath, logs }
 }
+
+test(
+  "a developer scope check reads committed and uncommitted paths once each",
+  async () => {
+    const { context, taskPath } = await taskContext()
+    context.deps.plan.relPath = REL
+    await writeFile(join(taskPath, ".mcp.json"), "{}\n")
+    await gitOk(taskPath, ["add", ".mcp.json"])
+    await gitOk(taskPath, ["commit", "-qm", "test: configuration change"])
+    await writeFile(join(taskPath, "other.ts"), "change\n")
+    const journal = await testJournal()
+    const failure = await withJournal(journal, () => taskScopeFailure(context))
+    expect(failure?.output).toContain("Changes to host configuration are refused: .mcp.json")
+    expect(failure?.output).toContain("Changes outside this task's touches are refused: other.ts.")
+    const commands = (await journalOfType(journal.directory, "git")).flatMap(({ args }) => {
+      if (Array.isArray(args) && (args[0] === "diff" || args[0] === "status")) {
+        return [args[0]]
+      }
+      return []
+    })
+    expect(commands.sort()).toEqual(["diff", "status"])
+  },
+  RECOVERY_TEST_TIMEOUT_MS,
+)
 
 test.each(["true", "false"])(
   "a rename still needs both touches after stopTask preserves it with diff.renames=%s",

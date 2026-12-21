@@ -4,6 +4,7 @@ import { mkdir, writeFile } from "node:fs/promises"
 import { join } from "node:path"
 import process from "node:process"
 import { loadCheckpoint } from "@makina/core/checkpoint.ts"
+import { commandIndex } from "@makina/core/gitHostArguments.ts"
 import { withJournal } from "@makina/core/journal.ts"
 import { mapBounded } from "@makina/core/sequential.ts"
 import { journalEntries, testJournal } from "@makina/core/test/journalFixture.ts"
@@ -40,6 +41,17 @@ type Event = Record<string, unknown>
 function timings(events: Event[], type: string) {
   const selected = events.filter((event) => event.type === type)
   return { count: selected.length, ms: selected.reduce((sum, event) => sum + Number(event.ms), 0) }
+}
+
+function gitCommandsByName(events: Event[]) {
+  const counts = new Map<string, number>()
+  for (const { type, args } of events) {
+    if (type === "git" && Array.isArray(args)) {
+      const name = String(args[commandIndex(args)])
+      counts.set(name, (counts.get(name) ?? 0) + 1)
+    }
+  }
+  return Object.fromEntries(counts)
 }
 
 function scanStages(events: Event[]) {
@@ -110,6 +122,7 @@ function summarize(events: Event[]) {
     gateCommands: timings(events, "gate.command"),
     gatesPassed: events.filter((event) => event.type === "gate.command" && event.passed).length,
     gitCommands: timings(events, "git"),
+    gitCommandsByName: gitCommandsByName(events),
     declaredInputReads: timings(events, "proof.inputs"),
     taskAndPlanStageMs: stageTimes(events),
     runTimings: runs.length,

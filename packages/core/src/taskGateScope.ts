@@ -8,10 +8,10 @@ import type { AppliedFix } from "./gateFix.ts"
 import type { GateResult } from "./gateResult.ts"
 import { gitOk, LITERAL_PATHSPECS } from "./git.ts"
 import { isLockfile } from "./gitMerge.ts"
-import { diffNameOnly, MAKINA_DIR, uncommittedPaths } from "./gitStatus.ts"
+import { diffNameOnly, MAKINA_DIR } from "./gitStatus.ts"
 import {
+  checkoutChangesSince,
   hostConfigurationAmong,
-  hostConfigurationChanged,
   taskScopeRefusal,
 } from "./hostConfigurationChanges.ts"
 import { inPathTree } from "./planPaths.ts"
@@ -32,14 +32,10 @@ async function outOfScopeChanges(context: TaskRunContext): Promise<string[]> {
     planBranch: checkpoint.planBranch,
     planPath: deps.plan.relPath,
   })
-  const configuration = await hostConfigurationChanged(worktree, base)
+  const { changed, configuration } = await checkoutChangesSince(worktree, base)
   if (tstate.architectTakenOver) {
     return configuration
   }
-  const changed = [
-    ...(await diffNameOnly(worktree, ["--no-renames", base, "HEAD", "--"])),
-    ...(await uncommittedPaths(worktree)),
-  ]
   return outsideTouches(context, changed, configuration)
 }
 

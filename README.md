@@ -2576,6 +2576,8 @@ To measure a two-task run from admission through landing, run
 `bun test ./packages/opencode/test/factory.bench.ts` at the repository root.
 It uses scripted roles and 2,000 extra tracked files. Compare the time in each
 stage with the checkout scans and gate commands recorded during the run.
+`gitCommandsByName` counts Git calls by subcommand so you can track repeated
+queries separately from changes in command duration.
 
 To measure the difference between proof scopes, run
 `bun test ./packages/core/test/verification.bench.ts` at the repository root.

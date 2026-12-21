@@ -47,12 +47,14 @@ async function hostConfigurationUncommitted(checkout: string): Promise<string[]>
   return hostConfigurationAmong(checkout, await uncommittedPaths(checkout))
 }
 
-/** The host configuration paths `checkout` changed since commit `base`: committed since it, or not committed. */
-async function hostConfigurationChanged(checkout: string, base: string): Promise<string[]> {
-  return hostConfigurationAmong(checkout, [
-    ...(await hostConfigurationCommitted(checkout, base, "HEAD")),
-    ...(await hostConfigurationUncommitted(checkout)),
+/** Judge configuration and task scope from the same two listings, even for paths changed in both. */
+async function checkoutChangesSince(checkout: string, base: string) {
+  const [committed, pending] = await Promise.all([
+    diffNameOnly(checkout, ["--no-renames", base, "HEAD", "--"]),
+    uncommittedPaths(checkout),
   ])
+  const changed = [...committed, ...pending]
+  return { changed, configuration: hostConfigurationAmong(checkout, changed) }
 }
 
 /**
@@ -152,8 +154,8 @@ function hostConfigurationRule(paths: readonly string[]): string {
 }
 
 export {
+  checkoutChangesSince,
   hostConfigurationAmong,
-  hostConfigurationChanged,
   hostConfigurationCommitted,
   hostConfigurationRule,
   hostConfigurationSince,

@@ -4,8 +4,8 @@ import { dirname, join } from "node:path"
 import { git, gitOk } from "../src/git.ts"
 import { revParse } from "../src/gitRepository.ts"
 import {
+  checkoutChangesSince,
   hostConfigurationAmong,
-  hostConfigurationChanged,
   hostConfigurationCommitted,
   hostConfigurationRule,
   hostConfigurationSince,
@@ -261,17 +261,16 @@ test("hostConfigurationRule names at most eight paths and counts the rest", () =
   expect(rule).not.toContain(`d${NAMED_PATHS}/.mcp.json`)
 })
 
-test("hostConfigurationChanged names what a checkout committed since a commit and what it left uncommitted, once each", async () => {
+test("checkoutChangesSince includes ordinary changes and names each host configuration path once", async () => {
   const { root, base } = await repository()
   await put(root, ".claude/settings.json", "{}\n")
   await commitEverything(root)
   await put(root, ".claude/settings.json", '{"again":true}\n')
   await put(root, "tools/.mcp.json", "{}\n")
   await put(root, "docs/ordinary.md", "ordinary\n")
-  expect(await hostConfigurationChanged(root, base)).toEqual([
-    ".claude/settings.json",
-    "tools/.mcp.json",
-  ])
+  const { changed, configuration } = await checkoutChangesSince(root, base)
+  expect(changed).toContain("docs/ordinary.md")
+  expect(configuration).toEqual([".claude/settings.json", "tools/.mcp.json"])
 })
 
 test("taskScopeRefusal gives the host configuration sentence first and the touches sentence only for the rest", async () => {
