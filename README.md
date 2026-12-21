@@ -2669,6 +2669,9 @@ An approved `checks` entry in a task packet or in `PLAN.md` accepts the same
 because they judge no work.
 
 A task must be able to pass each of its checks by editing only its `touches`.
+A developer renaming a file needs both its old and new paths in `touches`.
+The same rule applies after a stop saves the rename in a commit, regardless
+of Git's `diff.renames` setting.
 A format check follows module declarations into the files they pull in and a
 package-wide lint judges every file of the package, so the plan guide, the
 planning contract and every plan amendment packet tell the author to run such

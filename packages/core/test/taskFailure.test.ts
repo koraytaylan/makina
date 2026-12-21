@@ -12,8 +12,15 @@ import { loadPlan } from "../src/plan.ts"
 import { createSerializer } from "../src/sequential.ts"
 import type { SessionApi } from "../src/sessions.ts"
 import { failTask, stopTask } from "../src/taskFailure.ts"
+import { taskScopeFailure } from "../src/taskGateScope.ts"
 import { removeFixtures } from "./execution.ts"
-import { fixture, REL, recoveryDirectories, SLUG } from "./recoverFixture.ts"
+import {
+  fixture,
+  RECOVERY_TEST_TIMEOUT_MS,
+  REL,
+  recoveryDirectories,
+  SLUG,
+} from "./recoverFixture.ts"
 import { required } from "./required.ts"
 
 afterEach(() => removeFixtures(recoveryDirectories))
@@ -75,6 +82,28 @@ async function taskContext(): Promise<{
   }
   return { context, root: h.root, taskPath: h.taskPath, logs }
 }
+
+test.each(["true", "false"])(
+  "a rename still needs both touches after stopTask preserves it with diff.renames=%s",
+  async (renames) => {
+    const { context, taskPath } = await taskContext()
+    context.deps.plan.relPath = REL
+    await gitOk(taskPath, ["config", "diff.renames", renames])
+    await gitOk(taskPath, ["mv", ".gitignore", "b.ts"])
+    context.task.touches = ["b.ts"]
+    const before = await taskScopeFailure(context)
+    expect(before?.output).toContain("Changes outside this task's touches are refused: .gitignore.")
+    await stopTask(context, "operator stopped")
+    expect(await statusClean(taskPath)).toBe(true)
+    const head = await revParse(taskPath, "HEAD")
+    expect(await taskScopeFailure(context)).toEqual(before)
+    expect(await revParse(taskPath, "HEAD")).toBe(head)
+    expect(await statusClean(taskPath)).toBe(true)
+    context.task.touches.push(".gitignore")
+    expect(await taskScopeFailure(context)).toBeUndefined()
+  },
+  RECOVERY_TEST_TIMEOUT_MS,
+)
 
 test("failTask and stopTask refuse to mutate or commit when the checkout moved off its owned task branch", async () => {
   const { context, root, taskPath, logs } = await taskContext()

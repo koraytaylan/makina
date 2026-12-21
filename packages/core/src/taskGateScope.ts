@@ -37,7 +37,7 @@ async function outOfScopeChanges(context: TaskRunContext): Promise<string[]> {
     return configuration
   }
   const changed = [
-    ...(await diffNameOnly(worktree, [base, "HEAD"])),
+    ...(await diffNameOnly(worktree, ["--no-renames", base, "HEAD", "--"])),
     ...(await uncommittedPaths(worktree)),
   ]
   return outsideTouches(context, changed, configuration)
