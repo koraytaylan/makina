@@ -87,7 +87,7 @@ interface DashboardRunRequest {
   retryTask?: string
 }
 
-/** Hold a request across dashboard reloads until the run is observed or its finite grace expires. */
+/** Hold until observed, or until grace has expired and any queueing session is idle. */
 async function startDashboardRun(options: DashboardRunRequest): Promise<void> {
   const { props, plan, retryTask } = options
   const key = JSON.stringify(
@@ -162,6 +162,8 @@ function showHeldAdmission(
   if (retryTask !== undefined) {
     title = "Task retry already requested"
     message = `${retryTask} of ${slug}: a retry is already pending; the dashboard updates when it takes effect.`
+  } else if (pending.queued && pending.sessionId) {
+    message = `${slug}: a run request was sent to the queue in session ${pending.sessionId}. Check that session before trying again.`
   } else if (!Number.isFinite(pending.expiresAt)) {
     // Older plugin versions recorded neither a deadline nor the session while awaiting the host.
     pending.expiresAt = Date.now() + RUN_ADMISSION_GRACE_MS
@@ -184,6 +186,7 @@ async function dispatchDashboardRun(
     verb = "Queued"
   }
   request.sessionId = sessionId
+  request.queued = delivery === "queue"
   request.expiresAt = Date.now() + RUN_ADMISSION_GRACE_MS
   let name: string = IMPLEMENT_COMMAND_NAME
   let text = plan.slug
@@ -192,7 +195,6 @@ async function dispatchDashboardRun(
     name = RETRY_TASK_COMMAND_NAME
     text = `${plan.slug} ${retryTask}`
     subject = "Task retry"
-    request.queued = delivery === "queue"
   }
   const input = { [SESSION_ID_FIELD]: sessionId, name, text, delivery }
   try {

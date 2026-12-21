@@ -4,7 +4,7 @@
  * silently drifting. Shared outcomes live in `test/parity.e2e.test.ts`.
  */
 
-import { describe, expect, test } from "bun:test"
+import { describe, expect, setSystemTime, test } from "bun:test"
 import { mkdir, readFile, realpath, symlink, writeFile } from "node:fs/promises"
 import { homedir } from "node:os"
 import { join, relative } from "node:path"
@@ -15,6 +15,7 @@ import {
 import { runHostCommand } from "@makina/claude/commands.ts"
 import { dashboardSummaryPages } from "@makina/claude/dashboardSummary.ts"
 import { bindDirectWorkflows } from "@makina/claude/directBinding.ts"
+import { planRow } from "@makina/claude/panePlans.ts"
 import { queueOf } from "@makina/claude/paneQueue.ts"
 import { nowBandEnvelope } from "@makina/claude/progressBand.ts"
 import { BASH_TIMEOUT, ROLE_BASH_TIMEOUT_MS, RUN_IN_BACKGROUND } from "@makina/claude/roleHook.ts"
@@ -62,7 +63,11 @@ import { parseFactoryConfig, readFactoryConfigText } from "@makina/core/config.t
 import { MODEL_ROLES, RETIRED_MODEL_ROLE } from "@makina/core/configModels.ts"
 import { loadDashboardWork } from "@makina/core/dashboardWork.ts"
 import { BASH_PROGRAM } from "@makina/core/execution.ts"
-import { PARENT_ID_KEY, SESSION_ID_FIELD } from "@makina/core/externalKeys.ts"
+import {
+  INVOKING_SESSION_ID_KEY,
+  PARENT_ID_KEY,
+  SESSION_ID_FIELD,
+} from "@makina/core/externalKeys.ts"
 import { loadFactoryProgress } from "@makina/core/factoryProgress.ts"
 import { implementingArchitectRules } from "@makina/core/factoryRoles.ts"
 import { pathPresent } from "@makina/core/fsPath.ts"
@@ -71,6 +76,7 @@ import { branchExists } from "@makina/core/gitRepository.ts"
 import { MAX_SERVICE_PAGES } from "@makina/core/httpClient.ts"
 import { ROLE_LABELS } from "@makina/core/modelPicker.ts"
 import { noop } from "@makina/core/noop.ts"
+import { RUN_ADMISSION_GRACE_MS } from "@makina/core/nowAction.ts"
 import { nowView } from "@makina/core/nowView.ts"
 import { workListingNote } from "@makina/core/nowViewText.ts"
 import { Planning } from "@makina/core/planning.ts"
@@ -85,7 +91,7 @@ import {
 } from "@makina/core/test/execution.ts"
 import { writeCheckpoint, writeProgressFixture } from "@makina/core/test/factoryProgressFixtures.ts"
 import { scriptedSource } from "@makina/core/test/intakeFixture.ts"
-import { inputs, NOW } from "@makina/core/test/nowViewFixture.ts"
+import { failedPlan, inputs, NOW } from "@makina/core/test/nowViewFixture.ts"
 import { mathRepository } from "@makina/core/test/planFixture.ts"
 import { bySandbox } from "@makina/core/test/sandboxMechanism.ts"
 import { within } from "@makina/core/test/timing.ts"
@@ -102,6 +108,7 @@ import {
 import { statusHost } from "@makina/opencode/test/runStatusFixture.ts"
 import { actionHost } from "@makina/opencode/test/tuiSidebarFixture.ts"
 import { createCachedRootResolver } from "@makina/opencode/tuiCommand.ts"
+import { startDashboardRun } from "@makina/opencode/tuiDashboardRun.tsx"
 import { workHeaderNote, workMarkdown } from "@makina/opencode/tuiDashboardWork.ts"
 import { pressNowAction } from "@makina/opencode/tuiNowActions.ts"
 import { toldBy } from "./parityCommandFixture.ts"
@@ -687,6 +694,37 @@ test(
   },
   PARITY_TEST_TIMEOUT_MS,
 )
+
+test("OpenCode holds a queued resume past grace while its session runs, Claude offers a direct resume", async () => {
+  const root = await planningRoot()
+  const plan = failedPlan(PLAN_SLUG, { [INVOKING_SESSION_ID_KEY]: MAIN_CHAT })
+  expect(planRow(plan).action).toBe("resume")
+  const panel = actionHost(root, { running: true, session: MAIN_CHAT })
+  Object.assign(panel.context.ui, { tabs: { enabled: () => false } })
+  const props = {
+    context: panel.context,
+    root,
+    [SESSION_ID_FIELD]: MAIN_CHAT,
+    panelWidth: 0,
+    focused: true,
+    onClose: noop,
+  }
+  const reload = Object.assign(() => Promise.resolve(), { invalidate: noop })
+  const press = () => startDashboardRun({ plan, props, reload })
+  try {
+    await press()
+    setSystemTime(Date.now() + RUN_ADMISSION_GRACE_MS + 1)
+    await press()
+    expect(panel.sent).toEqual([expect.objectContaining({ delivery: "queue", text: PLAN_SLUG })])
+    expect(panel.toasts.at(-1)?.message).toContain(MAIN_CHAT)
+    panel.answers.running = false
+    await press()
+    expect(panel.sent).toHaveLength(2)
+    expect(panel.sent.at(-1)?.delivery).toBe("steer")
+  } finally {
+    setSystemTime()
+  }
+})
 
 test("OpenCode polling retries unresolved checkout roots on the next look; Claude Code can invalidate its directory cache", async () => {
   const root = await realpath(await planningRoot())

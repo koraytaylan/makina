@@ -1192,7 +1192,9 @@ reports it instead of sending a second run, even after a TUI plugin reload.
 Session creation, command delivery and dashboard refresh each have a 30-second
 deadline. If creation times out, press i to try again. If delivery is uncertain,
 check the session named in the notice before retrying. The dashboard holds
-repeat requests for two minutes from dispatch and never resends automatically.
+repeat requests for two minutes from dispatch and, for a queued run or resume,
+while the receiving session is still busy. A repeat press names that session.
+The dashboard never resends automatically.
 For a pending request from an older plugin without a deadline, those two minutes
 start at the first repeat press. A refresh timeout leaves the sent request intact.
 The sidebar groups packets under **Tasks → Workstream → Task**, using **No workstream**
