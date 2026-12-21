@@ -30,6 +30,8 @@ interface ApprovalOptions {
   published?: (slugs: readonly string[]) => void
   /** Told when a later batch's refusal or stop ended the run after an earlier batch landed. */
   halted?: () => void
+  /** Told of the batch that did not land and why, unless a stop of the approval ended it. */
+  refused?: (record: PlanningRecord, error: unknown) => Promise<void>
 }
 
 /**
@@ -61,6 +63,9 @@ async function approvePlanningBatches(
     try {
       reports.push(await approvePlanningBranch(root, record.branch, options))
     } catch (error) {
+      if (!options.signal?.aborted) {
+        await options.refused?.(record, error)
+      }
       if (index === 0) {
         throw error
       }

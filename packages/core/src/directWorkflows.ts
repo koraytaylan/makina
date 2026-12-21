@@ -132,19 +132,25 @@ function requestDirectRestatement(
     return Promise.resolve(refused("Makina planning", new Error("an objective is required")))
   }
   restating.add(sessionId)
-  return admitSessionPrompt(workflows.api, {
-    [SESSION_ID_FIELD]: sessionId,
-    text: planningRestatement(goal, workflows.toolCalling),
-  }).then(
-    () => ({
-      content: `Planning: this chat restates ${excerpt(goal, MAX_OBJECTIVE_EXCERPT_CHARACTERS)} first, then plans it`,
-      started: true,
-    }),
-    (error: unknown) => {
-      restating.delete(sessionId)
-      return refused("Makina planning", error)
-    },
-  )
+  return workflows.planning
+    .announce(sessionId, goal, "restating")
+    .then(() =>
+      admitSessionPrompt(workflows.api, {
+        [SESSION_ID_FIELD]: sessionId,
+        text: planningRestatement(goal, workflows.toolCalling),
+      }),
+    )
+    .then(
+      () => ({
+        content: `Planning: this chat restates ${excerpt(goal, MAX_OBJECTIVE_EXCERPT_CHARACTERS)} first, then plans it`,
+        started: true,
+      }),
+      (error: unknown) => {
+        restating.delete(sessionId)
+        workflows.planning.abandon(sessionId, errorMessage(error))
+        return refused("Makina planning", error)
+      },
+    )
 }
 
 /** Bind the direct workflows to one plugin instance's workflows and lifetime. */

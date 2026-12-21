@@ -321,6 +321,9 @@ function proposalRepairTarget(plan: Pick<DashboardPlan, "planningBranch" | "slug
 
 /** Name the exact approval command for a proposal, or why an invalid record cannot run. */
 function proposalRefusal(plan: DashboardPlan): string {
+  if (plan.planningChanged) {
+    return `Changed since review: planning branch ${plan.planningBranch} moved after its independent review, so it cannot be approved; /${REPAIR_COMMAND_NAME} ${proposalRepairTarget(plan)} reviews it again`
+  }
   if (plan.planningAuthoring) {
     return `Unreviewed: planning branch ${plan.planningBranch} has no independent review yet, so it cannot be approved; /${REPAIR_COMMAND_NAME} ${proposalRepairTarget(plan)} reviews it`
   }

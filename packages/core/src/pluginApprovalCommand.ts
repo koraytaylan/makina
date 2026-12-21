@@ -1,6 +1,11 @@
 /** The plan approval command, which lands a reviewed plan as host-owned background work. */
-import { type ApprovalControl, startApprovalControl } from "./approvalControl.ts"
 import {
+  APPROVAL_LABEL_SEPARATOR,
+  type ApprovalControl,
+  startApprovalControl,
+} from "./approvalControl.ts"
+import {
+  APPROVAL_OPERATION,
   APPROVAL_START_MANY_TEXT,
   APPROVAL_STOP_TEXT,
   APPROVE_COMMAND_TEXT,
@@ -12,6 +17,7 @@ import { approvePlan, preselectLegacyDraft } from "./author.ts"
 import { errorMessage } from "./errorMessage.ts"
 import { SESSION_ID_FIELD } from "./externalKeys.ts"
 import { ignoreRejection } from "./noop.ts"
+import { startOperation } from "./operation.ts"
 import { approveCommandPrefixPattern, commandArgument } from "./patterns.ts"
 import { approvePlanningBatches, selectApprovalBatches } from "./planningApproval.ts"
 import { listPlanningRecords } from "./planningRecords.ts"
@@ -54,9 +60,9 @@ async function approvalCommand(
     commandArgument(input.prompt.text, approveCommandPrefixPattern),
   )
   const notify = notifier(api, input.sessionID)
-  let selected: Awaited<ReturnType<typeof selectApproval>>
+  let selected: Selection | undefined
   let control: ApprovalControl
-  let root: string
+  let root = ""
   const landed: Landed = { slugs: [], halted: false }
   try {
     lifetime.signal.throwIfAborted()
@@ -67,6 +73,12 @@ async function approvalCommand(
         log(`plan approval cleanup failed (${step}): ${errorMessage(error)}`),
     })
   } catch (error) {
+    // Only a refusal of work already selected is one the view can place.
+    if (selected !== undefined) {
+      await Promise.all(
+        selected.subjects.map((subject) => keepRefusal(dependencies.log, root, subject, error)),
+      )
+    }
     await reportApprovalFailure(dependencies, input.sessionID, error)
     return
   }
@@ -101,6 +113,54 @@ async function approvalCommand(
   await started
 }
 
+/** One thing an approval was asked to land, as its refusal is kept: a planning batch or a legacy draft. */
+interface ApprovalSubject {
+  /** The argument that approves it again. */
+  readonly target: string
+  readonly title: string
+  readonly plans: readonly string[]
+  readonly branch?: string
+}
+
+/** What an approval approves: how, the label its control carries and the subjects it names. */
+interface Selection {
+  readonly approve: ApprovalRequest["approve"]
+  readonly label: string
+  readonly subjects: readonly ApprovalSubject[]
+}
+
+/**
+ * Keep why `subject` did not land on the view, until it is approved or saved again. A stop by a
+ * person keeps nothing, and a failure to keep it is logged: the conversation has the cause either way.
+ */
+async function keepRefusal(
+  log: ApprovalDependencies["log"],
+  root: string,
+  subject: ApprovalSubject,
+  error: unknown,
+): Promise<void> {
+  const { target, title, plans, branch } = subject
+  try {
+    const operation = await startOperation(root, {
+      name: APPROVAL_OPERATION,
+      running: "Approving",
+      title,
+      note: `Approving ${title}.`,
+      stoppable: false,
+      plans,
+      ...(branch !== undefined && { branch }),
+    })
+    await operation.settle({
+      state: "failed",
+      summary: "Nothing landed. Fix the cause, then approve it again.",
+      cause: errorMessage(error),
+      retry: { kind: "approve", label: "approve again", target },
+    })
+  } catch (failure) {
+    log(`the refusal of the approval of ${title} was not kept: ${errorMessage(failure)}`)
+  }
+}
+
 /**
  * Read-only pre-selection of what `arg` approves: the staged legacy draft behind the legacy prefix,
  * else the planning batches it names. The approval re-selects these batches by branch under its
@@ -111,21 +171,37 @@ async function selectApproval(selection: {
   root: string
   arg: string
   landed: Landed
-}): Promise<{ approve: ApprovalRequest["approve"]; label: string }> {
+}): Promise<Selection> {
   const { log, root, arg, landed } = selection
   const published = (slugs: readonly string[]): void => {
     landed.slugs.push(...slugs)
   }
   if (arg.startsWith(LEGACY_APPROVAL_PREFIX)) {
-    const draft = arg.slice(LEGACY_APPROVAL_PREFIX.length)
-    await preselectLegacyDraft(root, draft)
+    // The draft's own name labels the approval, so the view knows which draft is being approved.
+    const draft = await preselectLegacyDraft(root, arg.slice(LEGACY_APPROVAL_PREFIX.length))
+    const subject = { target: `${LEGACY_APPROVAL_PREFIX}${draft}`, title: draft, plans: [draft] }
     return {
-      approve: (signal, progress) =>
-        approvePlan({ root, arg: draft, log, signal, progress, published }),
+      approve: async (signal, progress) => {
+        try {
+          return await approvePlan({ root, arg: draft, log, signal, progress, published })
+        } catch (error) {
+          if (!signal.aborted) {
+            await keepRefusal(log, root, subject, error)
+          }
+          throw error
+        }
+      },
       label: draft,
+      subjects: [subject],
     }
   }
   const batches = selectApprovalBatches(await listPlanningRecords(root), arg)
+  const subjectOf = ({ branch, plans }: (typeof batches)[number]): ApprovalSubject => ({
+    target: branch,
+    title: branch,
+    branch,
+    plans: plans.map((plan) => plan.slug),
+  })
   return {
     approve: (signal, progress) =>
       approvePlanningBatches(root, batches, {
@@ -136,8 +212,10 @@ async function selectApproval(selection: {
         halted: () => {
           landed.halted = true
         },
+        refused: (record, error) => keepRefusal(log, root, subjectOf(record), error),
       }),
-    label: batches.map((record) => record.branch).join(", "),
+    label: batches.map((record) => record.branch).join(APPROVAL_LABEL_SEPARATOR),
+    subjects: batches.map(subjectOf),
   }
 }
 

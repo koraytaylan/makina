@@ -130,6 +130,28 @@ function reading(changes: Partial<StoredWorkCard> = {}, rows: WorkRow[] = []): S
   return { ...sampleCard({ rows }), ...changes, stale: false }
 }
 
+/** The card of a planning under way, fresh: waiting for its chat unless `changes` say otherwise. */
+function planningOperation(changes: Partial<StoredWorkCard["operation"]> = {}): StoredWorkCard {
+  return reading({
+    id: "operation:planning-1",
+    kind: "operation",
+    title: "Usage chart",
+    stage: "deciding",
+    note: PLANNING_CHAT_NOTE,
+    operation: {
+      ref: "planning-1",
+      name: "Planning",
+      running: "Planning",
+      state: "chat",
+      keeps: true,
+      ...changes,
+    },
+  })
+}
+
+/** What a planning waiting for its chat says. */
+const PLANNING_CHAT_NOTE = "Discovery is done. If the chat asked a question, answer it there."
+
 /** The inputs of a repository with nothing in it, with `changes` applied. */
 function inputs(changes: Partial<NowViewInputs> = {}): NowViewInputs {
   return {
@@ -194,7 +216,9 @@ export {
   NOW,
   OID_LENGTH,
   only,
+  PLANNING_CHAT_NOTE,
   plan,
+  planningOperation,
   reading,
   record,
   run,

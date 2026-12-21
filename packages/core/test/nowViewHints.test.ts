@@ -1,7 +1,6 @@
 /** The state word, the hint and auto mode's line of the Now view, told from what the view shows. */
 import { expect, test } from "bun:test"
 import { nowView } from "../src/nowView.ts"
-import { WAITING_FOR_CHAT_NOTE } from "../src/planningCard.ts"
 import type { WatchView } from "../src/watchView.ts"
 import {
   failedPlan,
@@ -9,7 +8,7 @@ import {
   inReview,
   NOW,
   plan,
-  reading,
+  planningOperation,
   record,
   run,
   stage,
@@ -103,13 +102,7 @@ test("auto mode keeps the hint that says to check a watch it cannot verify or re
 })
 
 test("a view whose only work waits for the chat is not WORKING and does not say nothing needs you", () => {
-  const card = reading({
-    id: "planning:p",
-    kind: "planning",
-    title: "Usage chart",
-    note: WAITING_FOR_CHAT_NOTE,
-  })
-  const view = nowView(inputs({ workCards: [card] }), NOW)
+  const view = nowView(inputs({ workCards: [planningOperation()] }), NOW)
   expect(view.state).toBe("idle")
-  expect(view.hint).toBe("Nothing is running: the chat's next planning step continues it.")
+  expect(view.hint).toBe("Nothing is running: this chat's next step continues it.")
 })

@@ -3,8 +3,8 @@ import { loadFactoryConfig } from "./config.ts"
 import { BRANCH_REF_PREFIX, gitCommonDir, revParse } from "./gitRepository.ts"
 import { isolatedCheckout, logCheckoutCleanup } from "./lifecycle.ts"
 import { ignoreRejection } from "./noop.ts"
-import { openPlanningCard, type PlanningCardPort } from "./planningCard.ts"
 import { assertDiscoveryUnchanged } from "./planningFiles.ts"
+import type { PlanningView } from "./planningOperation.ts"
 import { PlanningPool } from "./planningPool.ts"
 import { discoveryCorrectionPrompt, discoveryPrompt } from "./planningPrompts.ts"
 import {
@@ -16,10 +16,13 @@ import {
 import { listPlanningRecords } from "./planningRecords.ts"
 import { role } from "./planningRole.ts"
 import {
+  closeForError,
+  closeView,
   forgetRun,
   type PlanningState,
   planningRegistry,
   showWaitingForChat,
+  viewFor,
 } from "./planningState.ts"
 import type { PlanningRun } from "./planningTypes.ts"
 import { resolveRoleModels } from "./roleModels.ts"
@@ -47,8 +50,8 @@ async function discover(
   request: {
     readonly objective: string
     readonly signal: AbortSignal
-    /** The card of a host-driven planning, bound once the run's checkout is known. */
-    readonly card?: PlanningCardPort
+    /** The planning on screen of a host-driven planning; a model-led one opens or adopts its own. */
+    readonly card?: PlanningView
   } & DiscoveryOptions,
 ): Promise<unknown> {
   const { objective, signal, format, card } = request
@@ -68,21 +71,31 @@ async function discover(
   const root = await sessionCheckoutRoot(state.api, sessionId, signal)
   const repositoryKey = await gitCommonDir(root)
   return await withRepositoryGuard(repositoryKey, async () => {
-    await announceDiscovery(
-      state,
-      sessionId,
-      "loading the factory settings and resolving the planner models",
-    )
-    const run = await prepareRun(state, {
-      sessionId,
-      root,
-      repositoryKey,
-      signal,
-      card,
-      // A planning no host drives is the chat model's: its run opens and ends a card of its own.
-      openCardFor: objective,
-    })
-    return await discoverRun(state, { sessionId, run, objective, signal, format })
+    // A planning no host drives is the chat model's: its run owns what is on screen of it.
+    const view =
+      card ?? (await viewFor(state, sessionId, { root, objective, step: { kind: "loading" } }))
+    view.step({ kind: "loading" })
+    try {
+      await announceDiscovery(
+        state,
+        sessionId,
+        "loading the factory settings and resolving the planner models",
+      )
+      const run = await prepareRun(state, {
+        sessionId,
+        root,
+        repositoryKey,
+        signal,
+        card: view,
+        ...(card === undefined && { ownsCard: true as const }),
+      })
+      return await discoverRun(state, { sessionId, run, objective, signal, format })
+    } catch (error) {
+      if (card === undefined) {
+        await closeView(state, sessionId, view, closeForError(state, error, undefined, signal))
+      }
+      throw error
+    }
   })
 }
 
@@ -115,12 +128,12 @@ async function prepareRun(
     root: string
     repositoryKey: string
     signal: AbortSignal
-    card?: PlanningCardPort
-    /** The objective of a planning no host drives: with no `card` given, its run opens a card of its own and ends it with the run. */
-    openCardFor?: string
+    card?: PlanningView
+    /** The run of a model-led planning ends `card` with itself. */
+    ownsCard?: true
   },
 ): Promise<PlanningRun> {
-  const { sessionId, root, repositoryKey, signal, card, openCardFor } = request
+  const { sessionId, root, repositoryKey, signal, card, ownsCard } = request
   const config = await loadFactoryConfig(root)
   const models = await resolveRoleModels({
     api: state.api,
@@ -147,14 +160,16 @@ async function prepareRun(
     packetFiles: new Set(),
     controller: new AbortController(),
   }
+  signal.throwIfAborted()
+  // A person's stop that arrived during the bounded lookups ends the planning before it has a run.
+  card?.stopped.throwIfAborted()
   state.lifetime.signal.throwIfAborted()
   if (card !== undefined) {
     run.card = card
-  } else if (openCardFor !== undefined) {
-    run.card = openPlanningCard({ sessionId, objective: openCardFor }, state.log)
+  }
+  if (ownsCard) {
     run.ownsCard = true
   }
-  run.card?.bind(root)
   state.runs.set(sessionId, run)
   planningRegistry().owners.set(sessionId, state.owner)
   return run
@@ -294,13 +309,14 @@ async function discoverRun(
 ): Promise<unknown> {
   const { sessionId, run, objective, signal, format } = request
   try {
-    const discovered = await operation(run, signal, () =>
-      runDiscovery(state, { sessionId, run, objective, format }),
-    )
+    const discovered = await operation(run, signal, () => {
+      run.card?.step({ kind: "discovering" })
+      return runDiscovery(state, { sessionId, run, objective, format })
+    })
     showWaitingForChat(run)
     return discovered
   } catch (error) {
-    ignoreRejection(forgetRun(state, sessionId))
+    ignoreRejection(forgetRun(state, sessionId, closeForError(state, error, undefined, signal)))
     // A begin-admitted request keeps routing here, where its attachments live, so a
     // retried discovery forwards them; a tool-only discovery leaves no stale owner.
     if (
@@ -332,10 +348,15 @@ async function operation<T>(
   signal: AbortSignal,
   work: () => Promise<T>,
 ): Promise<T> {
-  signal.throwIfAborted()
+  // A person's stop of the planning aborts its work as the caller's signal does.
+  let stops = signal
+  if (run.card) {
+    stops = AbortSignal.any([signal, run.card.stopped])
+  }
+  stops.throwIfAborted()
   run.controller = new AbortController()
-  const abort = (): void => run.controller.abort(signal.reason)
-  signal.addEventListener("abort", abort, { once: true })
+  const abort = (): void => run.controller.abort(stops.reason)
+  stops.addEventListener("abort", abort, { once: true })
   const running = work()
   run.operation = running
   try {
@@ -344,7 +365,7 @@ async function operation<T>(
     run.controller.signal.throwIfAborted()
     throw error
   } finally {
-    signal.removeEventListener("abort", abort)
+    stops.removeEventListener("abort", abort)
     run.operation = undefined
   }
 }

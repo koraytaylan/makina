@@ -1,7 +1,7 @@
 /**
- * The card of a host-driven planning: a row for each role session it runs, the phase as its stage,
- * gone when the planning ends however it ends, and never made by an item reading, whose readers run
- * through the same role sessions.
+ * The card of a host-driven planning: a row for each role session it runs, what it does as its
+ * stage, gone once the batch is ready and kept with why otherwise, and never made by an item reading,
+ * whose readers run through the same role sessions.
  */
 import { expect, test } from "bun:test"
 import { pollUntil } from "@makina/core/test/timing.ts"
@@ -37,7 +37,7 @@ function watchCards(root: string): { seen: StoredWorkCard[][]; stop: () => void 
 }
 
 test(
-  "a planning keeps a card with a row for each role session while it runs, and none once it ended",
+  "a planning keeps a card with a row for each role session while it runs, and none once ready",
   async () => {
     const { root, api, planner } = await plannerFor()
     api.discoveryReplies.push(proposal({ decisions: [width] }))
@@ -56,19 +56,21 @@ test(
     await run.settled
     watched.stop()
     expect(during).toMatchObject({
-      kind: "planning",
       title: "Build math",
       stage: "deciding",
       stale: false,
+      operation: { name: "Planning", state: "person" },
     })
-    expect(during?.rows.map((row) => row.state)).toEqual(["done"])
+    expect(during?.operation?.agents?.map((agent) => agent.state)).toEqual(["done"])
     expect(during?.model).toBe("test/architect#high")
     // The roles of authoring and review were rows too, and every one ended.
-    const widest = Math.max(...watched.seen.map((cards) => cards[0]?.rows.length ?? 0))
+    const widest = Math.max(
+      ...watched.seen.map((cards) => cards[0]?.operation?.agents?.length ?? 0),
+    )
     expect(widest).toBeGreaterThan(1)
     expect(
       watched.seen.some((cards) => {
-        const rows = cards[0]?.rows ?? []
+        const rows = cards[0]?.operation?.agents ?? []
         return rows.length > 1 && rows.every((row) => row.state === "done")
       }),
     ).toBe(true)
@@ -78,13 +80,14 @@ test(
 )
 
 test(
-  "a planning that fails leaves no card, and the planning's report is the one it gives without a card",
+  "a planning that fails keeps one card with why, and reports it once",
   async () => {
     const { root, api, planner } = await plannerFor()
     api.discoveryReplies.push("no json", "still none")
     const run = plan(planner)
     await run.settled
-    expect((await readWorkCards(root)).cards).toEqual([])
+    const { cards } = await readWorkCards(root)
+    expect(cards.map((card) => card.operation?.state)).toEqual(["failed"])
     expect(run.phases.at(-1)).toBeUndefined()
   },
   TEST_TIMEOUT_MS,

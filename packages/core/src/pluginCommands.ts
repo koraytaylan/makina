@@ -14,7 +14,7 @@ import { INVOKING_SESSION_ID_KEY } from "./externalKeys.ts"
 import { initializeMakina } from "./init.ts"
 import { parseInitArguments } from "./initAnswers.ts"
 import { implementationPlanArgument, startItemIfNamed } from "./itemImplement.ts"
-import { requestNamedStop } from "./operationStop.ts"
+import { dismissOperation, requestNamedStop } from "./operationStop.ts"
 import {
   commandArgument,
   implementCommandPrefixPattern,
@@ -141,7 +141,10 @@ function stopPlanCommandDefinition(api: SessionApi, description: string): Makina
   }
 }
 
-/** Resolve the active plan and write the stop marker observed by the run's kill switch. */
+/**
+ * Resolve the active plan and write the stop marker observed by the run's kill switch, or remove the
+ * notice of work that ended.
+ */
 async function stopPlanCommand(api: SessionApi, input: CommandRequest): Promise<void> {
   const notify = notifier(api, input.sessionID)
   const raw = commandArgument(input.prompt.text, stopPlanCommandPrefixPattern)
@@ -154,6 +157,11 @@ async function stopPlanCommand(api: SessionApi, input: CommandRequest): Promise<
   }
   try {
     const root = await sessionCheckoutRoot(api, input.sessionID)
+    const dismissed = await dismissOperation(root, raw)
+    if (dismissed !== undefined) {
+      await notify.notice(`Dismissed the notice of ${dismissed.toLowerCase()} ${raw}.`)
+      return
+    }
     const stopped = await requestNamedStop(root, raw, "chat")
     await notify.notice(
       `Stop requested for ${stopped}: the host interrupts active work; landed work is preserved.`,
@@ -255,6 +263,7 @@ async function planCommand(dependencies: PlanDependencies, input: CommandRequest
     const root = await sessionCheckoutRoot(api, input.sessionID)
     planning.begin(input.sessionID, input.prompt)
     begun = true
+    await planning.announce(input.sessionID, objective, "preparing")
     await startPlanAuthor({
       api,
       root,
@@ -273,7 +282,7 @@ async function planCommand(dependencies: PlanDependencies, input: CommandRequest
     // admitted prompt must not author from a decomposition for a different
     // objective.
     if (begun) {
-      planning.abandon(input.sessionID)
+      planning.abandon(input.sessionID, errorMessage(error))
     }
     log(`plan command failed: ${errorMessage(error)}`)
     await notifier(api, input.sessionID).notice(

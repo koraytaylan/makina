@@ -37,7 +37,7 @@ import {
 } from "@makina/core/journal.ts"
 import { nowView } from "@makina/core/nowView.ts"
 import { loadNowViewInputs } from "@makina/core/nowViewLoad.ts"
-import { requestNamedStop } from "@makina/core/operationStop.ts"
+import { dismissOperation, requestNamedStop } from "@makina/core/operationStop.ts"
 import { stopFailureCause } from "@makina/core/stopControl.ts"
 import {
   approvalMarkers,
@@ -144,7 +144,6 @@ async function runStop(args: string, context: CommandContext): Promise<string> {
   return `${lines}\nActive work will be interrupted; landed work is preserved.`
 }
 
-/** Requests a stop for one named run; the plan argument is required, so a bare command never stops anything. */
 /**
  * Stop what the person named; a plan that cannot be resolved, or a stop that cannot be recorded for
  * it, is a refusal with its own cause, not an unexpected error.
@@ -157,12 +156,20 @@ async function stopNamedOrRefusal(root: string, raw: string): Promise<string> {
   }
 }
 
+/**
+ * Requests a stop for one named run or other work, or removes the notice of work that ended; the
+ * argument is required, so a bare command never stops anything.
+ */
 async function runStopPlan(args: string, context: CommandContext): Promise<string> {
   const raw = args.trim()
   if (raw === "") {
     return `Usage: ${commandUsage(STOP_PLAN_COMMAND_TEXT.name)}, for example /${STOP_PLAN_COMMAND_TEXT.name} ${STOP_PLAN_EXAMPLE_ARGUMENT}`
   }
   const root = await cachedCheckoutRoot(context.projectDir)
+  const dismissed = await dismissOperation(root, raw)
+  if (dismissed !== undefined) {
+    return `Dismissed the notice of ${dismissed.toLowerCase()} ${raw}.`
+  }
   const stopped = await stopNamedOrRefusal(root, raw)
   return `Stop requested for ${stopped}: active work will be interrupted and landed work is preserved.`
 }

@@ -84,6 +84,8 @@ interface DashboardPlan {
   planningBranch?: string
   /** Set while the batch's authoring has no reviewed head yet, so it cannot be approved. */
   planningAuthoring?: true
+  /** The planning branch moved after its review, so the batch is unreviewed again. */
+  planningChanged?: true
   /** Last modified timestamp (ms) of the batch's planning record file, when present. */
   planningSavedAt?: number
   /**

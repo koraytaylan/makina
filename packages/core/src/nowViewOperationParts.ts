@@ -1,25 +1,19 @@
 /**
- * The pieces of an operation's block in the Now view: its words, sentence, card, actions, subject,
+ * The pieces of an operation's block in the Now view: its card, actions, subject,
  * rail and rows, built from the card the operation keeps.
  */
-import { REPAIR_COMMAND_NAME } from "./commandText.ts"
 import type { DashboardPlan } from "./dashboardTypes.ts"
 import { stageAgents } from "./nowViewAgents.ts"
-import {
-  MAX_NOW_LOG_LINES,
-  NOW_CAUSE_CHARACTERS,
-  NOW_NOTE_CHARACTERS,
-  NOW_TITLE_CHARACTERS,
-} from "./nowViewBounds.ts"
+import { MAX_NOW_LOG_LINES, NOW_CAUSE_CHARACTERS, NOW_TITLE_CHARACTERS } from "./nowViewBounds.ts"
 import { repairTrack, stageWord } from "./nowViewCards.ts"
-import type { NowContext, NowDraft, NowGroup } from "./nowViewContext.ts"
+import type { NowContext, NowDraft } from "./nowViewContext.ts"
+import { END_WORDS, type Shown, words } from "./nowViewOperationWords.ts"
 import { planSubject, railKindOf, railOf } from "./nowViewRail.ts"
 import { hasRequest, runStep } from "./nowViewRunParts.ts"
 import { rowsSection } from "./nowViewSections.ts"
 import { ageText, clockText, oneLine } from "./nowViewText.ts"
 import type {
   NowAction,
-  NowBlockState,
   NowCard,
   NowRail,
   NowRow,
@@ -28,90 +22,8 @@ import type {
   NowTone,
 } from "./nowViewTypes.ts"
 import type { OperationCard } from "./operationRecords.ts"
-import { type OperationState, operationEnded } from "./operationShape.ts"
+import { operationEnded } from "./operationShape.ts"
 import { REPAIR_CARD } from "./taskStages.ts"
-
-/** What a block says while the operation it shows is being stopped. */
-const STOPPING_SENTENCE = "Interrupting the work."
-/** What a block waiting for its chat says it waits for. */
-const CHAT_WAITS = "this chat's next step continues it"
-/** What an ended operation with no cause says. */
-const NO_CAUSE = "It ended without a result."
-
-/** An operation the view shows, with the state it shows it in. */
-interface Shown {
-  readonly card: OperationCard
-  readonly state: OperationState
-}
-
-/** The words, tone and group of a block, by the state of its operation. */
-interface Words {
-  readonly headline: string
-  readonly tone: NowTone
-  readonly state: NowBlockState
-  readonly group: NowGroup
-  readonly waits?: string
-}
-
-/** The words of an operation that ended without what it was asked. */
-const END_WORDS: Readonly<Record<string, { headline: string; tone: NowTone }>> = {
-  failed: { headline: "failed", tone: "failed" },
-  rejected: { headline: "rejected", tone: "failed" },
-  answers: { headline: "needs your answers", tone: "wait" },
-  interrupted: { headline: "interrupted", tone: "failed" },
-  action: { headline: "needs you", tone: "failed" },
-}
-
-function words({ card, state }: Shown): Words {
-  const { name, running, repair } = card.operation
-  if (operationEnded(state)) {
-    const ended = END_WORDS[state]
-    return {
-      headline: `${name} ${ended.headline}`,
-      tone: ended.tone,
-      state: "needs you",
-      group: "needs",
-    }
-  }
-  let live: Pick<Words, "state" | "group" | "tone"> = {
-    state: "working",
-    group: "working",
-    tone: "work",
-  }
-  if (repair) {
-    live = { state: "repairing", group: "repairing", tone: "repair" }
-  }
-  if (state === "chat") {
-    return {
-      ...live,
-      headline: `${running} \u00b7 waiting for this chat`,
-      tone: "wait",
-      waits: CHAT_WAITS,
-    }
-  }
-  if (state === "person") {
-    return { headline: "Waiting for you", tone: "wait", state: "needs you", group: "needs" }
-  }
-  if (state === "stopping") {
-    return { ...live, headline: "Stopping", tone: "wait" }
-  }
-  return { ...live, headline: running }
-}
-
-/** The one sentence under an operation's rail: what it does now, or why it ended. */
-function sentence({ card, state }: Shown): string {
-  const { cause, name, repair } = card.operation
-  if (state === "answers" && repair) {
-    return `Type /${REPAIR_COMMAND_NAME} again with your answers.`
-  }
-  if (operationEnded(state)) {
-    return oneLine(cause ?? NO_CAUSE, NOW_NOTE_CHARACTERS)
-  }
-  if (state === "stopping") {
-    return STOPPING_SENTENCE
-  }
-  return oneLine(card.note ?? `${name} is under way.`, NOW_NOTE_CHARACTERS)
-}
 
 /** The published plans an operation names, in its order. */
 function plansOf(ctx: NowContext, card: OperationCard): DashboardPlan[] {
@@ -135,7 +47,17 @@ function retryActions({ card, state }: Shown): NowAction[] {
   if (kind === "start" || kind === "resume") {
     return [{ kind, label, primary: true, plan: target }]
   }
-  return [{ kind, label, primary: true, target }]
+  // A batch of one plan may be started in the same step as it is approved.
+  const single = kind === "approve" && card.operation.plans?.length === 1
+  return [{ kind, label, primary: true, target, ...(single && { start: true as const }) }]
+}
+
+/** The button that removes the notice of an operation that ended. */
+function dismissActions({ card, state }: Shown): NowAction[] {
+  if (!operationEnded(state)) {
+    return []
+  }
+  return [{ kind: "dismiss", label: "dismiss", primary: false, target: card.operation.ref }]
 }
 
 /** The stop button of a live operation that can be stopped. */
@@ -288,16 +210,14 @@ function subjectsOf(card: OperationCard): string[] {
   return [...plans, branch]
 }
 
-export type { Shown }
 export {
+  dismissActions,
   includedRows,
   operationCard,
   ownRail,
   plansOf,
   questionRows,
-  sentence,
   stopActions,
   subjectOf,
   subjectsOf,
-  words,
 }

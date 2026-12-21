@@ -1,7 +1,7 @@
 /**
- * The blocks of work before a run in the Now view: a tracker item being read, a host-driven planning,
- * a plan that awaits approval and an item that is blocked. Each is a block of its own, with the rail
- * of the work it belongs to.
+ * The blocks of work before a run in the Now view: a tracker item being read, a plan that awaits
+ * approval and an item that is blocked. Each is a block of its own, with the rail of the work it
+ * belongs to. A planning is an operation's block (`nowViewOperation.ts`).
  */
 
 import { approvalDrafts } from "./nowViewApproval.ts"
@@ -11,17 +11,12 @@ import type { NowIntake } from "./nowViewInputs.ts"
 import { itemSubject, railOf } from "./nowViewRail.ts"
 import { cardsSection, leftEntries, leftRows, rowsSection } from "./nowViewSections.ts"
 import { clockText, itemLabel, oneLine } from "./nowViewText.ts"
-import type { NowAction, NowCard, NowSubject, NowTone } from "./nowViewTypes.ts"
+import type { NowAction, NowCard, NowSubject } from "./nowViewTypes.ts"
 import { INTAKE_QUEUE_BLOCKED, itemAction } from "./nowViewWatch.ts"
-import { planningCard, readingCard, readingSentence } from "./nowViewWorkCards.ts"
-import { WAITING_FOR_CHAT_NOTE } from "./planningCard.ts"
+import { readingCard, readingSentence } from "./nowViewWorkCards.ts"
 import type { StoredWorkCard } from "./workCards.ts"
 
 /** The invented sentences of an item's block. */
-const PLANNING_SENTENCE = "Writing the plan with the architects."
-/** What a planning between two steps says: nothing runs until the chat takes the next one. */
-const PLANNING_IDLE_SENTENCE = "No planner is running; the chat's next planning step continues it."
-const PLANNING_IDLE_WAITS = "the chat's next planning step continues it"
 const BLOCKED_SENTENCE = "The item could not be worked."
 /** Said first when the same item also has a staged plan, which is approved in its own block. */
 const BLOCKED_STAGED_SENTENCE = "Its staged plan awaits approval in its own block."
@@ -54,46 +49,6 @@ function readingDraft(ctx: NowContext, card: StoredWorkCard): NowDraft {
         ...cardsSection("working", [readingCard(card, ctx.now)]),
         ...rowsSection("left-out", leftRows(leftEntries(record, card), key)),
       ],
-      actions: [],
-    },
-    group: "working",
-    at: 0,
-    slugs: [],
-  }
-}
-
-/** The headline and rail tone of a planning: it waits when its card says the model has the turn. */
-function planningWords(card: StoredWorkCard): {
-  headline: string
-  sentence: string
-  tone: NowTone
-  waits?: string
-} {
-  if (card.note === WAITING_FOR_CHAT_NOTE) {
-    return {
-      headline: "Planning \u00b7 idle, waiting for this chat",
-      sentence: PLANNING_IDLE_SENTENCE,
-      tone: "wait",
-      waits: PLANNING_IDLE_WAITS,
-    }
-  }
-  return { headline: "Planning", sentence: card.note ?? PLANNING_SENTENCE, tone: "work" }
-}
-
-/** The block of a host-driven planning. */
-function planningDraft(ctx: NowContext, card: StoredWorkCard): NowDraft {
-  const { headline, sentence, tone, waits } = planningWords(card)
-  return {
-    block: {
-      id: `planning:${card.id}`,
-      state: "working",
-      subject: { title: oneLine(card.title, NOW_NOTE_CHARACTERS) },
-      rail: railOf(ctx, "proposal", "plan", tone),
-      headline,
-      sentence: oneLine(sentence, NOW_NOTE_CHARACTERS),
-      ...(waits !== undefined && { waits }),
-      clock: clockText(ctx.now, card.startedAt),
-      sections: cardsSection("working", [planningCard(card, ctx.now)]),
       actions: [],
     },
     group: "working",
@@ -170,8 +125,6 @@ function itemDrafts(ctx: NowContext): NowDraft[] {
   for (const card of ctx.inputs.workCards.filter((entry) => !entry.stale)) {
     if (card.kind === "reading") {
       drafts.push(readingDraft(ctx, card))
-    } else if (card.kind === "planning") {
-      drafts.push(planningDraft(ctx, card))
     }
   }
   const approvals = approvalDrafts(ctx)

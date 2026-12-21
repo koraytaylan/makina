@@ -16,7 +16,7 @@ const SECTION_TITLES: Readonly<Record<NowSectionId, string>> = {
   "after-repair": "AFTER THE REPAIR",
   failed: "FAILED",
   "not-started": "NOT STARTED",
-  planning: "BEING PLANNED",
+  planning: "NOT REVIEWED",
   waiting: "WAITING ON OTHERS",
   done: "DONE",
   "left-out": "LEFT OUT",

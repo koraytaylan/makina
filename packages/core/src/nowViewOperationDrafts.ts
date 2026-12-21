@@ -4,17 +4,16 @@
  */
 import type { NowContext, NowDraft } from "./nowViewContext.ts"
 import {
+  dismissActions,
   includedRows,
   operationCard,
   ownRail,
   questionRows,
-  type Shown,
-  sentence,
   stopActions,
   subjectOf,
   subjectsOf,
-  words,
 } from "./nowViewOperationParts.ts"
+import { type Shown, sentence, words } from "./nowViewOperationWords.ts"
 import { cardsSection, rowsSection } from "./nowViewSections.ts"
 import { causeSentence } from "./nowViewSentences.ts"
 import { ageText, clockText } from "./nowViewText.ts"
@@ -105,7 +104,8 @@ function endedDraft(ctx: NowContext, shown: Shown, base: NowDraft | undefined): 
   const { card } = shown
   const { headline, tone } = words(shown)
   let sections = base?.block.sections ?? []
-  if (card.operation.approvalRefused) {
+  // Its own retry offers the approval again, so the block offers it once.
+  if (card.operation.approvalRefused || card.operation.retry?.kind === "approve") {
     sections = withoutApproval(sections)
   }
   const [first, ...rest] = sections
@@ -135,7 +135,7 @@ function endedDraft(ctx: NowContext, shown: Shown, base: NowDraft | undefined): 
       clock: ageText(ctx.now, card.updatedAt),
       ...(progress !== undefined && { progress }),
       sections: [...cardsSection("needs-you", cards), ...questionRows(shown), ...after],
-      actions: base?.block.actions ?? [],
+      actions: [...(base?.block.actions ?? []), ...dismissActions(shown)],
     },
     group: "needs",
     at: card.updatedAt,

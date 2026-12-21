@@ -11,11 +11,12 @@ import {
   NOW,
   only,
   plan,
+  planningOperation,
   record,
   section,
   task,
 } from "./nowViewFixture.ts"
-import { CARD_START, EVENT_GAP_MS, sampleRow } from "./workCardFixture.ts"
+import { CARD_START, EVENT_GAP_MS } from "./workCardFixture.ts"
 
 /** Four things offered, one more than the list holds. */
 const OFFERED = 4
@@ -107,19 +108,8 @@ test("a plan no item owns: proposal rail plan and approve, and the sentence name
 })
 
 test("a planning in flight sits at plan, tone work", () => {
-  const card = {
-    ...sampleRow("x"),
-    id: "planning:p",
-    kind: "planning" as const,
-    title: "Usage chart",
-    stage: "authoring",
-    startedAt: CARD_START,
-    updatedAt: CARD_START,
-    rows: [],
-    writer: WRITER,
-    stale: false,
-  }
-  const block = only(nowView(inputs({ workCards: [card as never] }), CARD_START + EVENT_GAP_MS))
+  const card = planningOperation({ state: "working" })
+  const block = only(nowView(inputs({ workCards: [card] }), NOW))
   expect(block.rail.steps).toEqual(["plan", "approve"])
   expect(block.rail.steps[block.rail.current]).toBe("plan")
   expect(block.rail.tone).toBe("work")
@@ -182,7 +172,7 @@ test("a planning batch no planning card covers is a quiet planning row", () => {
   const view = nowView(inputs({ plans }), NOW)
   const rows = section(view, "planning")
   expect(rows?.kind === "rows" && rows.rows.map((row) => [row.label, row.note])).toEqual([
-    ["Billing", "written, not reviewed: it cannot be approved yet"],
+    ["Billing", "not reviewed: it cannot be approved yet"],
   ])
-  expect(rows?.kind === "rows" && rows.title).toBe("BEING PLANNED")
+  expect(rows?.kind === "rows" && rows.title).toBe("NOT REVIEWED")
 })

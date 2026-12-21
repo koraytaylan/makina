@@ -1,7 +1,7 @@
 import { afterEach, mock, setSystemTime, spyOn } from "bun:test"
 import { SESSION_ID_FIELD } from "@makina/core/externalKeys.ts"
 import { reloadSafeRegistry } from "@makina/core/hostRegistry.ts"
-import { NOW } from "@makina/core/test/nowViewFixture.ts"
+import { inputs, NOW, planningOperation } from "@makina/core/test/nowViewFixture.ts"
 import type { TestRendererSetup } from "@opentui/core/testing"
 import { testRender } from "@opentui/solid"
 import { NOW_ACTION_HOLDS_REGISTRY } from "../src/tuiNowActions.ts"
@@ -18,6 +18,7 @@ import {
 const gitRepositoryModule = await import("@makina/core/gitRepository.ts")
 const taskLogModule = await import("@makina/core/taskLogFile.ts")
 const stops = await import("@makina/core/checkpointStop.ts")
+const operationStops = await import("@makina/core/operationStop.ts")
 
 const SETTLE = { attempts: 100, intervalMs: 5 }
 const PANEL_SESSION = "sidebar"
@@ -25,6 +26,9 @@ const PANEL_SESSION = "sidebar"
 function inputsOf(name: string) {
   if (name === "an interrupted item") {
     return forWatchInputs()
+  }
+  if (name === "a failed planning") {
+    return inputs({ workCards: [planningOperation({ state: "failed", cause: "no model" })] })
   }
   const found = SCENARIOS.find((candidate) => candidate.name === name)
   if (found === undefined) {
@@ -69,4 +73,4 @@ function actionPanelFixture() {
   return { frame, press, renderPanel }
 }
 
-export { actionPanelFixture, inputsOf, PANEL_SESSION, SETTLE, stops }
+export { actionPanelFixture, inputsOf, operationStops, PANEL_SESSION, SETTLE, stops }

@@ -248,7 +248,10 @@ test("an approval under way is working and wins over the settings", () => {
   )
   const block = only(view)
   expect([block.state, block.headline, block.rail.tone]).toEqual(["working", "Approving", "work"])
-  expect(block.sentence).toBe("Proving the plan before it lands.")
+  expect(block.sentence).toBe("Checking the batch and landing it on the base branch.")
+  expect(block.actions).toEqual([
+    { kind: "stop", label: "stop", primary: false, target: "plans/usage" },
+  ])
   const [card] = cardsOf(block, "working")
   expect(card?.title).toBe("Approval under way")
   expect(card?.cause).toBe(
@@ -266,7 +269,7 @@ test("the approve action starts only a batch of one plan, and the plans action n
   expect(approve?.start).toBeUndefined()
 })
 
-test("a plan still being written gets a row with the action that reviews it", () => {
+test("an unreviewed batch gets one row with the action that reviews it", () => {
   const written = (slug: string, title: string) =>
     plan(slug, { title, staged: true, planningBranch: "plans/b", planningAuthoring: true })
   const view = nowView(
@@ -274,10 +277,8 @@ test("a plan still being written gets a row with the action that reviews it", ()
     NOW,
   )
   const rows = rowsOf(view, "planning")
-  const note = "written, not reviewed: it cannot be approved yet"
   expect(rows.map((row) => [row.label, row.note, row.mark])).toEqual([
-    ["Billing", note, "waiting"],
-    ["Search", note, "waiting"],
+    ["Billing and 1 more", "not reviewed: it cannot be approved yet", "waiting"],
   ])
   expect(rows[0]?.actions).toEqual([
     { kind: "repair", label: "review it", primary: false, target: "planning:b/0001-a" },

@@ -331,6 +331,36 @@ async function branchExists(cwd: string, branch: string, signal?: AbortSignal): 
   return (await resolveRevision(cwd, `${BRANCH_REF_PREFIX}${branch}`, signal)) !== undefined
 }
 
+/** What `for-each-ref` prints of a reference: its commit and its full name. */
+const HEAD_FIELDS = ["objectname", "refname"].map((field) => `%(${field})`).join(" ")
+
+/**
+ * The commit of each local branch under `refs/heads/<prefix>` in one Git query, or undefined when
+ * Git cannot list them so callers can fall back per branch and surface any per-reference failure.
+ */
+async function branchHeads(
+  cwd: string,
+  prefix: string,
+): Promise<ReadonlyMap<string, string> | undefined> {
+  const result = await git(cwd, [
+    "for-each-ref",
+    `--format=${HEAD_FIELDS}`,
+    `${BRANCH_REF_PREFIX}${prefix}`,
+  ])
+  if (result.code !== 0) {
+    return undefined
+  }
+  return new Map(
+    result.stdout.split("\n").flatMap((line): [string, string][] => {
+      const [oid = "", ref = ""] = line.trim().split(" ")
+      if (!ref.startsWith(BRANCH_REF_PREFIX)) {
+        return []
+      }
+      return [[ref.slice(BRANCH_REF_PREFIX.length), oid]]
+    }),
+  )
+}
+
 /**
  * Local branches under `refs/heads/<prefix>` in one Git query, or undefined when Git cannot list
  * them so callers can fall back per branch and surface any per-reference failure.
@@ -396,6 +426,7 @@ export {
   BRANCH_REF_PREFIX,
   branchExists,
   branchHead,
+  branchHeads,
   checkoutAt,
   commonDirectoryAndOwner,
   currentBranch,

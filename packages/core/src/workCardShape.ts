@@ -1,6 +1,6 @@
 /**
- * The shape of a card of work that happens outside a run (the reading of a tracker item, host-driven
- * planning), its bounds and its fail-closed validator. A card is an observation written by the process
+ * The shape of a card of work that happens outside a run (the reading of a tracker item, and every
+ * operation such as a planning), its bounds and its fail-closed validator. A card is an observation written by the process
  * doing the work and read by a view that may run in another process, so every field is bounded and a
  * text that came from a tracker or a model is one printable line.
  */
@@ -8,7 +8,10 @@ import { type OperationDetail, operationIssue } from "./operationShape.ts"
 import { isPlainRecord, isPositiveSafeInteger } from "./record.ts"
 import { isTrue, line, oneOf, type Rule, recordIssue, timestamp } from "./shapeRules.ts"
 
-/** What a card is the work of; `operation` is any long work that shows itself. */
+/**
+ * What a card is the work of; `operation` is any long work that shows itself. `planning` is written
+ * only by earlier versions: it is read so that the next operation removes it.
+ */
 type WorkCardKind = "reading" | "planning" | "operation"
 
 /** Where one agent's row stands: waiting for a slot, at work, finished well, failed, or left out of the work. */

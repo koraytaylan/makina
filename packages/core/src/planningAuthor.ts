@@ -6,9 +6,10 @@ import { statusClean } from "./gitStatus.ts"
 import { ignoreRejection } from "./noop.ts"
 import { createPlanningBranch } from "./planningBranch.ts"
 import { integration, parallel } from "./planningIntegration.ts"
+import type { PlanningClose } from "./planningOperation.ts"
 import { authorPlan } from "./planningPass.ts"
 import { savePlanningRecord } from "./planningRecords.ts"
-import { forgetRun, type PlanningState, planningRegistry } from "./planningState.ts"
+import { closeForError, forgetRun, type PlanningState, planningRegistry } from "./planningState.ts"
 import type { PlanningRecord, PlanningRun } from "./planningTypes.ts"
 import { validatePlanningRecord } from "./planningValidation.ts"
 import { roleMilestone } from "./sessionActivity.ts"
@@ -68,6 +69,7 @@ async function author(
     )
   }
   activeRepositories.add(run.repositoryKey)
+  let close: PlanningClose | undefined
   try {
     // Creating the planning branch checks the base tree and adds its checkout: a visible step first.
     await roleMilestone(
@@ -76,6 +78,7 @@ async function author(
       `Creating the planning branch from ${run.config.baseBranch}: validating the base tree and adding its checkout.`,
     )
     run.record = await createPlanningBranch(root, slug, run.config.baseBranch, plans)
+    run.card?.batch(run.record)
     await roleMilestone(
       state.api,
       sessionId,
@@ -98,10 +101,15 @@ async function author(
     run.record.readyOid = reviewedHead
     await savePlanningRecord(run.record)
     return await announceReadyBranch(state, { sessionId, run, reviewedHead })
+  } catch (error) {
+    if (run.record.branch) {
+      close = closeForError(state, error, run.record)
+    }
+    throw error
   } finally {
     activeRepositories.delete(run.repositoryKey)
     if (run.record.branch) {
-      ignoreRejection(forgetRun(state, sessionId))
+      ignoreRejection(forgetRun(state, sessionId, close))
       state.requests.delete(sessionId)
       planningRegistry().owners.delete(sessionId)
     }

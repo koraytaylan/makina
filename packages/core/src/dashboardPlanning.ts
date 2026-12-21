@@ -10,7 +10,13 @@ import {
 import type { DashboardPlan } from "./dashboardTypes.ts"
 import { errorMessage } from "./errorMessage.ts"
 import { cacheableSignature, isMissingFileError } from "./fsPath.ts"
-import { branchExists, existingBranches, tryRepositoryRoot } from "./gitRepository.ts"
+import {
+  BRANCH_REF_PREFIX,
+  branchExists,
+  branchHeads,
+  resolveRevision,
+  tryRepositoryRoot,
+} from "./gitRepository.ts"
 import { type BoundedCacheScan, boundedCacheScan, reloadSafeRegistry } from "./hostRegistry.ts"
 import {
   PLANNING_RECORD_EXTENSION,
@@ -27,7 +33,11 @@ import { repositoryIdentity } from "./stateHome.ts"
 const APPROVED_RECORD_CACHE_NAME = "dashboard.approvedPlanningRecords"
 const MAX_CACHED_APPROVED_RECORDS = 2048
 
-type PendingPlanningBatch = PlanningRecord & { readonly savedAt?: number }
+/** A batch with when its record was saved and, when Git listed it, the commit its branch is on. */
+type PendingPlanningBatch = PlanningRecord & {
+  readonly savedAt?: number
+  readonly headOid?: string
+}
 
 /**
  * Read pending planning batches for display only. Unlike the strict planning
@@ -185,6 +195,39 @@ async function listPlanningBase(location: PlanningRecordBase): Promise<{
   }
 }
 
+/** `batch` with the commit its branch is on, or nothing when the branch is gone. */
+function withHead(
+  batch: PendingPlanningBatch,
+  heads: ReadonlyMap<string, string>,
+): PendingPlanningBatch[] {
+  const headOid = heads.get(batch.branch)
+  if (headOid === undefined) {
+    return []
+  }
+  return [{ ...batch, headOid }]
+}
+
+/**
+ * `batch` when its branch exists, with the commit that branch is on when a review names one to
+ * compare it with; undefined when the branch is gone.
+ */
+async function probeBranch(
+  root: string,
+  batch: PendingPlanningBatch,
+): Promise<PendingPlanningBatch | undefined> {
+  if (!(await branchExists(root, batch.branch))) {
+    return undefined
+  }
+  if (batch.readyOid === undefined) {
+    return batch
+  }
+  const headOid = await resolveRevision(root, `${BRANCH_REF_PREFIX}${batch.branch}`)
+  if (headOid === undefined) {
+    return undefined
+  }
+  return { ...batch, headOid }
+}
+
 async function resolvePendingBranches(
   root: string,
   candidates: readonly UnapprovedPlanningRecord[],
@@ -192,23 +235,22 @@ async function resolvePendingBranches(
   if (candidates.length === 0) {
     return { batches: [], invalid: [] }
   }
-  let branches: ReadonlySet<string> | undefined
+  // One listing serves several batches; a single one is probed by its own name.
+  let heads: ReadonlyMap<string, string> | undefined
   if (candidates.length > 1) {
-    branches = await existingBranches(root, PLANNING_BRANCH_PREFIX)
+    heads = await branchHeads(root, PLANNING_BRANCH_PREFIX)
   }
-  if (branches !== undefined) {
+  if (heads !== undefined) {
     return {
-      batches: candidates
-        .filter(({ batch }) => branches.has(batch.branch))
-        .map(({ batch }) => batch),
+      batches: candidates.flatMap(({ batch }) => withHead(batch, heads)),
       invalid: [],
     }
   }
   const checked = await mapBounded(candidates, PLAN_DOCUMENT_READ_LIMIT, ({ file, batch }) =>
-    branchExists(root, batch.branch).then(
-      (exists) => {
-        if (exists) {
-          return { batch }
+    probeBranch(root, batch).then(
+      (found) => {
+        if (found !== undefined) {
+          return { batch: found }
         }
         return {}
       },

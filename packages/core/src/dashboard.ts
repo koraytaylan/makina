@@ -141,8 +141,12 @@ async function withDependencies(
 function planningBatchFields(source: {
   branch: string
   readyOid?: string
+  headOid?: string
   savedAt?: number
-}): Pick<DashboardPlan, "planningBranch" | "planningAuthoring" | "planningSavedAt" | "status"> {
+}): Pick<
+  DashboardPlan,
+  "planningBranch" | "planningAuthoring" | "planningChanged" | "planningSavedAt" | "status"
+> {
   let saved: { planningSavedAt: number } | undefined
   if (source.savedAt !== undefined) {
     saved = { planningSavedAt: source.savedAt }
@@ -153,6 +157,16 @@ function planningBatchFields(source: {
       planningAuthoring: true,
       ...saved,
       status: "Unreviewed",
+    }
+  }
+  // Approval refuses a branch that moved after its review.
+  if (source.headOid !== undefined && source.headOid !== source.readyOid) {
+    return {
+      planningBranch: source.branch,
+      planningAuthoring: true,
+      planningChanged: true,
+      ...saved,
+      status: "Changed since review",
     }
   }
   return { planningBranch: source.branch, ...saved, status: "Pending approval" }
@@ -247,7 +261,13 @@ interface PlanReadOptions {
   history?: Awaited<ReturnType<typeof bandScan>>
   checkpoints?: CheckpointPoll
   summaryScan?: ReturnType<typeof startSummaryScan>
-  source?: { directory: string; branch: string; readyOid?: string; savedAt?: number }
+  source?: {
+    directory: string
+    branch: string
+    readyOid?: string
+    headOid?: string
+    savedAt?: number
+  }
 }
 
 async function readRepairStop(root: string, plan: DashboardPlan): Promise<void> {

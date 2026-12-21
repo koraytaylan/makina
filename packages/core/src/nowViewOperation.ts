@@ -4,9 +4,11 @@
  * show; one that ended without what it was asked stays in that block until the same work starts again
  * or the plans move on.
  */
+import { APPROVAL_OPERATION, LEGACY_APPROVAL_PREFIX } from "./approvalWording.ts"
 import type { NowContext, NowDraft } from "./nowViewContext.ts"
 import { augmented, endedDraft, liveDraft } from "./nowViewOperationDrafts.ts"
-import { plansOf, type Shown, subjectsOf } from "./nowViewOperationParts.ts"
+import { plansOf, subjectsOf } from "./nowViewOperationParts.ts"
+import type { Shown } from "./nowViewOperationWords.ts"
 import { isOperationCard, type OperationCard, operationLive } from "./operationRecords.ts"
 import { type OperationState, operationEnded } from "./operationShape.ts"
 
@@ -22,6 +24,38 @@ function shownState(card: OperationCard): OperationState | undefined {
   return undefined
 }
 
+/** The approval target of a legacy draft. */
+function legacyTarget(slug: string): string {
+  return `${LEGACY_APPROVAL_PREFIX}${slug}`
+}
+
+/** Whether the batch or the drafts work ended on left approval, or were saved again since. */
+function batchMoved(ctx: NowContext, card: OperationCard): boolean {
+  const { branch, name, plans = [] } = card.operation
+  // An approval under way again says so itself.
+  let targets = plans.map(legacyTarget)
+  if (branch !== undefined) {
+    targets = [branch]
+  }
+  if (name === APPROVAL_OPERATION && targets.some((target) => ctx.approving.has(target))) {
+    return true
+  }
+  if (branch === undefined) {
+    // A refused approval of legacy drafts no longer matters once none of them is a draft.
+    return (
+      name === APPROVAL_OPERATION &&
+      plans.length > 0 &&
+      !ctx.inputs.plans.some((plan) => plan.staged && plans.includes(plan.slug))
+    )
+  }
+  const staged = ctx.inputs.plans.filter((plan) => plan.staged && plan.planningBranch === branch)
+  // A file's time has a finer grain than a card's: the same millisecond is not later.
+  return (
+    staged.length === 0 ||
+    staged.some((plan) => Math.floor(plan.planningSavedAt ?? 0) > card.updatedAt)
+  )
+}
+
 /** Whether work that ended no longer matters: its plans moved on, or its batch left approval. */
 function outdated(ctx: NowContext, card: OperationCard): boolean {
   const moved = plansOf(ctx, card).some(
@@ -32,11 +66,7 @@ function outdated(ctx: NowContext, card: OperationCard): boolean {
       plan.execution === "repairing" ||
       (plan.checkpoint?.updatedAt ?? 0) > card.updatedAt,
   )
-  const { branch } = card.operation
-  const gone =
-    branch !== undefined &&
-    !ctx.inputs.plans.some((plan) => plan.staged && plan.planningBranch === branch)
-  return moved || gone
+  return moved || batchMoved(ctx, card)
 }
 
 /** The operations to show: the live ones, then the newest outcome of each other piece of work. */

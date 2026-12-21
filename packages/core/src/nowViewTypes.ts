@@ -71,8 +71,8 @@ interface NowSubject {
   readonly plan?: NowPlanRef
 }
 
-type NowActionKind =
-  "approve" | "start" | "resume" | "stop" | "retry" | "item" | "check" | "repair" | "log" | "plans"
+type RunActionKind = "approve" | "start" | "resume" | "stop" | "retry" | "item" | "check"
+type NowActionKind = RunActionKind | "repair" | "log" | "plans" | "plan" | "dismiss"
 
 /** One action, as data: `actionCommand` in `nowAction.ts` says the command it runs, or that it opens a view. */
 interface NowAction {

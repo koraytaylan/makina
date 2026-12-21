@@ -1,4 +1,5 @@
 /** Planning review findings: the blocking-severity grammar, the non-acceptance signals and the parse of a review's findings. */
+import { errorMessage } from "./errorMessage.ts"
 import {
   ACCEPT_DECISION,
   NEGATION,
@@ -42,6 +43,29 @@ interface PlanningFinding {
   severity: BlockingSeverity
   plan: string
   message: string
+}
+
+/** A review budget ran out: `plain` says what the last review still found, without its reply's shape. */
+class PlanningBudgetError extends Error {
+  readonly plain: string
+
+  constructor(message: string, plain: string) {
+    super(message)
+    this.plain = plain
+  }
+}
+
+/** What a planning's failure says of itself in plain words. */
+function planningCause(error: unknown): string {
+  if (error instanceof PlanningBudgetError) {
+    return error.plain
+  }
+  return errorMessage(error)
+}
+
+/** The messages of `findings`, one after another. */
+function findingMessages(findings: readonly PlanningFinding[]): string {
+  return findings.map((finding) => finding.message).join(" ")
 }
 
 /** Whether review text states a rejection, a negated accept, or a severity-labeled finding. */
@@ -176,8 +200,11 @@ function planningFindings(text: string, plans: PlanBrief[]): PlanningFinding[] {
 
 export {
   explicitAcceptance,
+  findingMessages,
   isBlockingSeverity,
+  PlanningBudgetError,
   type PlanningFinding,
+  planningCause,
   planningFindings,
   rejectsOutsideFindings,
   validPlanningFinding,

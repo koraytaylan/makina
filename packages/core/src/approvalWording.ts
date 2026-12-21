@@ -11,6 +11,9 @@ import {
   approveQuestion,
 } from "./nowAction.ts"
 
+/** The name of the operation that keeps why a manual approval did not land. */
+const APPROVAL_OPERATION = "Approval"
+
 /** Explicit selection prefix for publishing a legacy external draft instead of a planning branch. */
 const LEGACY_APPROVAL_PREFIX = "legacy/"
 
@@ -90,6 +93,7 @@ function approvalConfirmation(text: string): { question: string; confirmLabel: s
 export {
   APPROVAL_LANDING,
   APPROVAL_NOT_STARTED_CLAUSE,
+  APPROVAL_OPERATION,
   APPROVAL_START_MANY_TEXT,
   APPROVAL_STOP_TEXT,
   APPROVE_COMMAND_TEXT,

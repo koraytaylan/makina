@@ -1,6 +1,7 @@
 /** Plan authoring passes: structural, readiness and review feedback drive each plan's bounded rounds, and each plan's packets must be delegated. */
 import { mkdir, readdir } from "node:fs/promises"
 import { join } from "node:path"
+import { countOf } from "./countText.ts"
 import { errorMessage } from "./errorMessage.ts"
 import { excerpt } from "./excerpt.ts"
 import { planRecordPrefix } from "./executionContract.ts"
@@ -12,7 +13,7 @@ import { ignoreRejection } from "./noop.ts"
 import { validatePlan } from "./plan.ts"
 import { safePlanningParents } from "./planningBranch.ts"
 import { commitPlanningFiles, planDocumentPaths } from "./planningFiles.ts"
-import type { PlanningFinding } from "./planningFindings.ts"
+import { findingMessages, PlanningBudgetError, type PlanningFinding } from "./planningFindings.ts"
 import { planAuthorPrompt } from "./planningPrompts.ts"
 import { savePlanningRecord } from "./planningRecords.ts"
 import { review } from "./planningReview.ts"
@@ -141,15 +142,38 @@ async function authorPlan(
   })
 }
 
+/** The last thing that rejected a plan's pass, in plain words: the review's findings, else the check's own words. */
+function lastRejection(pass: PlanPass): string {
+  if (pass.feedback === JSON.stringify(pass.reviewed)) {
+    return findingMessages(pass.reviewed)
+  }
+  return pass.feedback
+}
+
+/**
+ * Say which round a plan's pass is on, or record its last findings and fail once it spent them all.
+ * @throws {PlanningBudgetError} When the plan's review budget is spent.
+ */
+async function openRound(run: PlanningRun, plan: PlanBrief, pass: PlanPass): Promise<void> {
+  const rounds = run.config.planCriticIterations
+  if (pass.round >= rounds) {
+    await recordUnresolved(run, plan.slug, passFeedback(pass))
+    throw new PlanningBudgetError(
+      `plan review budget exhausted for ${plan.slug}: ${pass.feedback}`,
+      `${plan.slug} still failed after ${countOf(rounds, "round")}: ${lastRejection(pass)}`,
+    )
+  }
+  if (pass.round > 0) {
+    run.card?.step({ kind: "correcting", slug: plan.slug, round: pass.round + 1, rounds })
+  }
+}
+
 async function planPass(
   state: PlanningState,
   request: { parent: string; run: PlanningRun; plan: PlanBrief; pass: PlanPass },
 ): Promise<void> {
   const { parent, run, plan, pass } = request
-  if (pass.round >= run.config.planCriticIterations) {
-    await recordUnresolved(run, plan.slug, passFeedback(pass))
-    throw new Error(`plan review budget exhausted for ${plan.slug}: ${pass.feedback}`)
-  }
+  await openRound(run, plan, pass)
   const files = planDocumentPaths(plan.slug)
   // The same prefix fixture validation enforces, so the allowance cannot drift from it.
   const recordPrefix = await planRecordPrefix(run.record.directory, {
@@ -282,4 +306,4 @@ async function requireDelegatedPackets(
   }
 }
 
-export { authorPlan }
+export { authorPlan, recordUnresolved }

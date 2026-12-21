@@ -3,8 +3,14 @@ import { expect, setSystemTime, test } from "bun:test"
 import { bandReadingFromView } from "@makina/claude/bandModel.ts"
 import { nowView } from "@makina/core/nowView.ts"
 import { openDecision } from "@makina/core/nowViewOpen.ts"
-import { WAITING_FOR_CHAT_NOTE } from "@makina/core/planningCard.ts"
-import { inputs, NOW, plan, reading, record, task } from "@makina/core/test/nowViewFixture.ts"
+import {
+  inputs,
+  NOW,
+  plan,
+  planningOperation,
+  record,
+  task,
+} from "@makina/core/test/nowViewFixture.ts"
 import { pollUntil } from "@makina/core/test/timing.ts"
 import {
   IDLE_REFRESH_INTERVAL_MS,
@@ -24,12 +30,12 @@ const approval = inputs({
   settings: { delivers: false, selection: "x", approves: "automatic" },
   watch: { kind: "on" },
 })
-const planning = reading({ kind: "planning", note: WAITING_FOR_CHAT_NOTE })
+const planning = planningOperation()
 const transitions = [
   [
     "chat planning",
     nowView(inputs({ workCards: [planning] }), NOW),
-    nowView(inputs({ workCards: [{ ...planning, note: "Writing the plan" }] }), NOW),
+    nowView(inputs({ workCards: [planningOperation({ state: "working" })] }), NOW),
   ],
   [
     "automatic approval",

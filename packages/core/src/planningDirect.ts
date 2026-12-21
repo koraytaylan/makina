@@ -2,7 +2,6 @@
 import { errorMessage } from "./errorMessage.ts"
 import { excerpt } from "./excerpt.ts"
 import { author, readyBranchSummary } from "./planningAuthor.ts"
-import { openPlanningCard, type PlanningCardPort } from "./planningCard.ts"
 import {
   cancelledEnding,
   type DirectPlanningOutcome,
@@ -19,16 +18,18 @@ import {
   runDiscovery,
   withRepositoryGuard,
 } from "./planningDiscover.ts"
+import { NO_PLANNING_VIEW, type PlanningView } from "./planningOperation.ts"
 import {
   type DiscoveryOptions,
   type DiscoveryProposal,
   parseDiscoveryProposal,
 } from "./planningProposal.ts"
 import type { PlanningQuestion } from "./planningQuestion.ts"
-import type { PlanningState } from "./planningState.ts"
+import { closeView, type PlanningState, viewFor } from "./planningState.ts"
 import type { PlanBrief, PlanningRun } from "./planningTypes.ts"
 import { isPlainRecord } from "./record.ts"
 import { notifier } from "./sessionActivity.ts"
+import { sessionCheckoutRoot } from "./sessions.ts"
 
 /** Longest answer, in characters, folded into a plan objective; a longer free-text answer is excerpted. */
 const MAX_PLANNING_ANSWER_CHARACTERS = 500
@@ -75,11 +76,16 @@ async function runDirectPlanning(
   state: PlanningState,
   request: DirectPlanningRequest,
 ): Promise<DirectPlanningOutcome> {
-  const { sessionId, signal, onPhase } = request
-  const card = openPlanningCard(request, state.log)
+  const { sessionId, objective, onPhase } = request
+  let view: PlanningView = NO_PLANNING_VIEW
+  let { signal } = request
   let ending: PlanningEnding
   try {
-    ending = await planDirectly(state, request, card)
+    const root = await sessionCheckoutRoot(state.api, sessionId, signal)
+    view = await viewFor(state, sessionId, { root, objective, step: { kind: "loading" } })
+    // A person's stop of the planning on screen stops it as the request's own signal does.
+    signal = AbortSignal.any([signal, view.stopped])
+    ending = await planDirectly(state, { ...request, signal }, view)
   } catch (error) {
     onPhase(undefined)
     ending = failureEnding(error, signal)
@@ -89,20 +95,16 @@ async function runDirectPlanning(
   } catch (error) {
     state.log(`planning report for ${sessionId} was not delivered: ${errorMessage(error)}`)
   }
-  await card.end()
+  await closeView(state, sessionId, view, ending.close)
   return ending.outcome
 }
 
 async function planDirectly(
   state: PlanningState,
   request: DirectPlanningRequest,
-  card: PlanningCardPort,
+  card: PlanningView,
 ): Promise<PlanningEnding> {
-  const { sessionId, objective, signal } = request
-  const onPhase = (phase: DirectPlanningPhase | undefined): void => {
-    request.onPhase(phase)
-    card.phase(phase)
-  }
+  const { sessionId, objective, signal, onPhase } = request
   onPhase({ phase: "discovering" })
   const discovered = await discover(state, sessionId, { objective, signal, card, ...STRUCTURED })
   const run = state.runs.get(sessionId)
@@ -111,9 +113,7 @@ async function planDirectly(
   }
   const reply = discovered.discovery
   try {
-    return await operation(run, signal, () =>
-      decideAndAuthor(state, { request: { ...request, onPhase }, run, reply }),
-    )
+    return await operation(run, signal, () => decideAndAuthor(state, { request, run, reply }))
   } catch (error) {
     if (!run.record.branch) {
       throw error
@@ -140,6 +140,7 @@ async function decideAndAuthor(
   let answers: readonly string[] = []
   if (decisions.length > 0) {
     onPhase({ phase: "deciding" })
+    run.card?.step({ kind: "deciding" })
     const answered = await askUnlessAborted(request.ask, decisions, run.controller.signal)
     run.controller.signal.throwIfAborted()
     if (!answered) {
@@ -149,6 +150,7 @@ async function decideAndAuthor(
     answers = validAnswers(decisions, answered)
     if (decisions.some((question, index) => answers[index] !== recommendedOption(question))) {
       onPhase({ phase: "discovering" })
+      run.card?.step({ kind: "revising" })
       const revised = await reviseProposal(state, {
         sessionId,
         run,
@@ -165,6 +167,7 @@ async function decideAndAuthor(
     }
   }
   onPhase({ phase: "authoring", plans: proposal.plans.length })
+  run.card?.step({ kind: "authoring", plans: proposal.plans.length })
   await author(state, {
     sessionId,
     run,

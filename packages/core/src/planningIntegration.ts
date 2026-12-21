@@ -1,8 +1,8 @@
 /** Whole-plan integration review rounds: affected plans are re-authored until the review converges or its budget is exhausted. */
 import { revParse } from "./gitRepository.ts"
-import type { PlanningFinding } from "./planningFindings.ts"
+import { findingMessages, PlanningBudgetError, type PlanningFinding } from "./planningFindings.ts"
 import { pinnedSourceEvidence } from "./planningOverlap.ts"
-import { authorPlan } from "./planningPass.ts"
+import { authorPlan, recordUnresolved } from "./planningPass.ts"
 import { review } from "./planningReview.ts"
 import type { PlanningState } from "./planningState.ts"
 import type { PlanningRun } from "./planningTypes.ts"
@@ -44,6 +44,8 @@ async function integration(
   } else {
     choice2 = ""
   }
+  const rounds = run.config.integrationReviewIterations
+  run.card?.step({ kind: "integrating", round: round + 1, rounds })
   const findings = await review(state, parent, run, {
     feedback: choice2,
     evidence: await pinnedSourceEvidence(
@@ -57,12 +59,17 @@ async function integration(
   if (findings.length === 0) {
     return head
   }
-  if (round + 1 >= run.config.integrationReviewIterations) {
-    throw new Error(`integration review budget exhausted: ${JSON.stringify(findings)}`)
+  if (round + 1 >= rounds) {
+    await recordUnresolved(run, "integration", JSON.stringify(findings))
+    throw new PlanningBudgetError(
+      `integration review budget exhausted: ${JSON.stringify(findings)}`,
+      `The last integration review still found: ${findingMessages(findings)}`,
+    )
   }
   const affected = run.record.plans.filter((plan) =>
     findings.some((finding) => finding.plan === plan.slug),
   )
+  run.card?.step({ kind: "reauthoring", plans: affected.length, round: round + 1, rounds })
   await parallel(
     run,
     affected.map(

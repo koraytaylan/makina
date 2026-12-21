@@ -1331,15 +1331,24 @@ reviewers must check these manually:
   names no plan, and any repair still being admitted, is stopped by its own name,
   its planning branch, its `planning:<branch>/<plan>` reference or a plan of its
   batch through its operation's stop control (`requestNamedStop`), which the
-  view's stop button, `/makina-stop-plan` and the dashboard all reach. It never
+  view's stop button, `/makina-stop-plan` and the dashboard all reach. It also
+  stops a planning, by the same names, and a plan approval under way, by its
+  planning branch or `legacy/<draft>` (`requestApprovalStop`). It never
   stops auto mode or the watch. `/makina-watch stop` stops
   only the watch and the run it started.
+- A person's stop of a planning aborts its roles, keeps what was committed and
+  refuses every further step of it until a new `/makina-plan`. A planning is on
+  the Now view from the moment it is accepted, through the chat's own turns,
+  until its batch is ready; while it waits for its chat or a person it says so
+  and never claims work runs.
 - Long work outside a run puts itself on the Now view as an operation
   (`startOperation`, `packages/core/src/operation.ts`) from the moment it is
   accepted until it settles, registering a stop control when a person can stop
   it. A person's stop leaves no outcome; a failure, a rejection, an unanswered
-  question or an interruption stays on the view until the same work starts
-  again.
+  question or an interruption stays on the view, with what to do next, until the
+  same work starts again, its plans or batch move on, or a person dismisses it
+  (`dismissOperation`, reached by `/makina-stop-plan <ref>`). A manual approval
+  that is refused keeps its cause the same way.
 - A planning batch has one holder at a time (`holdPlanningBatch`,
   `packages/core/src/planningHold.ts`): a repair from its admission to its end,
   an approval while it proves and lands. The other is refused and changes

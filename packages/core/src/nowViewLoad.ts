@@ -2,9 +2,7 @@
  * Loads what `nowView` is built from, from the checkout at `root`. Every read is guarded on its own:
  * what cannot be read becomes a line of `failures` and the view shows what it could.
  */
-import { liveApprovals } from "./approvalControl.ts"
-import { LEGACY_APPROVAL_PREFIX } from "./approvalWording.ts"
-import { PLANNING_BRANCH_PREFIX } from "./checkpoint.ts"
+import { approvalTargets, liveApprovals } from "./approvalControl.ts"
 import { loadFactoryConfig } from "./config.ts"
 import { type DashboardPlanPoll, loadDashboardPlansIn } from "./dashboard.ts"
 import { executionMayBeLive } from "./dashboardRun.ts"
@@ -27,9 +25,6 @@ import type { FactoryConfig } from "./types.ts"
 import { viewAttempts, watchView } from "./watchView.ts"
 import { readWorkCards, type StoredWorkCard } from "./workCards.ts"
 import { sourceSkipsCompletion } from "./workSource.ts"
-
-/** What an approval's lock label joins the planning branches it approves with. */
-const APPROVAL_LABEL_SEPARATOR = ", "
 
 const RUN_READ_LIMIT = 4
 
@@ -213,17 +208,6 @@ async function autoOf(
     liveAutoModes(root, await repositoryOf()),
   )
   return modes.length > 0
-}
-
-/** The targets of the plan approvals under way, as the approval command registered them: its branches, or a legacy draft's name. */
-function approvalTargets(label: string | undefined): string[] {
-  if (label === undefined || label === "") {
-    return []
-  }
-  if (label.startsWith(PLANNING_BRANCH_PREFIX)) {
-    return label.split(APPROVAL_LABEL_SEPARATOR)
-  }
-  return [`${LEGACY_APPROVAL_PREFIX}${label}`]
 }
 
 /** The targets of every approval being proven in the background. */

@@ -13,14 +13,23 @@ import { itemSubject, planSubject, type RailKind, railOf } from "./nowViewRail.t
 import { cardsSection, leftEntries, leftRows, rowsSection } from "./nowViewSections.ts"
 import { planRows, planScope } from "./nowViewTasks.ts"
 import { ageText } from "./nowViewText.ts"
-import type { NowBlockState, NowCard, NowSectionId, NowSubject, NowTone } from "./nowViewTypes.ts"
+import type {
+  NowAction,
+  NowBlockState,
+  NowCard,
+  NowSectionId,
+  NowSubject,
+  NowTone,
+} from "./nowViewTypes.ts"
 import type { StoredWorkCard } from "./workCards.ts"
 
 /** The plans that await approval, grouped by the branch that approves them all at once. */
 function stagedBatches(ctx: NowContext): Map<string, DashboardPlan[]> {
   const batches = new Map<string, DashboardPlan[]>()
+  // A batch changed since its review still waits for the person, to be reviewed again.
   const staged = ctx.inputs.plans.filter(
-    (plan) => plan.staged && !plan.invalidRecord && !plan.planningAuthoring,
+    (plan) =>
+      plan.staged && !plan.invalidRecord && (!plan.planningAuthoring || plan.planningChanged),
   )
   for (const plan of staged) {
     const target = plan.planningBranch ?? `${LEGACY_APPROVAL_PREFIX}${plan.slug}`
@@ -53,10 +62,24 @@ function approvalSentence(plans: number, tasks: number, owner: NowIntake | undef
   return `the plan has ${countOf(tasks, "task")}`
 }
 
-/** Who approves the batch: an approval under way wins over the settings, which win over a person. */
-function approvalWay(ctx: NowContext, target: string, owner: NowIntake | undefined): ApprovalWay {
+/**
+ * Who approves the batch: an approval under way wins, then a batch that cannot be approved as it
+ * stands, then the watch's refused approval, then the settings, which win over a person.
+ */
+function approvalWay(
+  ctx: NowContext,
+  target: string,
+  plans: readonly DashboardPlan[],
+  owner: NowIntake | undefined,
+): ApprovalWay {
   if (ctx.approving.has(target)) {
     return "proving"
+  }
+  if (plans.some((plan) => plan.planningChanged)) {
+    return "changed"
+  }
+  if (owner?.approvalRetry !== undefined) {
+    return "refused"
   }
   if (owner === undefined || ctx.inputs.settings.approves !== "automatic") {
     return "you"
@@ -110,14 +133,63 @@ const APPROVAL_BLOCKS: Readonly<
     group: "working",
     section: "working",
   },
+  changed: {
+    ...NEEDS_YOU,
+    headline: "Changed since its review",
+    sentence: "Its branch moved after the review. Review it again to approve it.",
+  },
+  refused: {
+    ...NEEDS_YOU,
+    headline: "Automatic approval refused",
+    sentence: "The watch could not approve the plan. Fix the cause, or approve it here.",
+  },
   proving: {
     headline: "Approving",
-    sentence: "Proving the plan before it lands.",
     tone: "work",
     state: "working",
     group: "working",
     section: "working",
   },
+}
+
+/** What a batch is about: its item, its one plan, or how many plans it holds. */
+function batchSubject(plans: readonly DashboardPlan[], owner: NowIntake | undefined): NowSubject {
+  const [first] = plans
+  if (owner !== undefined) {
+    return itemSubject(owner)
+  }
+  if (plans.length === 1 && first !== undefined) {
+    return planSubject(first, undefined)
+  }
+  return { title: `${plans.length} plans` }
+}
+
+/** When the newest of a batch's records was saved, when one says. */
+function latestSave(plans: readonly DashboardPlan[]): number | undefined {
+  const saved = plans.flatMap((plan) => plan.planningSavedAt ?? [])
+  if (saved.length === 0) {
+    return undefined
+  }
+  return Math.max(...saved)
+}
+
+/** What an approval under way does: a planning batch lands as reviewed, a legacy draft is proven first. */
+function provingSentence(way: ApprovalWay, target: string): string | undefined {
+  if (way !== "proving") {
+    return undefined
+  }
+  if (target.startsWith(LEGACY_APPROVAL_PREFIX)) {
+    return "Proving the plan before it lands."
+  }
+  return "Checking the batch and landing it on the base branch."
+}
+
+/** The stop button of an approval under way. */
+function stopActions(way: ApprovalWay, target: string): NowAction[] {
+  if (way !== "proving") {
+    return []
+  }
+  return [{ kind: "stop", label: "stop", primary: false, target }]
 }
 
 /** The block of a batch of plans that awaits a person's approval, or whose approval is under way. */
@@ -127,7 +199,6 @@ function approvalDraft(
   plans: readonly DashboardPlan[],
   owner: NowIntake | undefined,
 ): NowDraft {
-  const [first] = plans
   const rows = batchRows(plans, owner)
   let reading: StoredWorkCard | undefined
   if (owner !== undefined) {
@@ -138,40 +209,29 @@ function approvalDraft(
   if (owner?.savedAt !== undefined) {
     waited = ageText(ctx.now, owner.savedAt)
   }
-  const way = approvalWay(ctx, target, owner)
+  const way = approvalWay(ctx, target, plans, owner)
   const words = APPROVAL_BLOCKS[way]
   const card: NowCard = approvalCard({
     plans,
     target,
     way,
+    ...(way === "refused" && { cause: owner?.approvalRetry?.cause }),
     ...(owner !== undefined && { item: owner.key }),
     tasks: rows.length,
     left: left.length,
     ...(waited !== undefined && { waited }),
   })
-  let subject: NowSubject = { title: `${plans.length} plans` }
-  if (owner !== undefined) {
-    subject = itemSubject(owner)
-  } else if (plans.length === 1 && first !== undefined) {
-    subject = planSubject(first, undefined)
-  }
-  const planningSavedAt = plans.reduce<number | undefined>((latest, plan) => {
-    if (plan.planningSavedAt === undefined) {
-      return latest
-    }
-    if (latest === undefined || plan.planningSavedAt > latest) {
-      return plan.planningSavedAt
-    }
-    return latest
-  }, undefined)
   return {
     block: {
       id: `approve:${target}`,
       state: words.state,
-      subject,
+      subject: batchSubject(plans, owner),
       rail: railOf(ctx, approvalKind(owner), "approve", words.tone),
       headline: words.headline,
-      sentence: words.sentence ?? approvalSentence(plans.length, rows.length, owner),
+      sentence:
+        words.sentence ??
+        provingSentence(way, target) ??
+        approvalSentence(plans.length, rows.length, owner),
       ...(words.waits !== undefined && { waits: words.waits }),
       ...(waited !== undefined && { clock: waited }),
       sections: [
@@ -179,10 +239,10 @@ function approvalDraft(
         ...rowsSection("plan", rows),
         ...rowsSection("left-out", leftRows(left, owner?.key ?? target)),
       ],
-      actions: [],
+      actions: stopActions(way, target),
     },
     group: words.group,
-    at: owner?.savedAt ?? planningSavedAt ?? 0,
+    at: owner?.savedAt ?? latestSave(plans) ?? 0,
     slugs: [target, ...plans.map((plan) => plan.slug)],
   }
 }

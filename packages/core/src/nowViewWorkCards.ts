@@ -1,7 +1,7 @@
 /**
- * The cards of work outside a run in the Now view: the reading of a tracker item (a row for the item's
- * reader and one for each sub-item) and a host-driven planning (a row for each role session), built
- * from the work cards a view reads from disk, and the sentence a reading says of how far it has come.
+ * The card of a tracker item's reading in the Now view (a row for the item's reader and one for each
+ * sub-item), built from the work cards a view reads from disk, and the sentence a reading says of how
+ * far it has come.
  */
 import { countOf } from "./countText.ts"
 import { TASK_ROW_PREFIX, workAgents } from "./nowViewAgents.ts"
@@ -86,23 +86,4 @@ function readingCard(card: StoredWorkCard, now: number): NowCard {
   }
 }
 
-/** The card of a host-driven planning, while its writer runs. */
-function planningCard(card: StoredWorkCard, now: number): NowCard {
-  const { agents, more } = workAgents(card.rows, now)
-  const who = dotted([card.note, card.model])
-  return {
-    id: card.id,
-    tone: "work",
-    title: "Planning",
-    subtitle: oneLine(card.title, NOW_TITLE_CHARACTERS),
-    clock: clockText(now, card.startedAt),
-    stage: card.stage,
-    ...(who !== "" && { who }),
-    agents,
-    moreAgents: more,
-    log: [],
-    actions: [],
-  }
-}
-
-export { planningCard, readingCard, readingSentence }
+export { readingCard, readingSentence }

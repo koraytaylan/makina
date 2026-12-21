@@ -10,18 +10,24 @@ import { boundAction } from "./planningBound.ts"
 import { type DirectPlanningRequest, runDirectPlanning } from "./planningDirect.ts"
 import type { DirectPlanningOutcome } from "./planningDirectEnding.ts"
 import { discover, operation } from "./planningDiscover.ts"
+import type { PlanningClose } from "./planningOperation.ts"
 import { planningAttachments } from "./planningPrompts.ts"
 import {
+  type AnnouncedStep,
+  closeView,
   forgetRun,
+  HALTED_PLANNING,
   type PlanningOwner,
   type PlanningState,
   planningRegistry,
   showAuthoring,
   showWaitingForChat,
+  viewFor,
 } from "./planningState.ts"
+import type { PlanningRun } from "./planningTypes.ts"
 import { createKeyedSerializer } from "./sequential.ts"
 import { roleMilestone } from "./sessionActivity.ts"
-import type { PromptAttachments, SessionApi } from "./sessions.ts"
+import { type PromptAttachments, type SessionApi, sessionCheckoutRoot } from "./sessions.ts"
 import type { ToolCalling } from "./types.ts"
 
 /** The `makina_plan` actions, in schema order; the single source for the tool schema and dispatch. */
@@ -53,6 +59,8 @@ class Planning implements PlanningOwner {
       toolCalling: options.toolCalling,
       tracking: options.tracking ?? {},
       runs: new Map(),
+      views: new Map(),
+      halted: new Set(),
       bindings: new Map(),
       // Per-repository commit chains (keyed by the shared Git common directory): commits
       // serialize per repository so concurrent workers never race on the planning
@@ -75,24 +83,68 @@ class Planning implements PlanningOwner {
       throw new Error("planning is already active in this conversation")
     }
     ignoreRejection(forgetRun(this.state, sessionId))
+    const announced = this.state.views.get(sessionId)
+    if (announced) {
+      ignoreRejection(closeView(this.state, sessionId, announced))
+    }
+    this.state.halted.delete(sessionId)
     this.state.requests.set(sessionId, planningAttachments(attachments))
     planningRegistry().owners.set(sessionId, this)
+  }
+
+  /**
+   * Put a planning this conversation was just asked for on screen, before its chat reaches the
+   * discovery. It replaces an announced one; a conversation that holds a run keeps its own.
+   */
+  async announce(sessionId: string, objective: string, kind: AnnouncedStep): Promise<void> {
+    this.state.lifetime.signal.throwIfAborted()
+    const owner = planningRegistry().owners.get(sessionId)
+    if (owner && owner !== this) {
+      await owner.announce(sessionId, objective, kind)
+      return
+    }
+    this.state.halted.delete(sessionId)
+    if (this.state.runs.has(sessionId)) {
+      return
+    }
+    const prior = this.state.views.get(sessionId)
+    if (prior) {
+      await closeView(this.state, sessionId, prior)
+    }
+    // A location outside a repository has no view; the planning itself refuses it with its cause.
+    let root: string
+    try {
+      root = await sessionCheckoutRoot(this.state.api, sessionId, this.state.lifetime.signal)
+    } catch (error) {
+      this.state.log(`the planning was not put on screen: ${errorMessage(error)}`)
+      return
+    }
+    await viewFor(this.state, sessionId, { root, objective, step: { kind } })
   }
 
   /**
    * Release a command's request after it failed to start once begin replaced it (the
    * plan-author handoff or its session prompt admission rejected): only an idle
    * registration with no run is dropped, so retained discovery, active work and other
-   * instances' sessions are never affected.
+   * instances' sessions are never affected. With `cause`, the announced planning stays on
+   * screen as failed.
    */
-  abandon(sessionId: string): void {
+  abandon(sessionId: string, cause?: string): void {
     const owner = planningRegistry().owners.get(sessionId)
     if (owner && owner !== this) {
-      owner.abandon(sessionId)
+      owner.abandon(sessionId, cause)
       return
     }
     if (this.state.runs.has(sessionId)) {
       return
+    }
+    const announced = this.state.views.get(sessionId)
+    if (announced) {
+      let close: PlanningClose | undefined
+      if (cause !== undefined) {
+        close = { kind: "failed", cause }
+      }
+      ignoreRejection(closeView(this.state, sessionId, announced, close))
     }
     this.state.requests.delete(sessionId)
     if (owner === this) {
@@ -110,6 +162,9 @@ class Planning implements PlanningOwner {
     const owner = planningRegistry().owners.get(sessionId)
     if ((owner && owner !== this) || this.state.runs.has(sessionId)) {
       throw new Error("refused: planning is already active in this conversation")
+    }
+    if (this.state.halted.has(sessionId)) {
+      throw new Error(`refused: ${HALTED_PLANNING}`)
     }
     return runDirectPlanning(this.state, request)
   }
@@ -148,6 +203,9 @@ class Planning implements PlanningOwner {
       return await boundAction(this.state, { parent: sessionId, binding, input, signal })
     }
     try {
+      if (this.state.halted.has(sessionId)) {
+        throw new Error(HALTED_PLANNING)
+      }
       if (input.action === ("discover" satisfies PlanningAction)) {
         return await discover(this.state, sessionId, { objective: input.objective ?? "", signal })
       }
@@ -186,18 +244,46 @@ class Planning implements PlanningOwner {
       throw new Error("planning operation already active in this conversation")
     }
     showAuthoring(run, input.plans)
+    let failure: string | undefined
     try {
       return await operation(run, signal, () =>
         author(this.state, { sessionId, run, slug: input.slug ?? "", plans: input.plans ?? [] }),
       )
+    } catch (error) {
+      failure = errorMessage(error)
+      throw error
     } finally {
-      // A run the authoring ended is gone with its card; one it left open waits for the chat.
-      showWaitingForChat(run)
+      this.settleAuthoring(sessionId, run, failure)
     }
+  }
+  /**
+   * A run the authoring ended is gone with its card; one it left open waits for the chat, and one a
+   * person stopped is dropped with it.
+   */
+  private settleAuthoring(sessionId: string, run: PlanningRun, failure: string | undefined): void {
+    if (run.card?.stopped.aborted && this.state.runs.get(sessionId) === run) {
+      ignoreRejection(forgetRun(this.state, sessionId))
+      this.state.requests.delete(sessionId)
+      planningRegistry().owners.delete(sessionId)
+      return
+    }
+    if (failure === undefined) {
+      showWaitingForChat(run)
+      return
+    }
+    showWaitingForChat(run, { kind: "author-failed", cause: failure })
   }
   /** Cancel active roles, await cleanup, and retain branches, commits and transcripts. */
   async dispose(): Promise<void> {
     this.state.lifetime.abort(new Error("planning plugin unloaded"))
+    // Every planning on screen is cut short by the unload, and says so until it is planned again.
+    const closed = [...this.state.views].map(([sessionId, view]) =>
+      closeView(this.state, sessionId, view, {
+        kind: "interrupted",
+        cause: "Makina was unloaded before the planning finished.",
+        record: this.state.runs.get(sessionId)?.record,
+      }),
+    )
     const runs = [...this.state.runs.values()]
     for (const run of runs) {
       run.controller.abort(new Error("planning plugin unloaded"))
@@ -211,6 +297,7 @@ class Planning implements PlanningOwner {
       }),
     )
     await Promise.all([...this.state.runs.keys()].map((id) => forgetRun(this.state, id)))
+    await Promise.all(closed)
     this.state.requests.clear()
     for (const [sessionId, owner] of planningRegistry().owners) {
       if (owner === this) {

@@ -1,14 +1,14 @@
 /**
  * The card of a model-led planning: the chat's model calls the plan tool, and the conversation's
- * planning run keeps one planning card from its first operation until it ends, with a row for each
- * role session, saying it waits for the chat between operations.
+ * planning run keeps one card from its first operation until it ends, with a row for each role
+ * session, saying it waits for the chat between operations. A planning that did not end with a
+ * reviewed batch keeps its card with why.
  */
 import { expect, test } from "bun:test"
 import { mkdir, writeFile } from "node:fs/promises"
 import { dirname, join } from "node:path"
 import { noop } from "@makina/core/noop.ts"
 import { Planning } from "@makina/core/planning.ts"
-import { WAITING_FOR_CHAT_NOTE } from "@makina/core/planningCard.ts"
 import { makinaStateHome } from "@makina/core/stateHome.ts"
 import { pollUntil } from "@makina/core/test/timing.ts"
 import { readWorkCards, type StoredWorkCard } from "@makina/core/workCards.ts"
@@ -30,7 +30,17 @@ const OBJECTIVE = "Build math"
 
 /** The planning cards of `root` as a view reads them. */
 async function planningCards(root: string): Promise<StoredWorkCard[]> {
-  return (await readWorkCards(root)).cards.filter((card) => card.kind === "planning")
+  return (await readWorkCards(root)).cards.filter((card) => card.operation?.name === "Planning")
+}
+
+/** The states of the role rows of `card`. */
+function roleStates(card: StoredWorkCard | undefined): string[] {
+  return (card?.operation?.agents ?? []).map((agent) => agent.state)
+}
+
+/** Whether `card` waits for the chat. */
+function waitsForChat(card: StoredWorkCard): boolean {
+  return card.operation?.state === "chat"
 }
 
 /** Resolves with the one planning card of `root` once `ready` holds for it. */
@@ -80,20 +90,19 @@ test(
     const sessionId = crypto.randomUUID()
     const discovering = discover(planner, sessionId)
     await held.started
-    const during = await cardWhere(root, (card) => card.rows.some((row) => row.state === "running"))
+    const during = await cardWhere(root, (card) => roleStates(card).includes("running"))
     expect(during).toMatchObject({
-      kind: "planning",
       title: OBJECTIVE,
       stage: "discovering",
       stale: false,
+      operation: { state: "working" },
     })
-    expect(during?.note).toBeUndefined()
-    expect(during?.rows.map((row) => row.state)).toEqual(["running"])
+    expect(roleStates(during)).toEqual(["running"])
     held.release()
     await discovering
-    const waiting = await cardWhere(root, (card) => card.note === WAITING_FOR_CHAT_NOTE)
-    expect(waiting).toMatchObject({ stage: "deciding", note: "waiting for this chat" })
-    expect(waiting?.rows.map((row) => row.state)).toEqual(["done"])
+    const waiting = await cardWhere(root, waitsForChat)
+    expect(waiting).toMatchObject({ stage: "deciding", note: expect.stringContaining("chat") })
+    expect(roleStates(waiting)).toEqual(["done"])
   },
   TEST_TIMEOUT_MS,
 )
@@ -108,11 +117,11 @@ test(
     let authoring: StoredWorkCard | undefined
     api.packetStarted = async () => {
       authoring = await cardWhere(root, (card) => card.stage === "authoring")
-      widest.push(authoring?.rows.length ?? 0)
+      widest.push(roleStates(authoring).length)
     }
     const result = (await author(planner, sessionId)) as { branch: string }
     expect(result.branch).toBe("plans/math-tools")
-    expect(authoring).toMatchObject({ stage: "authoring", note: "1 plan" })
+    expect(authoring).toMatchObject({ stage: "authoring", note: "The architects write 1 plan." })
     expect(Math.max(...widest)).toBeGreaterThan(1)
     expect(await noCards(root)).toBe(true)
   },
@@ -126,8 +135,8 @@ test(
     const sessionId = crypto.randomUUID()
     await discover(planner, sessionId)
     await expect(author(planner, sessionId, "not plans")).rejects.toThrow()
-    const waiting = await cardWhere(root, (card) => card.note === WAITING_FOR_CHAT_NOTE)
-    expect(waiting).toMatchObject({ stage: "deciding", note: WAITING_FOR_CHAT_NOTE })
+    const waiting = await cardWhere(root, waitsForChat)
+    expect(waiting?.note).toStartWith("The last authoring call failed:")
     // Dropping a command's request is no end: the run it began is still the conversation's.
     planner.abandon(sessionId)
     expect(await planningCards(root)).toHaveLength(1)
@@ -138,19 +147,22 @@ test(
 )
 
 test(
-  "a failed discovery and a failed authoring after the branch exists both end the card",
+  "a failed discovery and a failed authoring after the branch exists both keep why",
   async () => {
     const { root, api, planner } = await plannerFor()
     api.controls.add("mutateDiscovery")
     await expect(discover(planner, crypto.randomUUID())).rejects.toThrow()
-    expect(await noCards(root)).toBe(true)
+    const failed = await cardWhere(root, (card) => card.operation?.state === "failed")
+    expect(failed?.operation?.retry).toMatchObject({ kind: "plan", target: OBJECTIVE })
     api.controls.delete("mutateDiscovery")
     const sessionId = crypto.randomUUID()
     await discover(planner, sessionId)
     expect(await planningCards(root)).toHaveLength(1)
     api.controls.add("failedPreflight")
     await expect(author(planner, sessionId)).rejects.toThrow("Plan feasibility failed")
-    expect(await noCards(root)).toBe(true)
+    const unreviewed = await cardWhere(root, (card) => card.operation?.state === "failed")
+    expect(unreviewed?.operation?.retry).toMatchObject({ kind: "repair" })
+    expect(await planningCards(root)).toHaveLength(1)
   },
   TEST_TIMEOUT_MS,
 )
@@ -169,13 +181,15 @@ test(
 )
 
 test(
-  "unloading the planner ends the card of a run waiting for its chat",
+  "unloading the planner leaves the card of a run waiting for its chat as interrupted",
   async () => {
     const { root, planner } = await plannerFor()
     await discover(planner, crypto.randomUUID())
     expect(await planningCards(root)).toHaveLength(1)
     await planner.dispose()
-    expect(await planningCards(root)).toEqual([])
+    expect((await planningCards(root)).map((card) => card.operation?.state)).toEqual([
+      "interrupted",
+    ])
   },
   TEST_TIMEOUT_MS,
 )

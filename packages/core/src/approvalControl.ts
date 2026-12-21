@@ -5,6 +5,8 @@
  * and writes a stop marker that aborts the approval. Landed plans stay approved. The control
  * also covers admission of the run requested by `--start`.
  */
+
+import { LEGACY_APPROVAL_PREFIX } from "./approvalWording.ts"
 import {
   type BackgroundControl,
   type ControlKind,
@@ -16,6 +18,7 @@ import {
   startControl,
   writeControlLock,
 } from "./backgroundControl.ts"
+import { PLANNING_BRANCH_PREFIX } from "./checkpoint.ts"
 import type { CleanupFailure } from "./gitWorktree.ts"
 
 /** Abort reason recorded when the kill switch stops an approval. */
@@ -33,6 +36,20 @@ const APPROVAL: ControlKind = {
  * cannot be read, and `lockError` then marks that lock as unverifiable.
  */
 type ApprovalStopTarget = ControlTarget
+
+/** What separates the branches in the label of an approval of several batches. */
+const APPROVAL_LABEL_SEPARATOR = ", "
+
+/** What an approval registered under `label` approves: its planning branches, or `legacy/<draft>`. */
+function approvalTargets(label: string | undefined): string[] {
+  if (label === undefined || label === "") {
+    return []
+  }
+  if (label.startsWith(PLANNING_BRANCH_PREFIX)) {
+    return label.split(APPROVAL_LABEL_SEPARATOR)
+  }
+  return [`${LEGACY_APPROVAL_PREFIX}${label}`]
+}
 
 /** A registered approval's cancellation signal and its release. */
 type ApprovalControl = BackgroundControl
@@ -110,9 +127,11 @@ function requestApprovalStop(checkout: string, token: string): Promise<void> {
 
 export type { ApprovalControl }
 export {
+  APPROVAL_LABEL_SEPARATOR,
   APPROVAL_STOP_REASON,
   approvalControlDir,
   approvalStopPath,
+  approvalTargets,
   liveApprovals,
   requestApprovalStop,
   startApprovalControl,

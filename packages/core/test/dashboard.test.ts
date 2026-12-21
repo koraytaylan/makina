@@ -53,12 +53,21 @@ test("dashboard reviews only pending batch plans and hides approved branch copie
         { path: "tasks/0101-review.md", content: "# Pending task" },
       ],
     })
-    await savePlanningRecord({ ...batch, readyOid: "reviewed" })
+    const reviewed = (await gitOk(batch.directory, ["rev-parse", "HEAD"])).trim()
+    await savePlanningRecord({ ...batch, readyOid: reviewed })
     expect((await loadDashboardPlans(root))[0]).toMatchObject({
       planningBranch: batch.branch,
       status: "Pending approval",
     })
     expect((await loadDashboardPlans(root))[0]?.planningAuthoring).toBeUndefined()
+    // A branch that is no longer on its reviewed commit cannot be approved until it is reviewed.
+    await savePlanningRecord({ ...batch, readyOid: "0".repeat(reviewed.length) })
+    expect((await loadDashboardPlans(root))[0]).toMatchObject({
+      planningBranch: batch.branch,
+      planningAuthoring: true,
+      planningChanged: true,
+      status: "Changed since review",
+    })
     await savePlanningRecord({ ...batch, approvedOid: "approved" })
     expect((await loadDashboardPlans(root)).map((plan) => plan.slug)).toEqual(["0001-inherited"])
   }))

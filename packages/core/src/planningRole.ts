@@ -11,8 +11,8 @@ import {
   spawnTrackedSession,
 } from "./factoryRoleSessions.ts"
 import { ignoreRejection } from "./noop.ts"
-import type { PlanningRoleRow } from "./planningCard.ts"
 import { planningPermissions, restorePlanningFiles } from "./planningFiles.ts"
+import type { PlanningRoleRow } from "./planningOperation.ts"
 import { assertReviewEvidence, reviewFormatIssue } from "./planningReviewFormat.ts"
 import { type PlanningBinding, type PlanningState, planningRegistry } from "./planningState.ts"
 import type { PlanBrief, PlanningRun } from "./planningTypes.ts"

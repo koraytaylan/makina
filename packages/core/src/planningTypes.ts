@@ -1,4 +1,4 @@
-import type { PlanningCardPort } from "./planningCard.ts"
+import type { PlanningView } from "./planningOperation.ts"
 import type { PlanningPool } from "./planningPool.ts"
 import type { PromptAttachments } from "./sessions.ts"
 import type { TokenTotals } from "./tokenUsage.ts"
@@ -50,7 +50,7 @@ export interface PlanningRun {
   /** Completed discovery outcome; retries in this invocation return it without model spend. */
   discovery?: unknown
   /** The card of a planning, which every role session of the run reports its row to. */
-  card?: PlanningCardPort
+  card?: PlanningView
   /** Receives reported token usage from planning role turns when supplied by the host. */
   readonly onUsage?: (tokens: TokenTotals) => void
   /**

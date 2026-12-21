@@ -6,6 +6,7 @@
 import {
   APPROVE_COMMAND_NAME,
   IMPLEMENT_COMMAND_NAME,
+  PLAN_COMMAND_NAME,
   REPAIR_COMMAND_NAME,
   RETRY_TASK_COMMAND_NAME,
   STOP_PLAN_COMMAND_TEXT,
@@ -35,6 +36,11 @@ const RETRY_CONFIRM_LABEL = "Retry it ✓"
 const CHECK_CONFIRM_LABEL = "Check and act ✓"
 const ITEM_CONFIRM_LABEL = "Take it up ✓"
 const REPAIR_CONFIRM_LABEL = "Review it ✓"
+const PLAN_CONFIRM_LABEL = "Plan it ✓"
+const DISMISS_CONFIRM_LABEL = "Dismiss it ✓"
+
+/** Characters of a goal the question of planning it again quotes. */
+const QUOTED_GOAL_CHARACTERS = 120
 
 /** The label of the dialog's other choice; it, a dismissal or any typed text runs nothing. */
 const CANCEL_LABEL = "Cancel"
@@ -99,9 +105,22 @@ function actionCommand(action: NowAction): ActionCommand | undefined {
       return commandOf(RETRY_TASK_COMMAND_NAME, action.plan, action.task)
     case "repair":
       return commandOf(REPAIR_COMMAND_NAME, action.target)
+    case "plan":
+      return commandOf(PLAN_COMMAND_NAME, action.target)
+    case "dismiss":
+      // The stop command also removes the notice of work that already ended.
+      return commandOf(STOP_PLAN_COMMAND_TEXT.name, action.target)
     default:
       return undefined
   }
+}
+
+/** `text` quoted in a question, cut where it is long. */
+function quoted(text: string): string {
+  if (text.length <= QUOTED_GOAL_CHARACTERS) {
+    return text
+  }
+  return `${text.slice(0, QUOTED_GOAL_CHARACTERS)}…`
 }
 
 /** The command may be queued, so describe both outcomes even when the view shows a live run. */
@@ -142,6 +161,10 @@ function singleStep(action: NowAction, command: ActionCommand): [string, string]
       ]
     case "repair":
       return [`Review ${action.target} so that it can be approved?`, REPAIR_CONFIRM_LABEL]
+    case "plan":
+      return [`Plan this goal again: ${quoted(command.args)}`, PLAN_CONFIRM_LABEL]
+    case "dismiss":
+      return ["Dismiss this notice? Nothing else changes.", DISMISS_CONFIRM_LABEL]
     default:
       return undefined
   }
@@ -217,8 +240,10 @@ export {
   approveQuestion,
   CANCEL_LABEL,
   CHECK_CONFIRM_LABEL,
+  DISMISS_CONFIRM_LABEL,
   ITEM_CONFIRM_LABEL,
   ITEM_TRACKER_FLAG,
+  PLAN_CONFIRM_LABEL,
   REPAIR_CONFIRM_LABEL,
   RESUME_CONFIRM_LABEL,
   RETRY_CONFIRM_LABEL,

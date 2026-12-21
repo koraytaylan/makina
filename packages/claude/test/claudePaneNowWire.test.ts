@@ -2,8 +2,15 @@
 import { expect, test } from "bun:test"
 import { END_CUT_MARK } from "@makina/core/excerpt.ts"
 import type { NowView } from "@makina/core/nowViewTypes.ts"
-import { WAITING_FOR_CHAT_NOTE } from "@makina/core/planningCard.ts"
-import { inputs, inReview, plan, reading, record, task } from "@makina/core/test/nowViewFixture.ts"
+import {
+  inputs,
+  inReview,
+  plan,
+  planningOperation,
+  reading,
+  record,
+  task,
+} from "@makina/core/test/nowViewFixture.ts"
 import { required } from "@makina/core/test/required.ts"
 import { CARD_START, sampleRow } from "@makina/core/test/workCardFixture.ts"
 import { MAX_COMMAND_TEXT_CHARS } from "../src/bridgeProtocol.ts"
@@ -92,9 +99,7 @@ test("the head and fragments of every state encode, parse and assemble back to t
 })
 
 test("planning waiting for its chat retains its wait over the wire and rejects invalid waits", () => {
-  const view = viewOf(
-    inputs({ workCards: [reading({ kind: "planning", note: WAITING_FOR_CHAT_NOTE })] }),
-  )
+  const view = viewOf(inputs({ workCards: [planningOperation()] }))
   const { head, fragments } = paneNowParts(view, NO_QUEUE, () => undefined)
   const page = (parts: readonly unknown[]) =>
     JSON.stringify({ digest: head.digest, start: 0, fragments: parts })

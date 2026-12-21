@@ -14,6 +14,8 @@ import {
   STOP_PLAN_COMMAND_TEXT,
 } from "@makina/core/commandText.ts"
 import { repositoryRoot } from "@makina/core/gitRepository.ts"
+import { startOperation } from "@makina/core/operation.ts"
+import { readOperations } from "@makina/core/operationRecords.ts"
 import { repositoryIdentity } from "@makina/core/stateHome.ts"
 import { withStateHome } from "@makina/core/test/env.ts"
 import { scratchDirectories } from "@makina/core/test/execution.ts"
@@ -166,6 +168,36 @@ test(`/${STOP_PLAN_COMMAND_TEXT.name} for a plan that does not exist is refused 
     expect(
       await Bun.file(stopRequestPath(await repositoryRoot(root), "no-such-plan")).exists(),
     ).toBe(false)
+  })
+})
+
+test(`/${STOP_PLAN_COMMAND_TEXT.name} removes the notice of work that ended, and stops an approval by its branch`, async () => {
+  const root = await repository(scratch)
+  await withStateHome("phase4-stop-plan-dismiss-", async () => {
+    const checkout = await repositoryRoot(root)
+    const ended = await startOperation(checkout, {
+      name: "Planning",
+      running: "Planning",
+      title: "Build math",
+      note: "Planning.",
+    })
+    await ended.settle({ state: "failed", cause: "no model" })
+    expect(textOf(await command(root, STOP_PLAN_COMMAND_TEXT.name, ended.ref))).toBe(
+      `Dismissed the notice of planning ${ended.ref}.`,
+    )
+    expect(await readOperations(checkout)).toEqual([])
+    const control = await startApprovalControl(
+      checkout,
+      new AbortController().signal,
+      "plans/test-approval",
+    )
+    try {
+      expect(
+        textOf(await command(root, STOP_PLAN_COMMAND_TEXT.name, "plans/test-approval")),
+      ).toStartWith("Stop requested for plan approval of plans/test-approval")
+    } finally {
+      await control.dispose()
+    }
   })
 })
 

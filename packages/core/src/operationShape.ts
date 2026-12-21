@@ -17,9 +17,9 @@ type OperationState = OperationLiveState | OperationEndState
 
 /** The action that starts an ended operation again, or takes it further. */
 interface OperationRetry {
-  kind: "repair" | "approve" | "start" | "resume"
+  kind: "repair" | "approve" | "start" | "resume" | "plan"
   label: string
-  /** The command's argument: a repair's or an approval's target, or the plan of a start or resume. */
+  /** The command's argument: a repair's or an approval's target, the plan of a start or resume, or the goal to plan. */
   target: string
 }
 
@@ -48,6 +48,8 @@ interface OperationDetail {
   request?: string
   /** Why it ended, or the blocker it works on. */
   cause?: string
+  /** What an ended operation says in one sentence: what happened and what to do next. */
+  summary?: string
   /** What it asked the person and waits for. */
   questions?: string[]
   /** Its newest lines, oldest first. */
@@ -72,6 +74,8 @@ const END_STATES: readonly OperationEndState[] = [
 const MAX_OPERATION_NAME_CHARACTERS = 200
 /** Longest cause, question, log line or command argument. */
 const MAX_OPERATION_TEXT_CHARACTERS = 400
+/** Longest argument of the action that starts an operation again: a planning's whole goal. */
+const MAX_RETRY_TARGET_CHARACTERS = 4000
 /** Most plans one operation names. */
 const MAX_OPERATION_PLANS = 128
 /** Most questions, and most log lines, one card keeps. */
@@ -86,11 +90,16 @@ const RETRY_RULES: readonly Rule[] = [
   {
     key: "kind",
     required: true,
-    valid: oneOf(["repair", "approve", "start", "resume"]),
+    valid: oneOf(["repair", "approve", "start", "resume", "plan"]),
     expected: "an action kind",
   },
   { key: "label", required: true, valid: name, expected: "a line" },
-  { key: "target", required: true, valid: text, expected: "a command argument" },
+  {
+    key: "target",
+    required: true,
+    valid: line(MAX_RETRY_TARGET_CHARACTERS),
+    expected: "a command argument",
+  },
 ]
 
 const DETAIL_RULES: readonly Rule[] = [
@@ -121,6 +130,7 @@ const DETAIL_RULES: readonly Rule[] = [
     expected: "a digest",
   },
   { key: "cause", required: false, valid: text, expected: "a line" },
+  { key: "summary", required: false, valid: text, expected: "a line" },
   {
     key: "questions",
     required: false,
@@ -163,6 +173,7 @@ export {
   MAX_OPERATION_LINES,
   MAX_OPERATION_PLANS,
   MAX_OPERATION_TEXT_CHARACTERS,
+  MAX_RETRY_TARGET_CHARACTERS,
   operationEnded,
   operationIssue,
 }

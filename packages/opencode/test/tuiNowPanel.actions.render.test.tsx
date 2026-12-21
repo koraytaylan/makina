@@ -16,6 +16,7 @@ import {
 import {
   actionPanelFixture,
   inputsOf,
+  operationStops,
   PANEL_SESSION,
   SETTLE,
   stops,
@@ -95,6 +96,18 @@ test("a confirmed stop bypasses the running session queue and writes the dashboa
   expect(host.toasts[0]?.title).toBe("Stop requested")
   expect(stop).toHaveBeenCalledWith("repo", "0001-a", "dashboard")
   expect(host.sent).toEqual([])
+})
+
+test("a confirmed dismissal removes the notice without sending anything to the session", async () => {
+  const host = actionHost("repo")
+  const dismissed = spyOn(operationStops, "dismissOperation").mockResolvedValue("Planning")
+  await renderPanel(host, "a failed planning")
+  await press("dismiss")
+  expect(await pollUntil(() => dismissed.mock.calls.length > 0, SETTLE)).toBe(true)
+  expect(dismissed).toHaveBeenCalledWith("repo", "planning-1")
+  expect(host.confirms[0]?.message).toBe("Removes this notice from the panel.")
+  expect(host.sent).toEqual([])
+  expect(host.toasts).toEqual([])
 })
 
 test("a cancelled or dismissed confirmation sends nothing and says so", async () => {

@@ -3,11 +3,14 @@
  * name, and the request that reaches it from any process.
  */
 import { basename } from "node:path"
+import { approvalTargets, liveApprovals, requestApprovalStop } from "./approvalControl.ts"
+import { LEGACY_APPROVAL_PREFIX } from "./approvalWording.ts"
 import { type ControlKind, requestControlStop, startControl } from "./backgroundControl.ts"
 import { requestStop, type StopSource } from "./checkpointStop.ts"
 import { journalFailure } from "./journal.ts"
 import { type OperationCard, operationLive, readOperations } from "./operationRecords.ts"
 import { resolvePlanDir } from "./resolvePlanDir.ts"
+import { removeWorkCard } from "./workCards.ts"
 
 /** The stop control of every operation a person can stop. */
 const OPERATION_CONTROL: ControlKind = {
@@ -61,15 +64,47 @@ async function stopOperation(root: string, card: OperationCard): Promise<void> {
   await requestControlStop(OPERATION_CONTROL, root, card.operation.control as string)
 }
 
+/** Whether `argument` names what an approval under `label` approves: its branch or its legacy draft. */
+function approvalNamed(label: string | undefined, argument: string): boolean {
+  return approvalTargets(label).some(
+    (target) => target === argument || target === `${LEGACY_APPROVAL_PREFIX}${argument}`,
+  )
+}
+
+/** Stop every approval under way that `argument` names, answering the names of those asked to stop. */
+async function stopNamedApprovals(root: string, argument: string): Promise<string[]> {
+  const named = (await liveApprovals(root)).filter(({ label }) => approvalNamed(label, argument))
+  await Promise.all(named.map(({ token }) => requestApprovalStop(root, token)))
+  return named.map(({ label }) => `plan approval of ${label}`)
+}
+
 /**
- * Stop every live operation `argument` names, answering the names of those asked to stop, none when
- * it names no live operation.
+ * Stop every live operation and approval `argument` names, answering the names of those asked to
+ * stop, none when it names no live one.
  * @throws {Error} When a stop request of one cannot be written.
  */
 async function stopNamedOperations(root: string, argument: string): Promise<string[]> {
   const named = (await stoppableOperations(root)).filter((card) => operationNamed(card, argument))
   await Promise.all(named.map((card) => stopOperation(root, card)))
-  return named.map((card) => `${card.operation.name.toLowerCase()} ${card.operation.ref}`)
+  const operations = named.map(
+    (card) => `${card.operation.name.toLowerCase()} ${card.operation.ref}`,
+  )
+  return [...operations, ...(await stopNamedApprovals(root, argument))]
+}
+
+/**
+ * Remove the notice of the ended operation whose ref is `argument`, answering its name, or nothing
+ * when no ended operation goes by it.
+ */
+async function dismissOperation(root: string, argument: string): Promise<string | undefined> {
+  const card = (await readOperations(root)).find(
+    (held) => held.operation.ref === argument && !operationLive(held),
+  )
+  if (card === undefined) {
+    return undefined
+  }
+  await removeWorkCard(root, card.id)
+  return card.operation.name
 }
 
 /**
@@ -99,6 +134,7 @@ async function requestNamedStop(
 }
 
 export {
+  dismissOperation,
   OPERATION_CONTROL,
   operationControl,
   requestNamedStop,

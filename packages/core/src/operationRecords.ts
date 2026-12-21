@@ -50,11 +50,26 @@ async function readOperations(root: string): Promise<OperationCard[]> {
 }
 
 /**
+ * Remove the cards of other work whose process died: they show nowhere, and a read stops at its first
+ * files, so kept they would crowd a live card out.
+ */
+async function removeDeadCards(root: string): Promise<void> {
+  const { cards, issues } = await readWorkCards(root)
+  const dead = cards.filter((card) => !isOperationCard(card) && card.stale)
+  await Promise.all(dead.map((card) => removeWorkCard(root, card.id)))
+  // A removal makes room for a file the read did not reach.
+  if (dead.length > 0 && issues.length > 0) {
+    await removeDeadCards(root)
+  }
+}
+
+/**
  * Remove the cards of earlier operations this one supersedes, and the oldest outcomes past the most
  * a repository keeps. A live operation is never removed.
  */
 async function supersede(root: string, current: WorkCard): Promise<void> {
   const detail = current.operation as OperationDetail
+  await removeDeadCards(root)
   const past = (await readOperations(root)).filter(
     (card) => card.id !== current.id && !operationLive(card),
   )

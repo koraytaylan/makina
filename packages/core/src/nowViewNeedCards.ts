@@ -5,7 +5,7 @@
  */
 import { STOP_COMMAND_NAME } from "./commandText.ts"
 import { countOf } from "./countText.ts"
-import { canRequestStop, runReason, runRefusal } from "./dashboardRun.ts"
+import { canRequestStop, proposalRepairTarget, runReason, runRefusal } from "./dashboardRun.ts"
 import type { DashboardPlan } from "./dashboardTypes.ts"
 import { NOW_CAUSE_CHARACTERS } from "./nowViewBounds.ts"
 import type { NowContext } from "./nowViewContext.ts"
@@ -43,9 +43,11 @@ const NEEDS_TITLES: Readonly<Record<string, string>> = {
  * Who approves a batch: `you`, a person, as the settings say; `unwatched`, the settings approve an
  * item's plan by themselves but no watch looks at it; `intake-unreadable`, the watch's intake
  * queue is unreadable; `automatic`, the watch queues it for approval; `proving`, an approval
- * is under way in the background.
+ * is under way in the background; `refused`, the watch's own approval was refused; `changed`, the
+ * branch moved after its review.
  */
-type ApprovalWay = "you" | "unwatched" | "intake-unreadable" | "automatic" | "proving"
+type ApprovalWay =
+  "you" | "unwatched" | "intake-unreadable" | "automatic" | "proving" | "refused" | "changed"
 
 /** The title of a card for a run whose automatic repair spent its limit. */
 const GAVE_UP_TITLE = "Run failed · repair gave up"
@@ -60,6 +62,8 @@ interface ApprovalBatch {
   readonly left: number
   /** How long the batch has waited for approval, as an age, when a time is known. */
   readonly waited?: string
+  /** Why the watch's own approval was refused. */
+  readonly cause?: string
 }
 
 /** The title, tone and cause of an approval card by who approves. */
@@ -80,6 +84,8 @@ const APPROVAL_WORDS: Readonly<
     cause: APPROVAL_CAUSE_AUTOMATIC,
   },
   proving: { title: "Approval under way", tone: "work", cause: APPROVAL_CAUSE_PROVING },
+  refused: { title: "Automatic approval refused", tone: "failed" },
+  changed: { title: "Review the plan again", tone: "wait" },
 }
 
 /** The actions of an approval card: the approval itself while a person approves, and the plan to open when it has one. */
@@ -87,7 +93,20 @@ function approvalActions(batch: ApprovalBatch): NowAction[] {
   const [first] = batch.plans
   const named = { ...(first !== undefined && { plan: first.slug }) }
   const actions: NowAction[] = []
-  if (batch.way === "you" || batch.way === "unwatched" || batch.way === "intake-unreadable") {
+  if (batch.way === "changed" && first !== undefined) {
+    actions.push({
+      kind: "repair",
+      label: "review it",
+      primary: true,
+      target: proposalRepairTarget(first),
+    })
+  }
+  if (
+    batch.way === "you" ||
+    batch.way === "unwatched" ||
+    batch.way === "intake-unreadable" ||
+    batch.way === "refused"
+  ) {
     actions.push({
       kind: "approve",
       label: "approve",
@@ -129,7 +148,7 @@ function approvalCard(batch: ApprovalBatch): NowCard {
     ...(batch.waited !== undefined && { clock: batch.waited }),
     stage: "approve",
     who: dotted([countOf(batch.tasks, "task"), left]),
-    cause: words.cause ?? cause,
+    cause: oneLine(batch.cause ?? words.cause ?? cause, NOW_CAUSE_CHARACTERS),
     agents: [],
     moreAgents: 0,
     log: [],

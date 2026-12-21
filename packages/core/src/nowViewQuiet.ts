@@ -85,30 +85,38 @@ function waitingRows(ctx: NowContext, shown: ReadonlySet<string>): NowRow[] {
     })
 }
 
+/** What the row of a batch with no review says. */
+const NOT_REVIEWED_NOTE = "not reviewed: it cannot be approved yet"
+
 /**
- * The plans still being written that no planning card and no block covers: one row for each plan,
- * with the review that lets it be approved.
+ * The planning batches not reviewed that no block shows: one row for each batch, which opens its
+ * first plan, with the review that lets it be approved.
  */
 function planningRows(ctx: NowContext, shown: ReadonlySet<string>): NowRow[] {
-  if (ctx.inputs.workCards.some((card) => card.kind === "planning" && !card.stale)) {
-    return []
-  }
-  return ctx.inputs.plans
-    .filter(
-      (plan) =>
-        plan.planningAuthoring === true &&
-        !shown.has(plan.slug) &&
-        !shown.has(plan.planningBranch ?? plan.slug),
-    )
-    .map((plan) => ({
-      id: `planning:${plan.planningBranch ?? plan.slug}/${plan.slug}`,
+  const unreviewed = ctx.inputs.plans.filter(
+    (plan) =>
+      plan.planningAuthoring === true &&
+      !shown.has(plan.slug) &&
+      !shown.has(plan.planningBranch ?? plan.slug),
+  )
+  const batches = Map.groupBy(unreviewed, (plan) => plan.planningBranch ?? plan.slug)
+  return [...batches].map(([branch, plans]): NowRow => {
+    const [first] = plans as [DashboardPlan, ...DashboardPlan[]]
+    let label = oneLine(first.title, NOW_TITLE_CHARACTERS)
+    if (plans.length > 1) {
+      label = `${label} and ${plans.length - 1} more`
+    }
+    return {
+      id: `planning:${branch}`,
       mark: "waiting",
-      label: oneLine(plan.title, NOW_TITLE_CHARACTERS),
-      note: "written, not reviewed: it cannot be approved yet",
+      label,
+      note: NOT_REVIEWED_NOTE,
+      plan: first.slug,
       actions: [
-        { kind: "repair", label: "review it", primary: false, target: proposalRepairTarget(plan) },
+        { kind: "repair", label: "review it", primary: false, target: proposalRepairTarget(first) },
       ],
-    }))
+    }
+  })
 }
 
 /** The plans not started that wait on other plans, each with what it waits for. */

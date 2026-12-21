@@ -19,6 +19,7 @@ import {
   RUN_ADMISSION_GRACE_MS,
 } from "@makina/core/nowAction.ts"
 import type { NowAction, NowView } from "@makina/core/nowViewTypes.ts"
+import { dismissOperation } from "@makina/core/operationStop.ts"
 import type { Context as TuiContext } from "@opencode/plugin/tui/plugin"
 import { READABLE_TOAST_DURATION_MS, stopDashboardPlan } from "./tuiCommand.ts"
 import { askDashboardToSelect, DASHBOARD_OPEN_COMMAND_ID } from "./tuiDashboardFocus.ts"
@@ -150,12 +151,16 @@ async function sendCommandToSession(
 async function chosenStep(
   context: TuiContext,
   steps: NonNullable<ReturnType<typeof actionSteps>>,
+  dismisses: boolean,
 ): Promise<ActionChoice | undefined> {
   const [only, ...others] = steps.choices
   if (only !== undefined && others.length === 0) {
     let message = `Sends ${typed(only)} to this session.`
     if (only.name === STOP_PLAN_COMMAND_TEXT.name) {
       message = "Requests the stop immediately, even while this session is busy."
+    }
+    if (dismisses) {
+      message = "Removes this notice from the panel."
     }
     const confirmed = await context.ui.dialog.confirm({
       title: steps.question,
@@ -296,7 +301,7 @@ async function confirmAction(
   let queuedIn: string | undefined
   let choice: ActionChoice | undefined
   try {
-    choice = await chosenStep(context, steps)
+    choice = await chosenStep(context, steps, action.kind === "dismiss")
     if (choice === undefined) {
       holds.delete(key)
       showCancelled(context, action.label)
@@ -312,6 +317,8 @@ async function confirmAction(
         holds.delete(key)
         return
       }
+    } else if (action.kind === "dismiss") {
+      await dismissOperation(scope, choice.args)
     } else {
       const delivery = await sendCommandToSession(context, sessionId, choice)
       if (delivery === "queue") {
@@ -329,7 +336,7 @@ async function confirmAction(
     return
   }
   holds.set(key, { scope, sent: true, queuedIn, expiresAt: Date.now() + RUN_ADMISSION_GRACE_MS })
-  if (action.kind !== "stop") {
+  if (action.kind !== "stop" && action.kind !== "dismiss") {
     showSent(context, choice, queuedIn)
   }
 }

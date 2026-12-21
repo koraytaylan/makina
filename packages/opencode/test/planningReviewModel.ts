@@ -75,6 +75,17 @@ async function correctReviewReply(api: PlanningApiState, session: FakeSession): 
   return payload
 }
 
+/** Whether the fake's controls have this review reject. */
+function rejects(api: PlanningApiState, integration: boolean): boolean {
+  if (integration && api.controls.has("rejectIntegrationAlways")) {
+    return true
+  }
+  return (
+    api.controls.has("failReview") ||
+    api.controls.has((integration && "rejectIntegrationOnce") || "rejectPlanOnce")
+  )
+}
+
 async function reviewReply(api: PlanningApiState, session: FakeSession): Promise<string> {
   if (api.controls.has("mutateReview")) {
     await writeFile(
@@ -94,10 +105,7 @@ async function reviewReply(api: PlanningApiState, session: FakeSession): Promise
   } else if (!integration && api.controls.delete("rejectPlanSecond")) {
     twice = "Name the rounding rule in every task packet."
   }
-  const reject =
-    twice !== "" ||
-    api.controls.has("failReview") ||
-    api.controls.has((integration && "rejectIntegrationOnce") || "rejectPlanOnce")
+  const reject = twice !== "" || rejects(api, integration)
   let choice2: "rejectIntegrationOnce" | "rejectPlanOnce"
   if (integration) {
     choice2 = "rejectIntegrationOnce"

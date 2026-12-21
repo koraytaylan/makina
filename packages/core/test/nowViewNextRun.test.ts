@@ -2,7 +2,6 @@
 import { expect, test } from "bun:test"
 import { nowView } from "../src/nowView.ts"
 import type { NowRow, NowView } from "../src/nowViewTypes.ts"
-import { WAITING_FOR_CHAT_NOTE } from "../src/planningCard.ts"
 import { REPAIR_WAIT_STAGE } from "../src/repairCard.ts"
 import {
   cardsOf,
@@ -12,8 +11,9 @@ import {
   inReview,
   NOW,
   only,
+  PLANNING_CHAT_NOTE,
   plan,
-  reading,
+  planningOperation,
   record,
   run,
   saved,
@@ -181,21 +181,15 @@ test("a delivered plan keeps its in-review step when the settings no longer deli
 })
 
 test("a model-led planning waiting for the chat is a wait, not work", () => {
-  const card = reading({
-    id: "planning:p",
-    kind: "planning",
-    title: "Usage chart",
-    note: WAITING_FOR_CHAT_NOTE,
-  })
-  const view = nowView(inputs({ workCards: [card] }), NOW)
+  const view = nowView(inputs({ workCards: [planningOperation()] }), NOW)
   const block = only(view)
   expect(view.opens).toEqual([])
   expect([block.state, block.headline, block.rail.tone]).toEqual([
     "working",
-    "Planning · idle, waiting for this chat",
+    "Planning · waiting for this chat",
     "wait",
   ])
-  expect(block.sentence).toBe("No planner is running; the chat's next planning step continues it.")
+  expect(block.sentence).toBe(PLANNING_CHAT_NOTE)
 })
 test("starting hides stale task cards, uses Starting headline, and surfaces preflight witness detail", () => {
   const PreflightAge = 60_000
