@@ -337,9 +337,9 @@ prepares the integration checkout. A preflight check that matches a plan
 check by name and definition also runs that setup in its fresh checkout.
 Tracker baselines use this shared check. A separate preflight check can run
 before implementation creates the files needed for integration setup.
-Preparation runs before every named proof it applies to, except that it
-is skipped when an identical host proof (same inputs, directory, gate and
-environment) is reused, because a reused proof executes nothing. It may only
+Checks in one sweep can share successful preparation while its declared
+inputs and environment remain unchanged. Reusing an identical host proof
+skips preparation and the gate command. Preparation may only
 change ignored dependency/build output, not project files or Git state: initial
 lock generation is architect implementation, while later worktrees can use an
 approved frozen install without granting developers shell access or assuming
@@ -2481,7 +2481,11 @@ Proofs with declared inputs saved before this change run again.
 Supply `inputs` for reproducible checks that depend on less than the whole
 checkout, listing their **complete** input closure, including test
 configuration, scripts, fixtures, manifests, lockfiles, and any ignored
-dependencies that affect the result. A gate without `inputs` is keyed on the
+dependencies that affect the result. Each gate also tracks the `inputs`
+declared by its `setup_checks`, including ignored files, even when the
+gate checks the whole checkout. Changing a setup input invalidates the
+saved proof. Preparation must leave its own declared inputs and those of
+earlier setup steps unchanged. A gate without `inputs` is keyed on the
 checkout's complete content instead: HEAD plus every staged, unstaged and
 untracked byte (ignored build output excluded), so it reruns after any change to
 the checkout and is reused only for an identical one; a run that changes the

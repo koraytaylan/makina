@@ -33,7 +33,7 @@ const PERSISTED_PROOF_LOW_WATER = 768
 /** Maximum concurrent `stat`/`rm` syscalls when pruning persisted proofs. */
 const PROOF_STAT_CONCURRENCY = 32
 
-/** Version 5 keys the gate's execution identity. Earlier versions serialized its declaration. */
+/** Version 6 includes the contents of inputs declared by setup checks. */
 function proofKey(digest: string, checked: boolean, prefix = ""): string {
   let choice: "checked" | "unchecked"
   if (checked) {
@@ -41,7 +41,7 @@ function proofKey(digest: string, checked: boolean, prefix = ""): string {
   } else {
     choice = "unchecked"
   }
-  return `${prefix}v5:${choice}:${digest}`
+  return `${prefix}v6:${choice}:${digest}`
 }
 
 /** Index only role-requested evidence. A candidate still needs the complete current proof key. */

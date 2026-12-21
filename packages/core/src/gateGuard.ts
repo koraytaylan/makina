@@ -4,7 +4,7 @@ import { failedExecution } from "./gateFingerprint.ts"
 import type { GateResult, GateRunOptions } from "./gateResult.ts"
 import { type GateCommandOptions, runGate } from "./gateRun.ts"
 import { changedPathListing } from "./gitStatus.ts"
-import { type CheckoutProofRead, proofRead, sweepInputReader } from "./proofDigest.ts"
+import { type CheckoutProofRead, declaredInputs, sweepInputReader } from "./proofDigest.ts"
 import { forEachSequentially } from "./sequential.ts"
 import {
   realOrListedPath,
@@ -190,16 +190,11 @@ async function verifySweepInputs(
       return
     }
     let change = "Verification environment changed during the gate sweep"
+    if (declaredInputs(gate)) {
+      change = "Declared verification inputs changed during the gate sweep"
+    }
     try {
-      let current: string
-      if (gate.inputs) {
-        change = "Declared verification inputs changed during the gate sweep"
-        current = (await read(gate)).digest
-      } else {
-        // The checkout guard checks the tree separately. Re-key its baseline with the current tools.
-        current = (await proofRead(gate, worktree, signal, initialSnapshot)).digest
-      }
-      if (current === digest) {
+      if ((await read(gate, initialSnapshot)).digest === digest) {
         return
       }
     } catch (error) {
@@ -231,7 +226,7 @@ function sweepGuard(worktree: string, options: GateRunOptions, readOnly: boolean
   inputDigests.clear()
   let baseline: string | undefined
   let finalRead: string | undefined
-  let declaredInputs = false
+  let hasDeclaredInputs = false
   function onSnapshot(next: string | undefined) {
     if (rejectCheckoutChanges) {
       baseline ??= next
@@ -247,13 +242,13 @@ function sweepGuard(worktree: string, options: GateRunOptions, readOnly: boolean
         onSnapshot,
         onAfterSnapshot(after) {
           onSnapshot(after)
-          if (readOnly && !declaredInputs) {
+          if (readOnly && !hasDeclaredInputs) {
             finalRead = after
           }
         },
         onDigest(digest) {
           if (rejectCheckoutChanges) {
-            declaredInputs ||= gate.inputs !== undefined
+            hasDeclaredInputs ||= declaredInputs(gate) !== undefined
             inputDigests.set(offset, digest)
           }
         },

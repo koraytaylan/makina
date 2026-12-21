@@ -16,9 +16,11 @@ import {
   type AfterCommandInputs,
   type CheckoutProofRead,
   checkoutProofRead,
+  declaredInputs,
   type ProofRead,
   proofDigest,
   proofRead,
+  type sweepInputReader,
 } from "./proofDigest.ts"
 import type { FileObserver } from "./snapshotMeasurements.ts"
 import { proofPrograms } from "./toolchainCommands.ts"
@@ -105,7 +107,7 @@ interface ProofLookup {
 async function reusableProof(
   gate: Gate,
   directory: string,
-  options: ProofOptions & { readInputs?: (gate: Gate) => Promise<ProofRead> } = {},
+  options: ProofOptions & { readInputs?: ReturnType<typeof sweepInputReader>["read"] } = {},
 ): Promise<ProofLookup> {
   const { signal, checked = false, precomputedSnapshot } = options
   signal?.throwIfAborted()
@@ -114,10 +116,10 @@ async function reusableProof(
   }
   let read: ProofRead
   try {
-    if (gate.inputs && options.readInputs) {
-      read = await options.readInputs(gate)
+    if (options.readInputs) {
+      read = await options.readInputs(gate, precomputedSnapshot)
     } else {
-      read = await proofRead(gate, directory, signal, precomputedSnapshot)
+      read = await proofRead(gate, directory, signal, { snapshot: precomputedSnapshot })
     }
   } catch {
     signal?.throwIfAborted()
@@ -166,10 +168,8 @@ async function verifiedGate(
   try {
     keyed = await proofReadOnce(gate, directory, signal, { precomputedDigest, precomputedSnapshot })
   } catch (error) {
-    if (signal?.aborted) {
-      throw error
-    }
-    if (gate.inputs) {
+    signal?.throwIfAborted()
+    if (declaredInputs(gate)) {
       return unkeyableInputs(error)
     }
     // Undeclared inputs key on the checkout itself; one it cannot snapshot simply executes.
@@ -243,7 +243,7 @@ async function proofReadOnce(
   { precomputedDigest, precomputedSnapshot }: VerifiedGateOptions,
 ): Promise<ProofRead> {
   if (precomputedDigest === undefined) {
-    return await proofRead(gate, directory, signal, precomputedSnapshot)
+    return await proofRead(gate, directory, signal, { snapshot: precomputedSnapshot })
   }
   return { digest: precomputedDigest, snapshot: precomputedSnapshot }
 }
@@ -254,8 +254,8 @@ async function proofReadOnce(
  * registered as pending, so the caller gets an ordinary correctable gate failure
  * instead of a rejection that would abort the whole task or integration sweep.
  */
-function unkeyableInputs(error: unknown): GateResult {
-  const output = `Declared verification inputs cannot be keyed: ${errorMessage(error)}; this proof cannot accept the checkout.`
+function unkeyableInputs(error: unknown, prefix = ""): GateResult {
+  const output = `${prefix}Declared verification inputs cannot be keyed: ${errorMessage(error)}; this proof cannot accept the checkout.`
   return { passed: false, violation: true, output, fingerprint: failureFingerprint(output) }
 }
 
@@ -295,7 +295,7 @@ async function executeVerified(
   }
   signal?.throwIfAborted()
   if (change !== undefined) {
-    if (gate.inputs) {
+    if (declaredInputs(gate)) {
       return failedExecution(execution, change).result
     }
     // A checkout-keyed proof judges the checkout as it was; it is only never reused.
@@ -318,12 +318,12 @@ function digestAfter(
   { signal, afterInputs }: VerifiedGateOptions,
 ): Promise<string> {
   if (afterInputs && execution.after !== undefined) {
-    return afterInputs.read()
+    return afterInputs.read(execution.after.snapshot)
   }
-  if (!gate.inputs && execution.after !== undefined) {
+  if (!declaredInputs(gate) && execution.after !== undefined) {
     return Promise.resolve(execution.after.digest)
   }
-  return proofDigest(gate, directory, signal)
+  return proofDigest(gate, directory, signal, execution.after?.snapshot)
 }
 
 /**
@@ -361,4 +361,4 @@ async function adoptedFailure(
 }
 
 export type { ProofCheckout, VerifiedExecution, VerifiedGateOptions }
-export { reusableProof, verifiedGate }
+export { reusableProof, unkeyableInputs, verifiedGate }

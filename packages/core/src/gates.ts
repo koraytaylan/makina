@@ -1,21 +1,14 @@
-import { failedExecution } from "./gateFingerprint.ts"
-import {
-  checkedGate,
-  preparationState,
-  preparationViolation,
-  type SweepProof,
-  sweepGuard,
-} from "./gateGuard.ts"
+import { checkedGate, type SweepProof, sweepGuard } from "./gateGuard.ts"
+import { runSetupCommands } from "./gatePreparation.ts"
 import { commandOptions, type SweepReporter, sweepDeadline, sweepReporter } from "./gateProgress.ts"
 import { type GateResult, type GateRunOptions, gateCommandFailed } from "./gateResult.ts"
 import { type GateCommandOptions, runGate } from "./gateRun.ts"
 import { journalTiming } from "./journal.ts"
 import { noop } from "./noop.ts"
-import { proofEnvironment, sweepInputReader } from "./proofDigest.ts"
+import { declaredInputs, sweepInputReader } from "./proofDigest.ts"
 import { GLOB_METACHARACTER } from "./proofInputs.ts"
 import { recordRunWork } from "./runTiming.ts"
 import { findSequentially } from "./sequential.ts"
-import { sha256Hex } from "./sha256.ts"
 import type { FileObserver } from "./snapshotMeasurements.ts"
 import type { Gate } from "./types.ts"
 import { coordinatedPreparation, type PreparedProof } from "./verificationRegistry.ts"
@@ -51,7 +44,7 @@ async function runGates(
   let onFile: FileObserver | undefined
   if (
     lookupInputs &&
-    gates.some((gate) => gate.inputs?.some((input) => GLOB_METACHARACTER.test(input)))
+    gates.some((gate) => declaredInputs(gate)?.some((input) => GLOB_METACHARACTER.test(input)))
   ) {
     ;({ onFile } = lookupInputs)
   }
@@ -102,68 +95,6 @@ function canContinue(result: GateResult, policy: GateRunOptions["continueAfterFa
     (policy === true && !result.violation) ||
     (policy === "command" && gateCommandFailed(result))
   )
-}
-
-async function runSetupCommands(
-  setupCommands: readonly Gate[],
-  worktree: string,
-  log: (message: string) => void,
-  options: PreparedGateOptions,
-): Promise<{
-  readonly failure?: GateResult
-  readonly evidence: readonly string[]
-  readonly snapshot?: string
-}> {
-  const { signal, reporter } = options
-  const { prepared } = options.preparation
-  const evidence: string[] = []
-  let snapshot: string | undefined
-  if (options.readOnly) {
-    ;({ snapshot } = options)
-  }
-  const failure = await findSequentially(
-    setupCommands,
-    async (setup): Promise<GateResult | undefined> => {
-      const setupKey = async () => {
-        const environment = await proofEnvironment(worktree, [setup])
-        return { key: sha256Hex(JSON.stringify([setup, environment])), bypass: environment.bypass }
-      }
-      const { key, bypass } = await setupKey()
-      if (!bypass && prepared.has(key)) {
-        return
-      }
-      signal?.throwIfAborted()
-      await reporter.announce("setup", setup.name, setup.command)
-      const before = await preparationState(worktree, signal, snapshot)
-      const execution = await runGate(setup, worktree, log, {
-        signal,
-        ...commandOptions(reporter, "setup", setup.name, setup.command),
-      })
-      const after = await preparationState(worktree, signal)
-      const violation = preparationViolation(before, after)
-      if (violation) {
-        const message = `Preparation '${setup.name}' changed ${violation}; only ignored dependency/build output is allowed.`
-        return failedExecution(execution, message).result
-      }
-      if (!execution.result.passed) {
-        return { ...execution.result, preparation: true }
-      }
-      if ((await setupKey()).key !== key) {
-        return failedExecution(
-          execution,
-          `Preparation '${setup.name}' changed the verification environment. Run it again.`,
-        ).result
-      }
-      if (options.readOnly) {
-        snapshot = after.checkout
-      }
-      if (!bypass) {
-        prepared.add(key)
-      }
-      evidence.push(execution.result.output)
-    },
-  )
-  return { failure, evidence, snapshot }
 }
 
 interface PreparedGateOptions extends SweepProof {

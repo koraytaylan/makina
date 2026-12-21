@@ -1,4 +1,4 @@
-/** The proof key's input digest: a gate's declared input closure, or else the checkout's complete content. */
+/** Proof keys cover each gate's own inputs and every declared setup input. */
 import { createHash } from "node:crypto"
 import { checkoutSnapshot } from "./checkoutSnapshot.ts"
 import { compareCodeUnits } from "./compare.ts"
@@ -22,16 +22,22 @@ import { proofPrograms } from "./toolchainCommands.ts"
 import { programIdentities } from "./toolchains.ts"
 import type { Gate } from "./types.ts"
 
-/** Previous digests could omit directory aliases and paths beneath a symlink. */
-const DECLARED_INPUT_VERSION = 1
+/** A setup declaration adds paths even when the parent already covers all non-ignored files. */
+function declaredInputs(gate: Gate): string[] | undefined {
+  const setup = gate.setup?.flatMap((step) => step.inputs ?? [])
+  if (setup?.length) {
+    return [...(gate.inputs ?? []), ...setup]
+  }
+  return gate.inputs
+}
 
-/**
- * The proof key's input digest: the declared input closure when the gate names
- * one, otherwise the checkout's complete content (HEAD plus every staged,
- * unstaged and untracked byte; ignored build output excluded).
- */
-async function proofDigest(gate: Gate, directory: string, signal?: AbortSignal): Promise<string> {
-  return (await proofRead(gate, directory, signal)).digest
+async function proofDigest(
+  gate: Gate,
+  directory: string,
+  signal?: AbortSignal,
+  snapshot?: string,
+): Promise<string> {
+  return (await proofRead(gate, directory, signal, { snapshot })).digest
 }
 
 /**
@@ -55,42 +61,35 @@ async function proofRead(
   gate: Gate,
   directory: string,
   signal?: AbortSignal,
-  snapshot?: string,
+  {
+    snapshot,
+    readChunks,
+  }: {
+    snapshot?: string
+    readChunks?: (inputs: string[]) => Promise<Uint8Array[]>
+  } = {},
 ): Promise<ProofRead> {
-  if (gate.inputs) {
-    const entries = await hashedInputs(gate.inputs, directory, signal)
-    return { ...(await digestEntries(gate, directory, encodedInputs(entries).chunks)), snapshot }
+  const inputs = declaredInputs(gate)
+  let checkout: string | undefined
+  if (!gate.inputs) {
+    checkout = snapshot ?? (await checkoutSnapshot(directory, signal, "proof"))
   }
-  if (snapshot !== undefined) {
-    return checkoutDigestForSnapshot(gate, directory, snapshot)
+  let chunks: Uint8Array[] = []
+  if (inputs && readChunks) {
+    chunks = await readChunks(inputs)
+  } else if (inputs) {
+    ;({ chunks } = encodedInputs(await hashedInputs(inputs, directory, signal)))
   }
-  return await checkoutProofRead(gate, directory, signal)
-}
-
-/** Derive a gate proof digest from an already computed checkout {@link checkoutSnapshot}. */
-async function checkoutDigestForSnapshot(
-  gate: Gate,
-  directory: string,
-  snapshot: string,
-): Promise<CheckoutProofRead> {
-  const environment = await proofEnvironment(directory, [gate])
-  const digest = createHash("sha256")
-    .update(
-      JSON.stringify({
-        directory,
-        gate: gateExecutionIdentity(gate),
-        environment,
-        snapshot,
-      }),
-    )
-    .digest("hex")
-  return { digest, snapshot, bypass: environment.bypass }
+  return {
+    ...(await digestEntries(gate, directory, chunks, checkout)),
+    snapshot: checkout ?? snapshot,
+  }
 }
 
 /**
  * Digest the gate, its directory, the host environment and the checkout's complete content, and
- * snapshot the checkout from the same read. The digest is the proof key of a gate without declared
- * inputs, whatever inputs `gate` declares, so a caller keys only such a gate by it.
+ * snapshot the checkout from the same read. Only a gate without any declared inputs
+ * can use this digest directly, since ignored setup inputs require a separate read.
  */
 async function checkoutProofRead(
   gate: Gate,
@@ -99,7 +98,7 @@ async function checkoutProofRead(
   onFile?: FileObserver,
 ): Promise<CheckoutProofRead> {
   const snapshot = await checkoutSnapshot(directory, signal, "proof", { onFile })
-  return checkoutDigestForSnapshot(gate, directory, snapshot)
+  return { ...(await digestEntries(gate, directory, [], snapshot)), snapshot }
 }
 
 /** Re-resolve programs on the shell's actual search path: an upgrade can leave PATH unchanged. */
@@ -175,11 +174,16 @@ function sweepInputReader(directory: string, signal?: AbortSignal) {
     return hashed
   }
   let previous: { gate: Gate; parts: EncodedInputs[] } | undefined
-  const read = async (gate: Gate): Promise<ProofRead> => {
+  const read = (gate: Gate, snapshot?: string): Promise<ProofRead> => {
     signal?.throwIfAborted()
-    const parts = await inputParts(gate.inputs ?? [], closure)
-    previous = { gate, parts }
-    return digestEntries(gate, directory, mergedChunks(parts))
+    return proofRead(gate, directory, signal, {
+      snapshot,
+      readChunks: async (inputs) => {
+        const parts = await inputParts(inputs, closure)
+        previous = { gate, parts }
+        return mergedChunks(parts)
+      },
+    })
   }
   function clear(): void {
     previous = undefined
@@ -208,7 +212,7 @@ function sweepInputReader(directory: string, signal?: AbortSignal) {
           onFile(path, measured)
         }
       },
-      read: async () => (await read(gate)).digest,
+      read: async (snapshot) => (await read(gate, snapshot)).digest,
     }
   }
   return { read, clear, afterCommand, observed, onFile }
@@ -234,6 +238,7 @@ async function digestEntries(
   gate: Gate,
   directory: string,
   chunks: Uint8Array[],
+  snapshot?: string,
 ): Promise<ProofRead> {
   const environment = await proofEnvironment(directory, [gate])
   const hash = createHash("sha256").update(
@@ -241,7 +246,7 @@ async function digestEntries(
       directory,
       gate: gateExecutionIdentity(gate),
       environment,
-      declaredInputVersion: DECLARED_INPUT_VERSION,
+      snapshot,
     }),
   )
   for (const chunk of chunks) {
@@ -253,12 +258,13 @@ async function digestEntries(
 /** Only the post-command guard feeds this reader, and only until the next possible write. */
 interface AfterCommandInputs {
   onFile: FileObserver
-  read: () => Promise<string>
+  read: (snapshot: string) => Promise<string>
 }
 
 export type { AfterCommandInputs, CheckoutProofRead, ProofRead }
 export {
   checkoutProofRead,
+  declaredInputs,
   proofDigest,
   proofEnvironment,
   proofRead,

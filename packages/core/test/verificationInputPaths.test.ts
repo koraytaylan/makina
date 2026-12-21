@@ -116,7 +116,7 @@ test("recursive and direct globs share expansion and validate each file once per
   const stats = spyOn(await import("node:fs/promises"), "lstat")
   try {
     const read = async () => {
-      expect(await mapSequentially(gates, reader.read)).toEqual(expected)
+      expect(await mapSequentially(gates, (gate) => reader.read(gate))).toEqual(expected)
       expect(scans).toHaveBeenCalledTimes(2)
       expect(stats.mock.calls.filter(([path]) => path === join(root, "src/0"))).toHaveLength(1)
     }
@@ -147,7 +147,7 @@ test("interleaved and duplicate literals expand the common glob once per read in
   const expansions = spyOn(await import("../src/proofInputs.ts"), "hashedInputs")
   try {
     const read = async () => {
-      expect(await mapSequentially(gates, reader.read)).toEqual(expected)
+      expect(await mapSequentially(gates, (gate) => reader.read(gate))).toEqual(expected)
       expect(
         expansions.mock.calls.filter(([patterns]) => patterns.includes("src/**")),
       ).toHaveLength(1)
