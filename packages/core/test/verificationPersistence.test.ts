@@ -175,6 +175,8 @@ test("persisted proofs predating the current proof key cannot authorize a gate",
     await storeProof(`v2:checked:${digest}`, { passed: true, output: "obsolete" })
     await storeProof(`v3:checked:${digest}`, { passed: true, output: "obsolete" })
     await storeProof(`v4:unchecked:${digest}`, { passed: true, output: "obsolete" })
+    await storeProof(`v6:checked:${digest}`, { passed: true, output: "obsolete" })
+    expect((await reusableProof(h.gate, h.root)).proof).toBeUndefined()
     verificationRegistry().cache.clear()
     expect((await h.run())[0]?.reused).toBeUndefined()
     expect(await h.count()).toBe("x")

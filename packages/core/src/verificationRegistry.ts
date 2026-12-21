@@ -154,7 +154,7 @@ function coordinatedPreparation(
     return proof.result
   }
   return {
-    prepared: new Set<string>(),
+    prepared: [] as string[],
     run,
     [Symbol.dispose]() {
       if (pending.get(directory) === finished.promise) {

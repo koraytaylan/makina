@@ -337,8 +337,9 @@ prepares the integration checkout. A preflight check that matches a plan
 check by name and definition also runs that setup in its fresh checkout.
 Tracker baselines use this shared check. A separate preflight check can run
 before implementation creates the files needed for integration setup.
-Checks in one sweep can share successful preparation while its declared
-inputs and environment remain unchanged. Reusing an identical host proof
+Checks in one sweep can reuse the last successful setup when the entire
+sequence, declared inputs and environment still match. Switching from setup A
+to B and back reruns A because B can replace its ignored output. Reusing an identical host proof
 skips preparation and the gate command. Preparation may only
 change ignored dependency/build output, not project files or Git state: initial
 lock generation is architect implementation, while later worktrees can use an
@@ -2657,7 +2658,7 @@ execution are never cached. A stop during a cache lookup leaves the saved
 proof intact. A stop during the final input check prevents the new proof
 from being saved. A check marked for intermediate landings can
 satisfy the same named final check when the inputs and execution settings
-match. An omitted scope means integration. Proofs saved before this change
+match. An omitted scope means integration. Proofs saved before setup sequence tracking
 run again on first use. Retries and resumes rerun only the
 proofs whose inputs changed. Before accepting a checked sweep that shares a
 checkout snapshot, makina verifies it again on disk. When the last command
@@ -2673,7 +2674,7 @@ gate fails and the host skips automatic fixes and architect corrections.
 Preflight checks, witness constraint checks, replayed task gates and the
 second run of a failed plan gate skip the proof cache. Each command still runs.
 The host confirms eligible failures in their original order in one fresh pass.
-Checks in that pass share successful setup, even when several checks failed.
+Checks in that pass can reuse the last successful setup under the same rules.
 Fresh checks can share a checkout snapshot between commands when the preceding
 check verified the checkout was unchanged and observers are read-only.
 Under the same conditions, each setup command starts from the preceding

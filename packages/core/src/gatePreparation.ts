@@ -1,4 +1,4 @@
-import { failedExecution, type GateExecution } from "./gateFingerprint.ts"
+import { failedExecution, type GateExecution, gateExecutionIdentity } from "./gateFingerprint.ts"
 import { preparationState, preparationViolation } from "./gateGuard.ts"
 import { commandOptions, type SweepReporter } from "./gateProgress.ts"
 import type { GateResult } from "./gateResult.ts"
@@ -36,7 +36,28 @@ async function setupKey({ setup, inputs, worktree, signal }: SetupRead) {
     }
   }
   const environment = await proofEnvironment(worktree, [setup])
-  return { key: sha256Hex(JSON.stringify([setup, environment])), bypass: environment.bypass }
+  const key = sha256Hex(JSON.stringify([gateExecutionIdentity(setup), environment]))
+  return { key, bypass: environment.bypass }
+}
+
+/** A different sequence can overwrite even a shared step's ignored output. */
+async function samePreparation(
+  commands: readonly Gate[],
+  worktree: string,
+  { preparation: { prepared }, signal }: SetupOptions,
+): Promise<boolean> {
+  if (prepared.length !== commands.length) {
+    return false
+  }
+  const inputs: string[] = []
+  const changed = await findSequentially(commands, async (setup, index) => {
+    inputs.push(...(setup.inputs ?? []))
+    const current = await setupKey({ setup, inputs, worktree, signal })
+    if (current.bypass || current.key !== prepared[index]) {
+      return true
+    }
+  })
+  return !changed
 }
 
 async function runSetupCommands(
@@ -58,6 +79,10 @@ async function runSetupCommands(
   if (options.readOnly) {
     ;({ snapshot } = options)
   }
+  if (await samePreparation(setupCommands, worktree, options)) {
+    return { evidence, snapshot }
+  }
+  prepared.length = 0
   const failure = await findSequentially(
     setupCommands,
     async (setup): Promise<GateResult | undefined> => {
@@ -68,9 +93,6 @@ async function runSetupCommands(
         return initial.failure
       }
       const { key, bypass } = initial
-      if (!bypass && prepared.has(key)) {
-        return
-      }
       signal?.throwIfAborted()
       await reporter.announce("setup", setup.name, setup.command)
       const before = await preparationState(worktree, signal, snapshot)
@@ -92,11 +114,15 @@ async function runSetupCommands(
         snapshot = after.checkout
       }
       if (!bypass) {
-        prepared.add(key)
+        prepared.push(key)
       }
       evidence.push(execution.result.output)
     },
   )
+  // A failed or unkeyable sequence cannot stand for a shorter one.
+  if (prepared.length !== setupCommands.length) {
+    prepared.length = 0
+  }
   return { failure, evidence, snapshot }
 }
 
