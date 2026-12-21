@@ -1308,9 +1308,11 @@ reviewers must check these manually:
   dialog), write their stop markers (a run is live while its run lock, its
   automatic repair's self-repair lock or the repair lock of a repair a person
   started on it is) (`/makina-stop` also writes the stop markers
-  of every plan approval running in the background, `requestApprovalStop`, and
-  of the watch and every auto mode of the repository, `requestModeStop`), then
-  interrupt every session immediately through the host cancellation API. A
+  of every plan approval running in the background, `requestApprovalStop`, of
+  every live operation a person can stop whose plans no run marker covers,
+  `stopOperation` (`packages/core/src/operationStop.ts`), and of the watch and
+  every auto mode of the repository, `requestModeStop`), then interrupt every
+  session immediately through the host cancellation API. A
   stopped mode starts nothing more and ends as stopped, never as failed.
 - On any stop marker the host aborts the run signal before awaiting any
   interrupt, interrupts every tracked session immediately through the host
@@ -1324,9 +1326,24 @@ reviewers must check these manually:
 - `/makina-stop-plan` targets only one run, the automatic repair of its
   failure, or a repair a person started on it, which holds a repair lock on each
   published plan it repairs and watches their stop markers, and which consumes
-  the marker it was stopped through when it ends (`packages/core/src/repairStopHold.ts`);
-  it never stops auto mode or the watch. `/makina-watch stop` stops
+  the marker it was stopped through when it ends (`packages/core/src/repairStopHold.ts`).
+  A repair a person started that holds no run, of a planning batch or one that
+  names no plan, and any repair still being admitted, is stopped by its own name,
+  its planning branch, its `planning:<branch>/<plan>` reference or a plan of its
+  batch through its operation's stop control (`requestNamedStop`), which the
+  view's stop button, `/makina-stop-plan` and the dashboard all reach. It never
+  stops auto mode or the watch. `/makina-watch stop` stops
   only the watch and the run it started.
+- Long work outside a run puts itself on the Now view as an operation
+  (`startOperation`, `packages/core/src/operation.ts`) from the moment it is
+  accepted until it settles, registering a stop control when a person can stop
+  it. A person's stop leaves no outcome; a failure, a rejection, an unanswered
+  question or an interruption stays on the view until the same work starts
+  again.
+- A planning batch has one holder at a time (`holdPlanningBatch`,
+  `packages/core/src/planningHold.ts`): a repair from its admission to its end,
+  an approval while it proves and lands. The other is refused and changes
+  nothing, and marking a repaired batch reviewed keeps its approval mark.
 - A mode never loops on a plan: auto mode and the watch attempt a plan once,
   a run the watch started from a look at a request counts as that attempt
   and is not started again while the delivery record is as that run left it

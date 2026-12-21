@@ -213,7 +213,7 @@ function ownRepairDraft(
     progress: progressOf(scope),
     sections: [
       ...cardsSection("working", [repairCard(plan, ctx, owner?.key)]),
-      ...rowsSection("done", doneRows(scope, { past: step === "gates", gatesPassed: false })),
+      ...rowsSection("done", doneRows(scope, { past: step !== "implement", gatesPassed: false })),
       ...leftSections(ctx, owner),
     ],
     actions: repairStopActions(plan),

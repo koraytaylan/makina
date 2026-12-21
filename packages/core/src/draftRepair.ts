@@ -183,7 +183,11 @@ export async function markDraftReviewed(record: PlanningRecord): Promise<string>
     )
   }
   const readyOid = await revParse(record.directory, "HEAD")
-  await savePlanningRecord({ ...record, readyOid, unresolved: undefined })
+  // The record as it stands now, not as the repair was admitted with: nothing written since is lost.
+  const current = (await listPlanningRecords(record.directory)).find(
+    (candidate) => candidate.branch === record.branch,
+  )
+  await savePlanningRecord({ ...(current ?? record), readyOid, unresolved: undefined })
   return readyOid
 }
 

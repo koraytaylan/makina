@@ -5,6 +5,7 @@ import { errorMessage } from "./errorMessage.ts"
 import type { PostGateMilestone } from "./factoryReporters.ts"
 import type { TaskCardEvent } from "./factoryTypes.ts"
 import type { GateProgress } from "./gateResult.ts"
+import type { Operation } from "./operation.ts"
 import type { RepairModels } from "./repairRoles.ts"
 import { roleMilestone } from "./sessionActivity.ts"
 import type { SessionApi } from "./sessions.ts"
@@ -30,7 +31,38 @@ function repairCardPlan(run: {
   return run.targets?.[0] ?? run.scope?.[0]
 }
 
-/** The stage report of a repair, resolved dynamically against `run`'s targets or scope. */
+/** How the repair's own card words the note of each stage; a stage not named says its note. */
+const STAGE_NOTES: Readonly<Record<string, (note: string) => string>> = {
+  setup: (note) => `The repair ${note}.`,
+  repair: (note) => `An architect repairs: ${note}`,
+  review: (note) => `An independent architect reviews the repair: ${note}`,
+  proof: (note) => `The host proves the repair: ${note}`,
+}
+
+/** The stages that end a repair, which its operation says by how it is settled. */
+const END_STAGES: ReadonlySet<string> = new Set(["done", "failed", "stopped"])
+
+/** Say a stage of the repair on its own card on the Now view. */
+function reportToOperation(
+  operation: Operation,
+  stage: string,
+  note: string | undefined,
+  model: string | undefined,
+): void {
+  if (END_STAGES.has(stage)) {
+    return
+  }
+  let words: string | undefined
+  if (note !== undefined) {
+    words = STAGE_NOTES[stage]?.(note) ?? note
+  }
+  operation.doing({ stage, note: words, model })
+}
+
+/**
+ * The stage report of a repair: to its own operation from the start, and to the card of its plan once
+ * its targets or scope name one.
+ */
 function repairStageReport(
   host: { readonly onTaskStage?: (event: TaskCardEvent) => void },
   run: {
@@ -38,25 +70,28 @@ function repairStageReport(
     readonly targets?: readonly string[]
     readonly scope?: readonly string[]
     readonly models?: RepairModels
+    readonly operation?: Operation
   },
 ): RepairStageReport | undefined {
   const { onTaskStage } = host
-  if (onTaskStage === undefined) {
+  if (onTaskStage === undefined && run.operation === undefined) {
     return undefined
   }
   return (stage, note) => {
-    const plan = repairCardPlan(run)
-    if (plan === undefined) {
-      return
-    }
     const model = run.models?.architect
-    onTaskStage({ root: run.root, plan, task: REPAIR_CARD, stage, at: Date.now(), note, model })
+    if (run.operation !== undefined) {
+      reportToOperation(run.operation, stage, note, model)
+    }
+    const plan = repairCardPlan(run)
+    if (plan !== undefined) {
+      onTaskStage?.({ root: run.root, plan, task: REPAIR_CARD, stage, at: Date.now(), note, model })
+    }
   }
 }
 
 /**
- * The sink of the agents a repair's roles are, on the card of its first target plan; a repair of a
- * draft, or a host with no stage listener, has none.
+ * The sink of the agents a repair's roles are: its own operation's card, and the card of its first
+ * target plan.
  */
 function repairAgentSink(
   host: { readonly onTaskStage?: (event: TaskCardEvent) => void },
@@ -64,19 +99,28 @@ function repairAgentSink(
     readonly root: string
     readonly targets?: readonly string[]
     readonly scope?: readonly string[]
+    readonly operation?: Operation
   },
 ): CardAgentSink | undefined {
   const plan = repairCardPlan(run)
-  if (plan === undefined) {
-    return undefined
+  let card: CardAgentSink | undefined
+  if (plan !== undefined) {
+    card = cardAgentSink({
+      root: run.root,
+      plan,
+      card: REPAIR_CARD,
+      onTaskStage: host.onTaskStage,
+      log: appendDiagnostic,
+    })
   }
-  return cardAgentSink({
-    root: run.root,
-    plan,
-    card: REPAIR_CARD,
-    onTaskStage: host.onTaskStage,
-    log: appendDiagnostic,
-  })
+  const { operation } = run
+  if (operation === undefined) {
+    return card
+  }
+  return (agent) => {
+    operation.agent(agent)
+    card?.(agent)
+  }
 }
 
 /** The stage a repair's admission reports under: the card's first track cell, set-up. */
@@ -101,11 +145,11 @@ function repairAdmissionReport(
     readonly root: string
     readonly targets?: readonly string[]
     readonly scope?: readonly string[]
+    readonly operation?: Operation
   },
 ): (note: string) => Promise<void> {
-  const report = repairStageReport(host, run)
   return async (note) => {
-    report?.(ADMISSION_STAGE, note)
+    repairStageReport(host, run)?.(ADMISSION_STAGE, note)
     await roleMilestone(host.api, parentId, `Repair ${note}.`, {
       task: REPAIR_CARD,
       stage: ADMISSION_STAGE,

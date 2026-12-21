@@ -8,9 +8,12 @@ import { leftEntries, leftRows, rowsSection } from "./nowViewSections.ts"
 import type { NowAction, NowBlock, NowSection, NowStep } from "./nowViewTypes.ts"
 import { formatDuration } from "./progress.ts"
 
-/** The step a run is at: the final gates once its tasks are landed, else the tasks. */
+/** The step a run is at: landed, the final gates once its tasks are landed, else the tasks. */
 function runStep(plan: DashboardPlan): NowStep {
   const phase = plan.checkpoint?.phase
+  if (phase === "landed") {
+    return "landed"
+  }
   if (phase === "integrating" || phase === "review") {
     return "gates"
   }

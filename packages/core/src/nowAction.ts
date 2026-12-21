@@ -93,7 +93,8 @@ function actionCommand(action: NowAction): ActionCommand | undefined {
       }
       return commandOf(IMPLEMENT_COMMAND_NAME, action.item)
     case "stop":
-      return commandOf(STOP_PLAN_COMMAND_TEXT.name, action.plan)
+      // An operation is stopped by its own name; a plan's run by the plan's.
+      return commandOf(STOP_PLAN_COMMAND_TEXT.name, action.target ?? action.plan)
     case "retry":
       return commandOf(RETRY_TASK_COMMAND_NAME, action.plan, action.task)
     case "repair":
@@ -121,7 +122,7 @@ function singleStep(action: NowAction, command: ActionCommand): [string, string]
       return [`Resume implementing ${action.plan}?`, RESUME_CONFIRM_LABEL]
     case "stop":
       return [
-        `Stop ${action.plan}? Active work is interrupted and landed work is preserved.`,
+        `Stop ${action.plan ?? action.target}? Active work is interrupted and landed work is preserved.`,
         STOP_PLAN_CONFIRM_LABEL,
       ]
     case "retry":

@@ -85,13 +85,21 @@ function waitingRows(ctx: NowContext, shown: ReadonlySet<string>): NowRow[] {
     })
 }
 
-/** The plans still being written that no planning card covers: one row for each plan, with the review that lets it be approved. */
-function planningRows(ctx: NowContext): NowRow[] {
+/**
+ * The plans still being written that no planning card and no block covers: one row for each plan,
+ * with the review that lets it be approved.
+ */
+function planningRows(ctx: NowContext, shown: ReadonlySet<string>): NowRow[] {
   if (ctx.inputs.workCards.some((card) => card.kind === "planning" && !card.stale)) {
     return []
   }
   return ctx.inputs.plans
-    .filter((plan) => plan.planningAuthoring === true)
+    .filter(
+      (plan) =>
+        plan.planningAuthoring === true &&
+        !shown.has(plan.slug) &&
+        !shown.has(plan.planningBranch ?? plan.slug),
+    )
     .map((plan) => ({
       id: `planning:${plan.planningBranch ?? plan.slug}/${plan.slug}`,
       mark: "waiting",
@@ -208,7 +216,7 @@ function quietSections(
   return [
     ...rowsSection("also-waiting", alsoWaitingRows(overflow)),
     ...rowsSection("parked", parkedRows(ctx, shown)),
-    ...rowsSection("planning", planningRows(ctx)),
+    ...rowsSection("planning", planningRows(ctx, shown)),
     ...rowsSection("for-watch", forWatchRows(ctx)),
     ...nextSections(ctx, shown),
     ...rowsSection("waiting", waitingRows(ctx, shown)),

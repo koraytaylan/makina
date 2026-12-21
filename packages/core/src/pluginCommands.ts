@@ -1,7 +1,5 @@
 /** Every slash command in registration order, with the init, implement, plan, repair and stop-plan commands; the watch command is its own module. */
-import { basename } from "node:path"
 import { startPlanAuthor } from "./author.ts"
-import { requestStop } from "./checkpointStop.ts"
 import {
   IMPLEMENT_COMMAND_NAME,
   INIT_COMMAND_TEXT,
@@ -16,6 +14,7 @@ import { INVOKING_SESSION_ID_KEY } from "./externalKeys.ts"
 import { initializeMakina } from "./init.ts"
 import { parseInitArguments } from "./initAnswers.ts"
 import { implementationPlanArgument, startItemIfNamed } from "./itemImplement.ts"
+import { requestNamedStop } from "./operationStop.ts"
 import {
   commandArgument,
   implementCommandPrefixPattern,
@@ -34,7 +33,6 @@ import {
 import { startPlanRun } from "./pluginImplementStart.ts"
 import { retryCommandDefinition } from "./pluginRetryCommand.ts"
 import type { RepairAgents } from "./repairAgent.ts"
-import { resolvePlanDir } from "./resolvePlanDir.ts"
 import { notifier } from "./sessionActivity.ts"
 import {
   type CommandRequest,
@@ -156,10 +154,9 @@ async function stopPlanCommand(api: SessionApi, input: CommandRequest): Promise<
   }
   try {
     const root = await sessionCheckoutRoot(api, input.sessionID)
-    const slug = basename(await resolvePlanDir(root, raw))
-    await requestStop(root, slug, "chat")
+    const stopped = await requestNamedStop(root, raw, "chat")
     await notify.notice(
-      `Stop requested for ${slug}: the host interrupts active work; landed work is preserved.`,
+      `Stop requested for ${stopped}: the host interrupts active work; landed work is preserved.`,
     )
   } catch (error) {
     await notify.notice(`Makina stop failed: ${errorMessage(error)}`)

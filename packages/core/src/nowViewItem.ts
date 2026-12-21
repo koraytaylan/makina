@@ -170,7 +170,7 @@ function itemDrafts(ctx: NowContext): NowDraft[] {
   for (const card of ctx.inputs.workCards.filter((entry) => !entry.stale)) {
     if (card.kind === "reading") {
       drafts.push(readingDraft(ctx, card))
-    } else {
+    } else if (card.kind === "planning") {
       drafts.push(planningDraft(ctx, card))
     }
   }

@@ -16,6 +16,8 @@ interface WorkCardLine {
   readonly update: (change: (card: WorkCard, at: number) => WorkCard) => void
   /** Remove the card once every earlier write settled; settles even when a write failed. */
   readonly end: () => Promise<void>
+  /** Change the card a last time and leave it on disk; later changes are ignored. */
+  readonly keep: (change: (card: WorkCard, at: number) => WorkCard) => Promise<void>
 }
 
 /** The line of the card `initial`, not saved until it is bound. */
@@ -36,6 +38,21 @@ function workCardLine(initial: WorkCard, log: (message: string) => void): WorkCa
         log(`work card ${card.id} could not be ${what}: ${errorMessage(error)}`)
       })
   }
+  const update = (change: (card: WorkCard, at: number) => WorkCard): void => {
+    if (ended) {
+      return
+    }
+    const at = Date.now()
+    try {
+      card = { ...change(card, at), updatedAt: at }
+    } catch (error) {
+      journalFailure("work card", error, { id: card.id })
+      log(`work card ${card.id} could not be changed: ${errorMessage(error)}`)
+      return
+    }
+    const saved = card
+    queue("saved", (target) => saveWorkCard(target, saved))
+  }
   return {
     bind(directory) {
       if (root !== undefined || ended) {
@@ -45,20 +62,11 @@ function workCardLine(initial: WorkCard, log: (message: string) => void): WorkCa
       const saved = card
       queue("saved", (target) => saveWorkCard(target, saved))
     },
-    update(change) {
-      if (ended) {
-        return
-      }
-      const at = Date.now()
-      try {
-        card = { ...change(card, at), updatedAt: at }
-      } catch (error) {
-        journalFailure("work card", error, { id: card.id })
-        log(`work card ${card.id} could not be changed: ${errorMessage(error)}`)
-        return
-      }
-      const saved = card
-      queue("saved", (target) => saveWorkCard(target, saved))
+    update,
+    keep(change) {
+      update(change)
+      ended = true
+      return tail
     },
     end() {
       ended = true

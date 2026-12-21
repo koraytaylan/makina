@@ -3,6 +3,7 @@ import { requestStop } from "@makina/core/checkpointStop.ts"
 import { errorMessage } from "@makina/core/errorMessage.ts"
 import { tryRepositoryRoot } from "@makina/core/gitRepository.ts"
 import { ignoreRejection } from "@makina/core/noop.ts"
+import { stopNamedOperations } from "@makina/core/operationStop.ts"
 import type { KeymapCommand } from "@opencode/plugin/tui/context"
 import type { Context as TuiContext } from "@opencode/plugin/tui/plugin"
 
@@ -126,6 +127,16 @@ export async function stopDashboardPlan(
   try {
     await requestStop(root, slug, "dashboard")
   } catch (cause) {
+    // A repair of a planning batch, or one that holds no run, is stopped by its own name.
+    const operations = await stopNamedOperations(root, slug)
+    if (operations.length > 0) {
+      context.ui.toast.show({
+        title: "Stop requested",
+        message: `${operations.join(", ")} interrupts active work, then stops.`,
+        variant: "info",
+      })
+      return true
+    }
     // Like /makina-stop, only a re-probe proving the run is gone turns a failed
     // request into "already finished"; an indeterminate probe never hides it.
     if (await runIsStoppable(root, slug)) {

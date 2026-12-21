@@ -11,7 +11,9 @@ import type { ReadinessModelLookup } from "./feasibilityModels.ts"
 import { refuseUnsettledCheckouts } from "./leftCheckouts.ts"
 import { noop } from "./noop.ts"
 import { commandArgument, repairCommandPrefixPattern } from "./patterns.ts"
+import { holdPlanningBatch } from "./planningHold.ts"
 import { repairAdmissionReport } from "./repairCard.ts"
+import { nameRepairSubjects } from "./repairOperation.ts"
 import { refusedRepairWithRecord } from "./repairRecord.ts"
 import { checkoutOf, type RepairRun } from "./repairRun.ts"
 import { holdRepairPlans } from "./repairStopHold.ts"
@@ -67,6 +69,7 @@ async function admitRepairRun(
     if (run.scope) {
       await report("is reading the plans it repairs")
       run.targets = await publishedRepairTargets(run.root, run.scope)
+      nameRepairSubjects(run)
     } else {
       await report("is resolving the repair's scope from its request")
       const selector = repairSelector(instructions)
@@ -81,12 +84,16 @@ async function admitRepairRun(
         run.hold = await holdRepairPlans(run.root, run.targets, (reason) =>
           run.whenStopped?.(reason),
         )
+        nameRepairSubjects(run)
         await report("is settling what the plans' saved runs left")
         await refuseUnsettledCheckouts(
           { api: deps.api, [INVOKING_SESSION_ID_KEY]: parentId, log: noop, root: run.root },
           run.targets,
         )
       }
+    } else {
+      await holdDraft(run, instructions)
+      nameRepairSubjects(run)
     }
     scope = run.targets.join(", ") || "published plans (no unfinished run)"
     if (run.draft) {
@@ -102,6 +109,19 @@ async function admitRepairRun(
   }
   run.cancellation.signal.throwIfAborted()
   return scope
+}
+
+/**
+ * Hold the planning batch `run` repairs, so no other repair or approval works on it, and read it
+ * again under the hold: it may have been approved since its scope was resolved.
+ * @throws {Error} When other work holds the batch, or it is no longer open to repair.
+ */
+async function holdDraft(run: RepairRun, instructions: string): Promise<void> {
+  const branch = run.draft?.branch as string
+  run.hold = await holdPlanningBatch(run.root, branch, "repair")
+  const draft = await draftRepairScope(run.root, repairSelector(instructions))
+  run.draft = draft?.record
+  run.targets = draft?.targets
 }
 
 /**

@@ -208,4 +208,9 @@ function repairCard(plan: DashboardPlan, ctx: NowContext, item?: string): NowCar
   }
 }
 
-export { integrationCard, liveCard, repairCard, requestName, stageWord, taskCard }
+/** The track of a repair at `stage`. */
+function repairTrack(stage: string): NowTrackStep[] {
+  return stageTrack(REPAIR_TRACK, REPAIR_TRACK_AT, stage)
+}
+
+export { integrationCard, liveCard, repairCard, repairTrack, requestName, stageWord, taskCard }

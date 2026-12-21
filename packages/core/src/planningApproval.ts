@@ -11,6 +11,7 @@ import { PLAN_NUMBER_WIDTH } from "./patterns.ts"
 import { existingPlans } from "./planNumbers.ts"
 import { assertApprovalPreconditions, withApprovalCheckout } from "./planningApprovalChecks.ts"
 import { dependencyOrder } from "./planningApprovalOrder.ts"
+import { holdPlanningBatch } from "./planningHold.ts"
 import { approvalSubject, isRecordedLanding, unrecordedLanding } from "./planningLanding.ts"
 import { listPlanningRecords, savePlanningRecord, selectPlanningRecord } from "./planningRecords.ts"
 import type { PlanningRecord } from "./planningTypes.ts"
@@ -80,9 +81,25 @@ async function approvePlanningBranch(
   arg: string,
   options: ApprovalOptions = {},
 ): Promise<string> {
+  options.signal?.throwIfAborted()
+  const { branch } = selectPlanningRecord(await listPlanningRecords(root), arg)
+  // A repair of the batch changes what is being approved, so only one of the two works on it.
+  const hold = await holdPlanningBatch(root, branch, "approval")
+  try {
+    return await approveHeldBranch(root, branch, options)
+  } finally {
+    await hold.release()
+  }
+}
+
+/** The approval of one batch this process holds. */
+async function approveHeldBranch(
+  root: string,
+  branch: string,
+  options: ApprovalOptions,
+): Promise<string> {
   const { log = noop, signal } = options
-  signal?.throwIfAborted()
-  const record = selectPlanningRecord(await listPlanningRecords(root), arg)
+  const record = selectPlanningRecord(await listPlanningRecords(root), branch)
   if (
     !record.readyOid ||
     record.readyOid !== (await revParse(root, `${BRANCH_REF_PREFIX}${record.branch}`))

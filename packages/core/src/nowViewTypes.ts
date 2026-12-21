@@ -22,7 +22,16 @@ type NowState = NowBlockState | "watching" | "auto" | "idle"
  * item owns runs `plan, approve`.
  */
 type NowStep =
-  "plan" | "read" | "approve" | "implement" | "gates" | "in review" | "closed" | "landed"
+  | "plan"
+  | "read"
+  | "approve"
+  | "implement"
+  | "gates"
+  | "in review"
+  | "closed"
+  | "landed"
+  /** The one step of a repair that names no plan and no planning batch. */
+  | "repair"
 
 /** The steps of a piece of work, the index of the current one and its tone. */
 interface NowRail {
@@ -175,6 +184,10 @@ type NowSectionId =
   | "for-watch"
   | "next"
   | "manual-start"
+  /** The other plans one operation works on beside the block's own. */
+  | "included"
+  /** What an operation asked the person and waits for. */
+  | "questions"
 
 /** A list under a heading with its count. `count` includes what `more` says was cut. */
 type NowSection =

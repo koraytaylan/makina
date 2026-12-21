@@ -16,6 +16,7 @@ import { type NowContext, type NowDraft, type NowGroup, nowContext } from "./now
 import type { NowViewInputs } from "./nowViewInputs.ts"
 import { itemDrafts } from "./nowViewItem.ts"
 import { isActiveWork, openReasons } from "./nowViewOpen.ts"
+import { withOperations } from "./nowViewOperation.ts"
 import { quietSections } from "./nowViewQuiet.ts"
 import { runDraft } from "./nowViewRun.ts"
 import { oneLine, workListingNote } from "./nowViewText.ts"
@@ -39,7 +40,7 @@ function allDrafts(ctx: NowContext): NowDraft[] {
       drafts.push(draft)
     }
   }
-  return drafts
+  return withOperations(ctx, drafts)
 }
 
 function displayGroup(draft: NowDraft): NowGroup | "waiting" {

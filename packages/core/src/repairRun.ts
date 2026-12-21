@@ -1,5 +1,6 @@
 /** One admitted repair's state: its request, settled inputs, tracking and cancellation. */
 import type { TrackedSessionDeps } from "./factoryRoleSessions.ts"
+import type { Operation } from "./operation.ts"
 import type { PlanningRecord } from "./planningTypes.ts"
 import type { RepairDriver } from "./repairDriver.ts"
 import type { RepairModels } from "./repairRoles.ts"
@@ -32,6 +33,12 @@ interface RepairRun {
   /** What the owner does when a person's stop reaches the repair's plans; set before admission. */
   whenStopped?: (reason: string) => void
   cardSettled?: boolean
+  /** The repair on the Now view, from its acceptance to its end. */
+  operation?: Operation
+  /** Set while the repair is being admitted, whose own end then settles the operation. */
+  admitting?: boolean
+  /** Set when a person's stop reached the repair, which then leaves no outcome. */
+  stoppedByPerson?: boolean
 }
 
 /** A run whose admission settled every input its repair driver needs. */

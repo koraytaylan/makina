@@ -4,11 +4,12 @@
  * doing the work and read by a view that may run in another process, so every field is bounded and a
  * text that came from a tracker or a model is one printable line.
  */
-import { printableText } from "./excerpt.ts"
-import { isNonNegativeSafeInteger, isPlainRecord, isPositiveSafeInteger } from "./record.ts"
+import { type OperationDetail, operationIssue } from "./operationShape.ts"
+import { isPlainRecord, isPositiveSafeInteger } from "./record.ts"
+import { isTrue, line, oneOf, type Rule, recordIssue, timestamp } from "./shapeRules.ts"
 
-/** What a card is the work of. */
-type WorkCardKind = "reading" | "planning"
+/** What a card is the work of; `operation` is any long work that shows itself. */
+type WorkCardKind = "reading" | "planning" | "operation"
 
 /** Where one agent's row stands: waiting for a slot, at work, finished well, failed, or left out of the work. */
 type WorkRowState = "queued" | "running" | "done" | "failed" | "left"
@@ -54,10 +55,12 @@ interface WorkCard {
   rows: WorkRow[]
   /** The sub-items a reading left out; absent when none was. */
   left?: LeftSubItem[]
+  /** What only an operation's card holds; present exactly for that kind. */
+  operation?: OperationDetail
   writer: WorkCardWriter
 }
 
-const WORK_CARD_KINDS: readonly WorkCardKind[] = ["reading", "planning"]
+const WORK_CARD_KINDS: readonly WorkCardKind[] = ["reading", "planning", "operation"]
 const WORK_ROW_STATES: readonly WorkRowState[] = ["queued", "running", "done", "failed", "left"]
 
 /** Longest card or row id; a card's id names its file. */
@@ -74,63 +77,6 @@ const MAX_WORK_ROWS = 128
 const MAX_WORK_LEFT = 100
 /** Longest sub-item key a card keeps. */
 const MAX_WORK_KEY_CHARACTERS = 100
-
-type Check = (value: unknown) => boolean
-
-/** One field: its key, whether it is required, its check and what a failed check says of it. */
-interface Rule {
-  readonly key: string
-  readonly required: boolean
-  readonly valid: Check
-  readonly expected: string
-}
-
-/** A printable one-line string of at most `limit` characters; empty only when `empty` allows it. */
-function line(limit: number, empty = false): Check {
-  return (value) =>
-    typeof value === "string" &&
-    (empty || value !== "") &&
-    value.length <= limit &&
-    printableText(value) === value
-}
-
-function oneOf(values: readonly string[]): Check {
-  return (value) => typeof value === "string" && values.includes(value)
-}
-
-function timestamp(value: unknown): boolean {
-  return isNonNegativeSafeInteger(value)
-}
-
-function isTrue(value: unknown): boolean {
-  return value === true
-}
-
-function ruleIssue(record: Record<string, unknown>, rule: Rule, name: string): string | undefined {
-  const value = record[rule.key]
-  if (value === undefined) {
-    if (rule.required) {
-      return `${name}.${rule.key} is missing`
-    }
-    return undefined
-  }
-  if (!rule.valid(value)) {
-    return `${name}.${rule.key} is not ${rule.expected}`
-  }
-  return undefined
-}
-
-/** Why `value` is not a record of exactly the keys `rules` name, each as its rule says, or undefined. */
-function recordIssue(value: unknown, rules: readonly Rule[], name: string): string | undefined {
-  if (!isPlainRecord(value)) {
-    return `${name} is not an object`
-  }
-  const unknown = Object.keys(value).find((key) => !rules.some((rule) => rule.key === key))
-  if (unknown !== undefined) {
-    return `${name} has the unknown key ${JSON.stringify(unknown)}`
-  }
-  return rules.map((rule) => ruleIssue(value, rule, name)).find((issue) => issue !== undefined)
-}
 
 const ROW_RULES: readonly Rule[] = [
   { key: "id", required: true, valid: line(MAX_WORK_ID_CHARACTERS), expected: "a short line" },
@@ -179,6 +125,7 @@ const CARD_RULES: readonly Rule[] = [
   { key: "updatedAt", required: true, valid: timestamp, expected: "a timestamp" },
   { key: "rows", required: true, valid: Array.isArray, expected: "a list" },
   { key: "left", required: false, valid: Array.isArray, expected: "a list" },
+  { key: "operation", required: false, valid: isPlainRecord, expected: "an object" },
   { key: "writer", required: true, valid: isPlainRecord, expected: "an object" },
 ]
 
@@ -217,6 +164,12 @@ function workCardIssue(value: unknown): string | undefined {
   }
   if (value.left !== undefined && value.kind !== "reading") {
     return "work card.left is kept by a reading only"
+  }
+  if ((value.operation !== undefined) !== (value.kind === "operation")) {
+    return "work card.operation is kept by an operation, and by every operation"
+  }
+  if (value.operation !== undefined) {
+    return operationIssue(value.operation)
   }
   return undefined
 }

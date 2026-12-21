@@ -21,10 +21,12 @@ import { hostEnvironment } from "./hostEnvironment.ts"
 import { journalFailure } from "./journal.ts"
 import { secretValues, withoutSecrets } from "./journalRedaction.ts"
 import { repairHold } from "./leftCheckouts.ts"
+import type { Operation } from "./operation.ts"
 import { admitBackgroundRun, runDependencies } from "./pluginAdmission.ts"
 import type { RepairEnd, RunDependencies, RunSettlement, RunSupervision } from "./pluginContract.ts"
 import { abortableDelay, type PluginLifetime, trackingInto } from "./pluginLifetime.ts"
 import { repairStageReport, repairWaitTracker } from "./repairCard.ts"
+import { startAutomaticRepairOperation } from "./repairOperation.ts"
 import { parentAbortCause, startStopMonitor } from "./runControl.ts"
 import {
   fatalRepairEnd,
@@ -274,6 +276,47 @@ async function repairFailedRun(
   }
 }
 
+/** What a supervisor's repairs report to, and where their sessions are tracked. */
+interface SupervisedRepairShown {
+  readonly operation: Operation
+  readonly waitTracker: ReturnType<typeof repairWaitTracker>
+  readonly sessions: Set<string>
+}
+
+/** Put a supervisor's repairs of the plan on screen, with the blocker they start on. */
+async function showSupervisor(
+  deps: RunDependencies,
+  cause: string,
+): Promise<SupervisedRepairShown> {
+  const { root, log } = deps
+  const { slug } = deps.plan
+  // The repair's card says the blocker it works on, which a refused start saves nowhere else.
+  const operation = await startAutomaticRepairOperation(root, slug, cause)
+  const waitTracker = repairWaitTracker(
+    repairStageReport(deps, { root, scope: [slug], operation }),
+    log,
+  )
+  return { operation, waitTracker, sessions: new Set<string>() }
+}
+
+/** One repair of the supervised plan, shown on the plan's card and the supervisor's operation. */
+function supervisedRepair(
+  deps: RunDependencies,
+  repairs: RunSupervision["repairs"],
+  { operation, waitTracker, sessions }: SupervisedRepairShown,
+): (instructions: string, signal: AbortSignal, blocker: string) => Promise<string> {
+  return (instructions, signal, blocker) => {
+    waitTracker.beginRepair()
+    operation.doing({ cause: blocker })
+    return repairs.repairAutomatically(deps.root, deps[INVOKING_SESSION_ID_KEY], instructions, {
+      signal,
+      tracking: trackingInto(sessions),
+      scope: [deps.plan.slug],
+      operation,
+    })
+  }
+}
+
 /** The repairs of {@link repairFailedRun} once it holds the lock, under their stop monitor. */
 async function repairUnderLock(
   deps: RunDependencies,
@@ -285,8 +328,8 @@ async function repairUnderLock(
   const { api, log, root, [INVOKING_SESSION_ID_KEY]: invokingSessionId } = deps
   const { slug, relPath: planPath } = deps.plan
   const { lifetime, repairs } = supervision
-  const waitTracker = repairWaitTracker(repairStageReport(deps, { root, scope: [slug] }), log)
-  const repairSessions = new Set<string>()
+  const shown = await showSupervisor(deps, cause)
+  const { operation, waitTracker, sessions: repairSessions } = shown
   const monitor = startStopMonitor({
     root,
     slug,
@@ -301,14 +344,7 @@ async function repairUnderLock(
     const resumed = await repairUntilResumed({
       planPath,
       cause,
-      repair: (instructions, signal) => {
-        waitTracker.beginRepair()
-        return repairs.repairAutomatically(root, invokingSessionId, instructions, {
-          signal,
-          tracking: trackingInto(repairSessions),
-          scope: [slug],
-        })
-      },
+      repair: supervisedRepair(deps, repairs, shown),
       resume: () =>
         resumeRepairedRun(deps, { ...supervision, repairBudget: budget }, priorAttempts, stop),
       notice: (text) => notifier(api, invokingSessionId).notice(text, stop),
@@ -338,6 +374,7 @@ async function repairUnderLock(
     })
   } finally {
     waitTracker.settle(stopCause())
+    await operation.settle()
     monitor.dispose()
   }
 }

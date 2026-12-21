@@ -10,6 +10,7 @@ import {
   liveFactoryPlans,
   markerTargetEnded,
   modeMarkers,
+  operationMarkers,
   runMarker,
   type StopMarker,
   type StopPlan,
@@ -128,17 +129,21 @@ async function readStopTargets(
   } else {
     modes = Object.values(MODE_LABELS).flatMap(unresolvedRoot)
   }
+  let operations: StopMarker[] = []
+  if (root) {
+    operations = await operationMarkers(root, plans)
+  }
   const sessions = context.data.session
     .list()
     .filter((session) => relevant.ids.has(session.id))
     .filter((session) => context.data.session.status(session.id) === "running")
   return {
-    markers: [...runMarkers, ...approvals, ...modes],
+    markers: [...runMarkers, ...operations, ...approvals, ...modes],
     sessions,
     unresolved,
     runs: runMarkers.length,
     approvals: approvals.length,
-    modes: modes.map((mode) => mode.label),
+    modes: [...operations, ...modes].map((marker) => marker.label),
   }
 }
 

@@ -26,6 +26,8 @@ const SECTION_TITLES: Readonly<Record<NowSectionId, string>> = {
   "for-watch": "WAITING FOR THE WATCH",
   next: "UP NEXT",
   "manual-start": "AVAILABLE TO START MANUALLY",
+  included: "ALSO INCLUDED",
+  questions: "QUESTIONS FOR YOU",
 }
 
 /** What a left-out row says when its record kept no reason. */

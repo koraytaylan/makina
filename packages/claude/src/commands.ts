@@ -6,8 +6,6 @@
  * (commandConfirm.ts), and it passes --yes on the person's confirmation.
  */
 
-import { basename } from "node:path"
-import { requestStop } from "@makina/core/checkpointStop.ts"
 import {
   APPROVE_COMMAND_NAME,
   CONFIG_COMMAND_NAME,
@@ -39,13 +37,14 @@ import {
 } from "@makina/core/journal.ts"
 import { nowView } from "@makina/core/nowView.ts"
 import { loadNowViewInputs } from "@makina/core/nowViewLoad.ts"
-import { resolvePlanDir } from "@makina/core/resolvePlanDir.ts"
+import { requestNamedStop } from "@makina/core/operationStop.ts"
 import { stopFailureCause } from "@makina/core/stopControl.ts"
 import {
   approvalMarkers,
   liveFactoryPlans,
   markerTargetEnded,
   modeMarkers,
+  operationMarkers,
   runMarker,
 } from "@makina/core/stopTargets.ts"
 import { runApprove } from "./approveCommand.ts"
@@ -97,6 +96,7 @@ async function runStop(args: string, context: CommandContext): Promise<string> {
   const markers = [
     ...listing.plans.map((plan) => runMarker(root, plan, [])),
     ...listing.markers,
+    ...(await operationMarkers(root, listing.plans)),
     ...(await approvalMarkers(root)),
     ...(await modeMarkers(root)),
   ]
@@ -145,19 +145,13 @@ async function runStop(args: string, context: CommandContext): Promise<string> {
 }
 
 /** Requests a stop for one named run; the plan argument is required, so a bare command never stops anything. */
-/** A plan the person named that cannot be resolved is a refusal with its own cause, not an unexpected error. */
-async function planDirOrRefusal(root: string, raw: string): Promise<string> {
+/**
+ * Stop what the person named; a plan that cannot be resolved, or a stop that cannot be recorded for
+ * it, is a refusal with its own cause, not an unexpected error.
+ */
+async function stopNamedOrRefusal(root: string, raw: string): Promise<string> {
   try {
-    return await resolvePlanDir(root, raw)
-  } catch (error) {
-    throw new Error(asRefusal(errorMessage(error)), { cause: error })
-  }
-}
-
-/** A stop request that cannot be recorded for a plan is a refusal with its own cause. */
-async function requestStopOrRefusal(root: string, slug: string): Promise<void> {
-  try {
-    await requestStop(root, slug, "chat")
+    return await requestNamedStop(root, raw, "chat")
   } catch (error) {
     throw new Error(asRefusal(errorMessage(error)), { cause: error })
   }
@@ -169,9 +163,8 @@ async function runStopPlan(args: string, context: CommandContext): Promise<strin
     return `Usage: ${commandUsage(STOP_PLAN_COMMAND_TEXT.name)}, for example /${STOP_PLAN_COMMAND_TEXT.name} ${STOP_PLAN_EXAMPLE_ARGUMENT}`
   }
   const root = await cachedCheckoutRoot(context.projectDir)
-  const slug = basename(await planDirOrRefusal(root, raw))
-  await requestStopOrRefusal(root, slug)
-  return `Stop requested for ${slug}: active work will be interrupted and landed work is preserved.`
+  const stopped = await stopNamedOrRefusal(root, raw)
+  return `Stop requested for ${stopped}: active work will be interrupted and landed work is preserved.`
 }
 
 /** The page number /makina takes: a positive whole number, with no argument meaning the first page. */

@@ -237,7 +237,7 @@ async function repairAndResume(
   const instructions = selfRepairInstructions({ planPath, cause, attempts })
   let repaired: string
   try {
-    repaired = await options.repair(instructions, signal)
+    repaired = await options.repair(instructions, signal, cause)
   } catch (error) {
     if (signal.aborted) {
       return
@@ -473,8 +473,11 @@ export interface SelfRepairOptions {
   planPath: string
   /** The blocker the failed run reported. */
   cause: string
-  /** Repair the plan; resolves with the host-verified result, rejects when the repair did not close. */
-  repair: (instructions: string, signal: AbortSignal) => Promise<string>
+  /**
+   * Repair the plan from `instructions`, which quote the blocker `cause`; resolves with the
+   * host-verified result, rejects when the repair did not close.
+   */
+  repair: (instructions: string, signal: AbortSignal, cause: string) => Promise<string>
   /** Admit the repaired run again. */
   resume: () => Promise<SelfRepairAdmission>
   notice: (text: string) => Promise<void>

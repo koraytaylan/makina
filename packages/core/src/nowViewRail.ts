@@ -90,7 +90,12 @@ function railOf(ctx: NowContext, kind: RailKind, current: NowStep, tone: NowTone
     }
     steps.push(endStep(ctx, kind))
   }
-  return { steps, current: Math.max(0, steps.indexOf(current)), tone }
+  // A landed plan's work is past every step, whatever its rail ends on.
+  let at = steps.indexOf(current)
+  if (current === "landed" && at < 0) {
+    at = steps.length - 1
+  }
+  return { steps, current: Math.max(0, at), tone }
 }
 
 /** The subject of a block about `plan`: its tracker item when it has one, else the plan itself. The aside is the plan's slug. */

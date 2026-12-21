@@ -46,6 +46,7 @@ const STEPS: Readonly<Record<NowStep, true>> = {
   "in review": true,
   closed: true,
   landed: true,
+  repair: true,
 }
 const ACTION_KINDS: Readonly<Record<NowActionKind, true>> = {
   approve: true,
@@ -95,6 +96,8 @@ const SECTION_IDS: Readonly<Record<NowSectionId, true>> = {
   "for-watch": true,
   next: true,
   "manual-start": true,
+  included: true,
+  questions: true,
 }
 const WATCH_KINDS: Readonly<Record<NowWatch["kind"], true>> = {
   off: true,

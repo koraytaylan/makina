@@ -20,6 +20,7 @@ import type { StageCard, StageRecord } from "@makina/core/stageRecord.ts"
 import type { TaskLogLine } from "@makina/core/taskLog.ts"
 import { readTaskLog, taskLogPath } from "@makina/core/taskLogFile.ts"
 import { INTEGRATION_CARD, REPAIR_CARD } from "@makina/core/taskStages.ts"
+import { followWorkCards, type WorkCardFollower } from "@makina/core/workCardWatch.ts"
 import type { Context as TuiContext } from "@opencode/plugin/tui/plugin"
 import { batch, createSignal, onCleanup } from "solid-js"
 import { orderedReload } from "./orderedReload.ts"
@@ -317,6 +318,16 @@ function watchTracker(resolve: () => Promise<string>, reload: () => Promise<void
   )
 }
 
+/**
+ * Reload as soon as a card of the followed checkout changes, so work another process just accepted,
+ * as a repair, does not wait for the idle poll.
+ */
+function watchWorkOfCheckout(reload: () => Promise<void>): WorkCardFollower {
+  const cards = followWorkCards(() => ignoreRejection(reload()))
+  onCleanup(cards.stop)
+  return cards
+}
+
 function useSnapshotSignals() {
   const [snapshot, setSnapshot] = createSignal<LiveSnapshot>()
   const [frame, setFrame] = createSignal(0)
@@ -374,13 +385,15 @@ function useLiveView(context: TuiContext, sessionId: () => string, detail: Detai
   const roots = createCachedRootResolver()
   const location = () => sidebarLocation(context, sessionId())
   let currentLocation = location()
+  const cards = watchWorkOfCheckout(() => triggerReload(reload, poke))
   const read = orderedReload({
     load: () => {
       const { sessionId: id, directory } = currentLocation
       const [tabs, poll, logs] = [detail.refs(), planPoll, logCache]
-      return roots
-        .resolve(directory)
-        .then((root) => liveSnapshot({ sessionId: id, root }, tabs, poll, logs))
+      return roots.resolve(directory).then(async (root) => {
+        await cards.follow(root)
+        return liveSnapshot({ sessionId: id, root }, tabs, poll, logs)
+      })
     },
     publish: (next) => {
       if (!refreshMoved(location())) {

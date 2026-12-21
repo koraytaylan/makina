@@ -67,6 +67,7 @@ function bindRepairDriver(
   // The raw request leads so attachment mention offsets stay valid.
   const brief = `${run.prompt.text ?? ""}\n\n${packet}\n\n${notice}`
   const report = (text: string): void => {
+    run.operation?.log(text)
     ignoreRejection(roleMilestone(deps.api, parentId, `Repair: ${text}`, { stage: "repair" }))
   }
   const turns = {
