@@ -5,6 +5,7 @@ import { join } from "node:path"
 import process from "node:process"
 import { loadCheckpoint } from "@makina/core/checkpoint.ts"
 import { commandIndex } from "@makina/core/gitHostArguments.ts"
+import { hasLinuxKernel, hostPlatform } from "@makina/core/hostPlatform.ts"
 import { withJournal } from "@makina/core/journal.ts"
 import { mapBounded } from "@makina/core/sequential.ts"
 import { journalEntries, testJournal } from "@makina/core/test/journalFixture.ts"
@@ -21,7 +22,16 @@ import { ACCEPT, DEVELOP } from "./factoryE2eScripts.ts"
 
 registerFactoryE2eHooks()
 
-const MAX_GIT_OPERATIONS = 260
+const BASE_GIT_OPERATIONS = 260
+/** Bubblewrap prepares the linked checkout's Git configuration before each role starts. */
+const BUBBLEWRAP_GIT_CALLS_PER_ROLE = 6
+function gitBudget(): number {
+  if (hasLinuxKernel(hostPlatform())) {
+    return BASE_GIT_OPERATIONS + EXPECTED_SESSION_OPERATIONS * BUBBLEWRAP_GIT_CALLS_PER_ROLE
+  }
+  return BASE_GIT_OPERATIONS
+}
+
 const MAX_CHECKOUT_SCANS = 16
 const TRACKED_FIXTURE_FILES = 2000
 const FILE_BYTES = 1024
@@ -161,13 +171,6 @@ test(
     expect(await Bun.file(join(h.root, "src/mathmod.ts")).text()).toBe(MATHMOD_TS)
     expect(await Bun.file(join(h.root, "src/mathops.ts")).text()).toBe(MATHOPS_TS)
     const summary = summarize(events)
-    expect(summary.runTimings).toBe(1)
-    expect(summary.checkoutScans.count).toBeGreaterThan(0)
-    expect(summary.checkoutScans.count).toBeLessThanOrEqual(MAX_CHECKOUT_SCANS)
-    expect(summary.gateCommands.count).toBeGreaterThan(0)
-    expect(summary.gatesPassed).toBe(summary.gateCommands.count)
-    expect(summary.gitCommands.count).toBeGreaterThan(0)
-    expect(summary.gitCommands.count).toBeLessThanOrEqual(MAX_GIT_OPERATIONS)
     process.stdout.write(
       `${JSON.stringify({
         trackedFixtureFiles: TRACKED_FIXTURE_FILES,
@@ -179,6 +182,13 @@ test(
         ...summary,
       })}\n`,
     )
+    expect(summary.runTimings).toBe(1)
+    expect(summary.checkoutScans.count).toBeGreaterThan(0)
+    expect(summary.checkoutScans.count).toBeLessThanOrEqual(MAX_CHECKOUT_SCANS)
+    expect(summary.gateCommands.count).toBeGreaterThan(0)
+    expect(summary.gatesPassed).toBe(summary.gateCommands.count)
+    expect(summary.gitCommands.count).toBeGreaterThan(0)
+    expect(summary.gitCommands.count).toBeLessThanOrEqual(gitBudget())
   },
   FACTORY_TEST_TIMEOUT_MS,
 )
