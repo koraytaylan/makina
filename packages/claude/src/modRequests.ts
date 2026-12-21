@@ -12,7 +12,7 @@ import { MAX_COMMAND_TEXT_CHARS } from "./bridgeProtocol.ts"
 import { CommandRefusal } from "./commandRefusal.ts"
 import type { CommandContext } from "./commandSupport.ts"
 import { dashboardPaneReply } from "./dashboardPane.ts"
-import { PANE_REQUEST_ARGUMENT } from "./paneModel.ts"
+import { LEGACY_PANE_REQUEST_ARGUMENT, PANE_REQUEST_ARGUMENT } from "./paneModel.ts"
 import { paneNowReply } from "./paneNow.ts"
 import { panePlanDocPageReply } from "./panePlanDoc.ts"
 import { panePlansReply } from "./panePlans.ts"
@@ -24,8 +24,8 @@ import { SETTINGS_REQUEST_ARGUMENT } from "./settingsPane.ts"
 
 /** A mod request's answer: the engine's own pane, band, settings or planning reply, or a page of a task's log or a plan's documents. */
 async function runModRequest(args: string, context: CommandContext): Promise<string> {
-  if (args === PANE_REQUEST_ARGUMENT) {
-    return await dashboardPaneReply(context)
+  if (args === PANE_REQUEST_ARGUMENT || args === LEGACY_PANE_REQUEST_ARGUMENT) {
+    return await dashboardPaneReply(context, args === PANE_REQUEST_ARGUMENT)
   }
   if (args === BAND_REQUEST_ARGUMENT) {
     return await progressBandReply(context.projectDir)

@@ -10,7 +10,13 @@ import { scratchDirectories } from "@makina/core/test/execution.ts"
 import { pinHermeticGitIdentity } from "@makina/core/test/init.ts"
 import { MOD_REQUEST_COMMAND_NAME } from "../src/commandCatalog.ts"
 import { DASHBOARD_PANE_OPENED_TEXT } from "../src/modPane.ts"
-import { PANE_ID, PANE_REQUEST_ARGUMENT, PANE_TITLE, parsePaneModel } from "../src/paneModel.ts"
+import {
+  LEGACY_PANE_REQUEST_ARGUMENT,
+  PANE_ID,
+  PANE_REQUEST_ARGUMENT,
+  PANE_TITLE,
+  parsePaneModel,
+} from "../src/paneModel.ts"
 import { panePlanDocRequest, parsePanePlanDocPage } from "../src/panePlanDocModel.ts"
 import { panePlansRequest, parsePanePlanPage } from "../src/panePlanModel.ts"
 import {
@@ -91,7 +97,11 @@ test("a placed pane reads historical packets and notes only when opened, and sho
     try {
       const { view } = await engineNow(root)
       expect(view.blocks.map((block) => block.subject.plan?.slug)).toEqual([live])
+      const legacy = parsePaneModel(textOf(await request(LEGACY_PANE_REQUEST_ARGUMENT)))
+      expect(legacy?.plans.total).toBe(2)
+      expect(legacy?.plans.live).toBeUndefined()
       const head = parsePaneModel(textOf(await request(PANE_REQUEST_ARGUMENT)))
+      expect(head?.plans.live?.metrics).toMatchObject([{ index: 1, progress: "1/1 tasks" }])
       const page = parsePanePlanPage(
         textOf(await request(panePlansRequest(head?.plans.digest ?? "", 0))),
       )

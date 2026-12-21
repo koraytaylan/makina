@@ -22,7 +22,7 @@ import {
 } from "./modPanePlans.ts"
 import { type CommandOutcome, engineCommandOutcome, logDebug } from "./modSupport.ts"
 import type { ModHookContext } from "./modTypes.js"
-import { PANE_REQUEST_ARGUMENT, parsePaneModel } from "./paneModel.ts"
+import { LEGACY_PANE_REQUEST_ARGUMENT, PANE_REQUEST_ARGUMENT, parsePaneModel } from "./paneModel.ts"
 
 /**
  * Registry name of the pane state the dashboard render hook draws, shared by the command and the
@@ -178,7 +178,10 @@ function paneRequest($: ModHookContext): (args: string) => Promise<CommandOutcom
 async function readPaneModel($: ModHookContext, held: PaneHeld): Promise<PaneRead | string> {
   const request = paneRequest($)
   try {
-    const outcome = await request(PANE_REQUEST_ARGUMENT)
+    let outcome = await request(PANE_REQUEST_ARGUMENT)
+    if (outcome.reason === "invalid-arguments") {
+      outcome = await request(LEGACY_PANE_REQUEST_ARGUMENT)
+    }
     if (!outcome.ok) {
       return readFailure(outcome.text)
     }

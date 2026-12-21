@@ -789,7 +789,10 @@ the cache. Each poll still checks existing locks for live owners.
 If a task packet cannot be read, the next poll retries it even
 when the file appears unchanged. Opening the dashboard reads current records.
 Claude Code’s plan index uses the progress line in `STATUS.md` for completed
-plans and omits progress when that line is absent.
+plans and omits progress when that line is absent. While the rest of the
+list stays unchanged, the pane updates live clocks, progress and token
+counts without fetching the plan pages again. If those updates exceed
+the reply limit, the pane reads the full list in pages.
 
 Host work (gates, review batches, fix and landing passes) runs as plugin
 subprocesses, which OpenCode's Shells panel cannot list: only a session's own

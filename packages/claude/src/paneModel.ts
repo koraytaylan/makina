@@ -11,6 +11,7 @@
 import { SUMMARY_COMMAND_NAME } from "../../core/src/commandText.ts"
 import { parseJsonTextOrError } from "../../core/src/jsonSpans.ts"
 import { hasExactKeys, isPlainRecord } from "../../core/src/record.ts"
+import { MAX_COMMAND_TEXT_CHARS } from "./bridgeProtocol.ts"
 import { type PaneNowHead, parsePaneNowHead } from "./paneNowModel.ts"
 import { type PanePlanIndex, parsePlanIndex } from "./panePlanModel.ts"
 
@@ -21,7 +22,9 @@ const PANE_ID = SUMMARY_COMMAND_NAME
 const PANE_TITLE = "Makina"
 
 /** The argument the mod sends its internal request command to get the pane model; a typed /makina refuses it. */
-const PANE_REQUEST_ARGUMENT = "--pane"
+const PANE_REQUEST_ARGUMENT = "--pane-live"
+/** An older mod refuses additional keys, and its engine knows only this request. */
+const LEGACY_PANE_REQUEST_ARGUMENT = "--pane"
 
 /** The whole pane's reply: the Now view's head and the index of the plans. */
 interface PaneModel {
@@ -31,9 +34,17 @@ interface PaneModel {
 
 const MODEL_KEYS = ["now", "plans"] as const satisfies readonly (keyof PaneModel)[]
 
-/** Encodes the model as the JSON text the bridge carries, without its plan rows, which travel in pages. */
-function encodePaneModel(model: PaneModel): string {
-  return JSON.stringify({ ...model, plans: { ...model.plans, rows: [] } })
+/** Live metrics are optional. When they do not fit, the ordinary pages carry every field. */
+function encodePaneModel(model: PaneModel, includeLive = true): string {
+  const { live, ...plans } = model.plans
+  const head = { ...plans, rows: [] }
+  if (includeLive && live !== undefined) {
+    const encoded = JSON.stringify({ now: model.now, plans: { ...head, live } })
+    if (encoded.length <= MAX_COMMAND_TEXT_CHARS) {
+      return encoded
+    }
+  }
+  return JSON.stringify({ now: model.now, plans: head })
 }
 
 /**
@@ -58,4 +69,11 @@ function parsePaneModel(text: string): PaneModel | undefined {
 }
 
 export type { PaneModel }
-export { encodePaneModel, PANE_ID, PANE_REQUEST_ARGUMENT, PANE_TITLE, parsePaneModel }
+export {
+  encodePaneModel,
+  LEGACY_PANE_REQUEST_ARGUMENT,
+  PANE_ID,
+  PANE_REQUEST_ARGUMENT,
+  PANE_TITLE,
+  parsePaneModel,
+}

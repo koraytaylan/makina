@@ -44,7 +44,7 @@ function envelopeOf(view: NowView): BandEnvelope {
   return { band: view.band ?? null, opens: view.opens, pace: "live" }
 }
 
-/** Build `--pane` and `--pane-now-*` replies from `nextView`, matching the real engine. */
+/** Build the pane head and Now pages from `nextView`, matching the real engine. */
 function paneRepliesForView(nextView: NowView): Record<string, unknown> {
   const { head, fragments } = paneNowParts(
     nextView,
@@ -105,7 +105,7 @@ function session(placed = false) {
     answer: (text: string) => {
       answer = text
     },
-    /** Updates both `--band` and `--pane` answers from `nextView`, matching the real engine. */
+    /** Updates both band and pane answers from `nextView`, matching the real engine. */
     view: (nextView: NowView) => {
       answer = encodeBandModel(envelopeOf(nextView))
       replies = paneRepliesForView(nextView)
@@ -242,7 +242,7 @@ test("a refused band answer is an unavailable reading too", async () => {
   expect(s.opened).toEqual([])
 })
 
-test("when the pane is already placed, redraw derives the band reading from --pane without calling --band", async () => {
+test("when the pane is already placed, redraw derives the band reading from its head without calling the band", async () => {
   const s = session(true)
   s.view(gatesView())
   await s.redraw()
@@ -259,7 +259,7 @@ test("when openPaneForWork opens the pane, redraw does not issue a redundant sec
   expect(s.counts().invalidations).toBe(1)
 })
 
-test("when --pane fails while placed, redraw falls back to --band", async () => {
+test("when a placed pane fails to refresh, redraw falls back to the band request", async () => {
   const s = session(true)
   s.answer(encodeBandModel(envelopeOf(gatesView())))
   s.setPaneUnavailable(true)

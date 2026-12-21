@@ -22,6 +22,7 @@ import { BASH_TIMEOUT, ROLE_BASH_TIMEOUT_MS, RUN_IN_BACKGROUND } from "@makina/c
 import { RETIRED_ROLE_MESSAGE } from "@makina/claude/settingsCommands.ts"
 import { SETTINGS_ROLES } from "@makina/claude/settingsPane.ts"
 import { workRows } from "@makina/claude/summaryWork.ts"
+import { paneModelOf, planFixture } from "@makina/claude/test/claudeDashboardPaneFixtures.ts"
 import {
   ask,
   CONFINEMENT,
@@ -91,7 +92,7 @@ import {
 } from "@makina/core/test/execution.ts"
 import { writeCheckpoint, writeProgressFixture } from "@makina/core/test/factoryProgressFixtures.ts"
 import { scriptedSource } from "@makina/core/test/intakeFixture.ts"
-import { failedPlan, inputs, NOW } from "@makina/core/test/nowViewFixture.ts"
+import { failedPlan, inputs, MINUTE, NOW, SECOND } from "@makina/core/test/nowViewFixture.ts"
 import { mathRepository } from "@makina/core/test/planFixture.ts"
 import { bySandbox } from "@makina/core/test/sandboxMechanism.ts"
 import { within } from "@makina/core/test/timing.ts"
@@ -109,6 +110,7 @@ import { statusHost } from "@makina/opencode/test/runStatusFixture.ts"
 import { actionHost } from "@makina/opencode/test/tuiSidebarFixture.ts"
 import { createCachedRootResolver } from "@makina/opencode/tuiCommand.ts"
 import { startDashboardRun } from "@makina/opencode/tuiDashboardRun.tsx"
+import { executionLabel } from "@makina/opencode/tuiDashboardTheme.tsx"
 import { workHeaderNote, workMarkdown } from "@makina/opencode/tuiDashboardWork.ts"
 import { pressNowAction } from "@makina/opencode/tuiNowActions.ts"
 import { toldBy } from "./parityCommandFixture.ts"
@@ -745,6 +747,19 @@ test("OpenCode polling retries unresolved checkout roots on the next look; Claud
   await writeFile(config, original)
   expect(await open.resolve(nested)).toBe(root)
   invalidateCheckoutRootCache(nested)
+})
+
+test("OpenCode draws a run clock from the plan, Claude carries its new value beside unchanged history", () => {
+  const plan = planFixture({ execution: "running", elapsedMs: MINUTE - SECOND })
+  const tick = { ...plan, elapsedMs: MINUTE + SECOND }
+  const before = paneModelOf([plan]).plans
+  const after = paneModelOf([tick]).plans
+  expect(executionLabel(plan)).toContain("59s")
+  expect(executionLabel(tick)).toContain("1m 1s")
+  expect(before.live?.metrics[0]?.elapsed).toBe("59s")
+  expect(after.live?.metrics[0]?.elapsed).toBe("1m 1s")
+  expect(after.live?.base).toBe(before.live?.base)
+  expect(after.digest).not.toBe(before.digest)
 })
 
 test("a failed read survives an empty checkout in the Now view and the Claude text summary", () => {

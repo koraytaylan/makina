@@ -11,7 +11,7 @@ import {
 } from "../src/modPane.ts"
 import { paneLogState } from "../src/modPaneLog.ts"
 import type { PaneDetailTask } from "../src/paneDetailTask.ts"
-import { encodePaneModel, PANE_ID } from "../src/paneModel.ts"
+import { encodePaneModel, PANE_ID, PANE_REQUEST_ARGUMENT } from "../src/paneModel.ts"
 import { panePlanDocRequest } from "../src/panePlanDocModel.ts"
 import { encodePaneLogPage, paneLogRequest } from "../src/paneTaskLogModel.ts"
 import { captureMod } from "./claudeBridgeHarness.ts"
@@ -163,7 +163,7 @@ test("a press the host denies, or that fails, is a toast naming the task", async
 
 const DIGEST_HEX_LENGTH = 64
 
-test("selectTabPress refreshes an already-loaded task tab without triggering a full --pane reload", async () => {
+test("selectTabPress refreshes an already-loaded task tab without triggering a full pane reload", async () => {
   const { ctx } = paneContext()
   const model = dashboardPaneModel([], IDLE_NOW_HEAD)
   const logArgs = paneLogRequest({ plan: "0001-add-it", task: "T1", start: 0 })
@@ -186,11 +186,11 @@ test("selectTabPress refreshes an already-loaded task tab without triggering a f
   selectTabPress(ctx, JSON.stringify(["0001-add-it", "T1"]))
   await Bun.sleep(0)
   expect(calls.some((args) => args.includes("--pane-log"))).toBe(true)
-  expect(calls.includes("--pane")).toBe(false)
+  expect(calls).not.toContain(PANE_REQUEST_ARGUMENT)
   expect(paneLogState().logs.has(JSON.stringify(["0001-add-it", "T1"]))).toBe(true)
 })
 
-test("opening a task detail tab when the pane is already held reads only the detail log without refetching --pane", async () => {
+test("opening a task detail tab when the pane is already held reads only the detail log without refetching the pane", async () => {
   const { ctx } = paneContext()
   const model = dashboardPaneModel([], IDLE_NOW_HEAD)
   const logArgs = paneLogRequest({ plan: "0001-add-it", task: "T1", start: 0 })

@@ -1,8 +1,13 @@
 /** The pane model's plan index: every plan in the dashboard's order, its digest and its strict parse. */
 import { expect, test } from "bun:test"
 import { MAX_COMMAND_TEXT_CHARS } from "../src/bridgeProtocol.ts"
-import { PANE_DIGEST_CHARACTERS, PANE_TEXT_CHARACTERS } from "../src/paneFields.ts"
+import {
+  PANE_DIGEST_CHARACTERS,
+  PANE_FIELD_CHARACTERS,
+  PANE_TEXT_CHARACTERS,
+} from "../src/paneFields.ts"
 import { encodePaneModel, parsePaneModel } from "../src/paneModel.ts"
+import { MAX_LIVE_PLAN_METRICS } from "../src/panePlanModel.ts"
 import {
   dashboardTask,
   descendingPlans,
@@ -68,6 +73,42 @@ test("a model's reply carries the plan index and never its rows", () => {
     digest: model.plans.digest,
     rows: [],
   })
+})
+
+test("too many live values for the head fall back to paging with the exact list digest", () => {
+  const progress = '"'.repeat(PANE_FIELD_CHARACTERS)
+  const model = paneModelOf(
+    descendingPlans(MAX_LIVE_PLAN_METRICS, { execution: "running", progress }),
+  )
+  expect(model.plans.live?.metrics).toHaveLength(MAX_LIVE_PLAN_METRICS)
+  const encoded = encodePaneModel(model)
+  expect(encoded.length).toBeLessThanOrEqual(MAX_COMMAND_TEXT_CHARS)
+  const parsed = parsePaneModel(encoded)
+  expect(parsed?.plans.digest).toBe(model.plans.digest)
+  expect(parsed?.plans.live).toBeUndefined()
+  const larger = paneModelOf(descendingPlans(MAX_LIVE_PLAN_METRICS + 1, { execution: "running" }))
+  expect(larger.plans.live).toBeUndefined()
+})
+
+test("malformed or out-of-order live metrics refuse the head", () => {
+  const metric = { index: 0, elapsed: "15s" }
+  const index = { total: 2, digest: DIGEST, rows: [] }
+  for (const metrics of [
+    [],
+    [metric, metric],
+    [{ index: 1 }, metric],
+    [{ index: -1 }],
+    [{ index: index.total }],
+    [{ index: 0.5 }],
+    [{ ...metric, tokens: NOT_TEXT }],
+    [{ ...metric, progress: "x".repeat(PANE_FIELD_CHARACTERS + 1) }],
+    [{ ...metric, action: "start" }],
+  ]) {
+    expect(parsePaneModel(withPlans({ ...index, live: { base: DIGEST, metrics } }))).toBeUndefined()
+  }
+  expect(
+    parsePaneModel(withPlans({ ...index, live: { base: "invalid", metrics: [metric] } })),
+  ).toBeUndefined()
 })
 
 test("a plan index that breaks its shape refuses the whole model", () => {

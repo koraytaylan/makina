@@ -10,7 +10,11 @@ import {
   type PlanDependencyView,
   unblocksText,
 } from "@makina/core/dashboardDependencies.ts"
-import { canRequestStop, offeredForImplementation } from "@makina/core/dashboardRun.ts"
+import {
+  canRequestStop,
+  executionMayBeLive,
+  offeredForImplementation,
+} from "@makina/core/dashboardRun.ts"
 import { type DashboardPlan, RUN_STATE_LABELS } from "@makina/core/dashboardTypes.ts"
 import { reloadSafeRegistry } from "@makina/core/hostRegistry.ts"
 import { normalizePlanStatus } from "@makina/core/planStatus.ts"
@@ -27,9 +31,12 @@ import {
 } from "./paneFields.ts"
 import {
   encodePanePlanPage,
+  type LivePlanMetrics,
+  MAX_LIVE_PLAN_METRICS,
   type PanePlan,
   type PanePlanAction,
   type PanePlanState,
+  type PlanMetrics,
   parsePanePlansRequest,
 } from "./panePlanModel.ts"
 import { replyPageEnd } from "./replyPage.ts"
@@ -199,6 +206,27 @@ function panePlanDigest(rows: readonly PanePlan[]): string {
   return sha256Hex(JSON.stringify(rows)).slice(0, PANE_DIGEST_CHARACTERS)
 }
 
+/** Keep the page digest exact. The separate base remains valid even across missed clock ticks. */
+function livePlanMetrics(
+  plans: readonly DashboardPlan[],
+  rows: readonly PanePlan[],
+): LivePlanMetrics | undefined {
+  const metrics: PlanMetrics[] = []
+  let base: PanePlan[] | undefined
+  for (const [index, plan] of plans.entries()) {
+    if (executionMayBeLive(plan.execution)) {
+      if (metrics.length === MAX_LIVE_PLAN_METRICS) {
+        return undefined
+      }
+      const { elapsed, progress, tokens, ...fixed } = rows[index]
+      metrics.push({ index, elapsed, progress, tokens })
+      base ??= [...rows]
+      base[index] = fixed
+    }
+  }
+  return base && { base: panePlanDigest(base), metrics }
+}
+
 /** The latest rows the pane model named; a fresh engine holds none. */
 function latestPanePlans(): PanePlanList {
   return reloadSafeRegistry(
@@ -244,4 +272,4 @@ function panePlansReply(args: string): string | undefined {
   })
 }
 
-export { panePlanDigest, panePlansReply, planRow, planRows, rememberPanePlans }
+export { livePlanMetrics, panePlanDigest, panePlansReply, planRow, planRows, rememberPanePlans }

@@ -14,9 +14,13 @@ import {
   isPaneText,
   PANE_REASON_CHARACTERS,
 } from "./paneFields.ts"
+import { isCount, listOf, optional, parseShape, recordOf, required } from "./paneShape.ts"
 
 /** The argument the mod sends its internal request command to get one page of the plan rows. */
 const PANE_PLANS_REQUEST_ARGUMENT = "--pane-plans"
+
+/** A larger set of live runs travels on the ordinary pages. */
+const MAX_LIVE_PLAN_METRICS = 64
 
 /** A page's first row as a request spells it: a plain whole number. */
 const PANE_START_PATTERN = /^(?:0|[1-9]\d*)$/u
@@ -65,6 +69,16 @@ interface PanePlan {
   readonly frees?: string
 }
 
+interface PlanMetrics extends Pick<PanePlan, "elapsed" | "progress" | "tokens"> {
+  readonly index: number
+}
+
+/** The base names the ordered rows with these metrics removed. The indices identify the live rows. */
+interface LivePlanMetrics {
+  readonly base: string
+  readonly metrics: readonly PlanMetrics[]
+}
+
 /**
  * Every plan of the checkout. `total` counts them, and `digest` names exactly these rows in this
  * order, so the mod reads them only when they changed. The rows themselves never travel in the
@@ -76,6 +90,7 @@ interface PanePlanIndex {
   readonly digest: string
   readonly rows: readonly PanePlan[]
   readonly empty?: string
+  readonly live?: LivePlanMetrics
 }
 
 /** The plan rows from `start` of the list named by `digest`; a digest not the engine's names the engine's, with no rows. */
@@ -88,7 +103,7 @@ interface PanePlanPage {
 /** What a page request names: the list it reads and the row it starts at. */
 type PanePlansRequest = Pick<PanePlanPage, "digest" | "start">
 
-const PLAN_INDEX_KEYS: ReadonlySet<string> = new Set(["total", "digest", "rows", "empty"])
+const PLAN_INDEX_KEYS: ReadonlySet<string> = new Set(["total", "digest", "rows", "empty", "live"])
 const PAGE_KEYS = ["digest", "start", "rows"] as const satisfies readonly (keyof PanePlanPage)[]
 const PLAN_KEYS: ReadonlySet<string> = new Set([
   "state",
@@ -198,24 +213,47 @@ function parsePlan(value: unknown): PanePlan | undefined {
   }
 }
 
+/** Each live position must name one row, once, in list order. */
+function isLiveMetrics(value: unknown, total: number): value is LivePlanMetrics {
+  const metric = recordOf<PlanMetrics>({
+    index: required(isCount),
+    elapsed: optional(isOptionalField),
+    progress: optional(isOptionalField),
+    tokens: optional(isOptionalField),
+  })
+  const live = parseShape<LivePlanMetrics>(value, {
+    base: required(isPaneDigest),
+    metrics: required(listOf(metric, MAX_LIVE_PLAN_METRICS)),
+  })
+  return (
+    live !== undefined &&
+    live.metrics.length > 0 &&
+    live.metrics.every(
+      ({ index }, position, metrics) =>
+        index < total && index > (metrics[position - 1]?.index ?? -1),
+    )
+  )
+}
+
 /** Parses the plan index of a model's reply, or refuses it: that reply never carries a row. */
 function parsePlanIndex(value: unknown): PanePlanIndex | undefined {
   if (!(isPlainRecord(value) && hasOnlyKeys(value, PLAN_INDEX_KEYS))) {
     return undefined
   }
-  const { total, digest, rows, empty } = value
+  const { total, digest, rows, empty, live } = value
   if (
     !(
       isNonNegativeSafeInteger(total) &&
       isPaneDigest(digest) &&
       isOptionalText(empty) &&
+      (live === undefined || isLiveMetrics(live, total)) &&
       Array.isArray(rows) &&
       rows.length === 0
     )
   ) {
     return undefined
   }
-  return { total, digest, rows: [], empty }
+  return { total, digest, rows: [], empty, live }
 }
 
 /**
@@ -239,15 +277,18 @@ function parsePanePlanPage(text: string): PanePlanPage | undefined {
 }
 
 export type {
+  LivePlanMetrics,
   PanePlan,
   PanePlanAction,
   PanePlanIndex,
   PanePlanPage,
   PanePlanState,
   PanePlansRequest,
+  PlanMetrics,
 }
 export {
   encodePanePlanPage,
+  MAX_LIVE_PLAN_METRICS,
   PANE_PLAN_ACTIONS,
   PANE_PLAN_STATES,
   PANE_PLANS_REQUEST_ARGUMENT,

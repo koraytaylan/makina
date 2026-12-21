@@ -1,8 +1,8 @@
 /**
  * The plan rows the Claude Code mod holds for the dashboard pane. The pane model names the engine's
  * rows by digest; rows the mod already holds under that digest cost no request, and any others are
- * read page by page. A sequence that goes stale leaves the rows held before, whose old digest makes
- * the next refresh try again.
+ * updated from live metrics or read page by page. A stale sequence leaves the prior rows held
+ * under their old digest so the next refresh tries again.
  */
 
 import { REPEAT, repeatSequentially } from "../../core/src/sequential.ts"
@@ -16,10 +16,7 @@ import {
 } from "./panePlanModel.ts"
 
 /** The plan rows the mod holds and the digest that names them. */
-interface HeldPlans {
-  readonly digest: string
-  readonly rows: readonly PanePlan[]
-}
+type HeldPlans = Pick<PanePlanIndex, "digest" | "rows" | "live">
 
 /** What the mod holds before any read; no digest equals it. */
 const NO_HELD_PLANS: HeldPlans = { digest: "", rows: [] }
@@ -50,9 +47,29 @@ function pageAdvances(page: PanePlanPage, index: PanePlanIndex, start: number): 
   )
 }
 
+/** Apply a complete set of metrics only to the same ordered list and live positions. */
+function updatedPlans(index: PanePlanIndex, held: HeldPlans): HeldPlans | undefined {
+  const { live, digest } = index
+  const previous = held.live
+  if (
+    live === undefined ||
+    previous?.base !== live.base ||
+    held.rows.length !== index.total ||
+    previous.metrics.length !== live.metrics.length ||
+    !live.metrics.every((metric, position) => metric.index === previous.metrics[position].index)
+  ) {
+    return undefined
+  }
+  const rows = [...held.rows]
+  for (const { index: position, elapsed, progress, tokens } of live.metrics) {
+    rows[position] = { ...rows[position], elapsed, progress, tokens }
+  }
+  return { digest, rows, live }
+}
+
 /**
- * The rows the mod should hold for `index`: `held` when it is already those rows or a page went
- * stale, else the whole list, read one page after the other. Each read adds at least one row, so a
+ * Reuse held rows, update their live metrics or read the whole list one page after the other.
+ * A stale page leaves the held rows untouched. Each read adds at least one row, so a
  * sequence makes at most `total` requests. A refused or unreadable page is the failure's text.
  */
 function readPlanRows(
@@ -63,10 +80,14 @@ function readPlanRows(
   if (index.digest === held.digest) {
     return Promise.resolve(held)
   }
+  const updated = updatedPlans(index, held)
+  if (updated !== undefined) {
+    return Promise.resolve(updated)
+  }
   const rows: PanePlan[] = []
   return repeatSequentially(async () => {
     if (rows.length === index.total) {
-      return { digest: index.digest, rows }
+      return { digest: index.digest, rows, live: index.live }
     }
     const page = await readPlanPage(request, index.digest, rows.length)
     if (typeof page === "string") {
