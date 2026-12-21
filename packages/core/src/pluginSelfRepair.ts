@@ -27,6 +27,7 @@ import {
   fatalRepairEnd,
   freshBudget,
   isFatalRunFault,
+  type ResumedRun,
   refillOnProgress,
   repairUntilResumed,
   resumesDirectly,
@@ -81,7 +82,6 @@ function superviseRun(
     }
     replay = false
     const resumeFirst = "error" in settlement && resumesDirectly(settlement.error, resumedDirectly)
-    resumedDirectly = resumeFirst
     const repaired = await repairFailedRun(deps, cause, supervision, {
       prior: priorAttempts,
       resumeFirst,
@@ -90,7 +90,7 @@ function superviseRun(
     if ("kind" in repaired) {
       return { ...settlement, repair: repaired }
     }
-    current = repaired.outcome
+    ;({ resumedDirectly, outcome: current } = repaired)
     return REPEAT
   })
 }
@@ -214,7 +214,7 @@ async function repairFailedRun(
   cause: string,
   supervision: RunSupervision,
   attempts: RepairAttempts,
-): Promise<{ outcome: Promise<string> } | RepairEnd> {
+): Promise<ResumedRun | RepairEnd> {
   const { log, root } = deps
   const { slug } = deps.plan
   let release: () => Promise<void>
@@ -268,7 +268,7 @@ async function repairUnderLock(
   cause: string,
   supervision: RunSupervision,
   attempts: RepairAttempts,
-): Promise<{ outcome: Promise<string> } | RepairEnd> {
+): Promise<ResumedRun | RepairEnd> {
   const { prior: priorAttempts, resumeFirst = false, budget = freshBudget() } = attempts
   const { api, log, root, [INVOKING_SESSION_ID_KEY]: invokingSessionId } = deps
   const { slug, relPath: planPath } = deps.plan

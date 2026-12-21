@@ -116,9 +116,10 @@ interface RepairAttempt {
   outcome: string
 }
 
-/** A repaired run the host admitted again, with its outcome. */
+/** A run the host admitted again, recording whether it resumed directly. */
 interface ResumedRun {
   outcome: Promise<string>
+  resumedDirectly: boolean
 }
 
 /**
@@ -200,7 +201,7 @@ async function resumeWithoutRepair(
   const admission = await options.resume()
   if ("outcome" in admission) {
     log(`makina resumed ${planPath} directly after a role session failure`)
-    return admission
+    return { ...admission, resumedDirectly: true }
   }
   if ("exhausted" in admission) {
     return admission
@@ -270,7 +271,7 @@ async function repairAndResume(
     log(
       `makina resumed ${planPath} after automatic repair: ${excerpt(repaired, MAX_ROLE_SUMMARY_CHARACTERS)}`,
     )
-    return admission
+    return { ...admission, resumedDirectly: false }
   }
   if ("exhausted" in admission) {
     return admission
@@ -463,7 +464,8 @@ export function runBlockerFingerprint(
 }
 
 /** How one admission of the repaired run settled. */
-export type SelfRepairAdmission = ResumedRun | RepairsExhausted | { refused: string }
+export type SelfRepairAdmission =
+  { outcome: Promise<string> } | RepairsExhausted | { refused: string }
 
 export interface SelfRepairOptions {
   planPath: string
@@ -597,4 +599,5 @@ export const MAX_SELF_REPAIR_BACKOFF_MS = 1_800_000
  */
 export const MAX_BLOCKER_CHARACTERS = 12_000
 
+export type { ResumedRun }
 export { fatalRepairEnd, fatalRunError, findWrappedError, someWrappedError }

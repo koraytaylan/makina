@@ -10,10 +10,12 @@ import { requestStop, stopRequested, stopRequestReason } from "../src/checkpoint
 import type { Checkpoint } from "../src/checkpointTypes.ts"
 import { DEPENDS_ON_KEY, INVOKING_SESSION_ID_KEY } from "../src/externalKeys.ts"
 import { blockerFingerprint } from "../src/gateFingerprint.ts"
+import { noop } from "../src/noop.ts"
 import { planDirPath, planRecordDir, TASK_PACKETS_DIRECTORY } from "../src/planPaths.ts"
 import { PluginLifetime } from "../src/pluginLifetime.ts"
 import { repairEnd, repairFailedRun, superviseRun } from "../src/pluginSelfRepair.ts"
 import { MAX_JUDGED_SELF_REPAIRS, refillOnProgress } from "../src/selfRepair.ts"
+import { SessionTransportError } from "../src/sessionTransportError.ts"
 import { baseCheckpoint } from "./checkpointFixtures.ts"
 import { scratchDirectories } from "./execution.ts"
 import { GUARD_TEST_TIMEOUT_MS, heldGuardText, plantGuard } from "./lockGuardFixture.ts"
@@ -350,6 +352,51 @@ async function writePlan(root: string, run: ScriptedRun): Promise<void> {
     ...(run.added ?? []).map((id, index) => packet("02", index, id, [])),
   ])
 }
+
+test("a run admitted by repair after a refused direct resume may resume directly for its next delivery failure", async () => {
+  const root = await scratch()
+  const failed = { done: [], failed: CHAIN[0] }
+  await writePlan(root, failed)
+  const fail = async (): Promise<string> => {
+    await saveCheckpoint(root, checkpointOf(root, failed))
+    throw new SessionTransportError("provider.transport: reset")
+  }
+  const land = async (): Promise<string> => {
+    await saveCheckpoint(root, checkpointOf(root, { done: CHAIN }))
+    return `landed: plan ${SLUG}`
+  }
+  const steps: string[] = []
+  const runs = [fail, fail, land]
+  const lifetime = new PluginLifetime()
+  const supervision = supervisionOf(lifetime, () => {
+    steps.push("repair")
+    return Promise.resolve("repaired")
+  })
+  const admissions = spyOn(pluginAdmission, "admitBackgroundRun")
+    .mockImplementationOnce(() => {
+      steps.push("refused")
+      return Promise.resolve({ kind: "refused", message: "admission refused", repairable: true })
+    })
+    .mockImplementation(() => {
+      steps.push("admitted")
+      const start = required(runs.shift(), "next scripted run")
+      const outcome = start()
+      // A background run is tracked and may already settle before supervision resumes.
+      outcome.catch(noop)
+      return Promise.resolve({ kind: "started", outcome })
+    })
+  try {
+    const settlement = await within(
+      superviseRun(dependencies(root), fail(), supervision, 0),
+      "the supervised run's settlement",
+    )
+    expect(settlement).toEqual({ text: `landed: plan ${SLUG}`, attempts: undefined })
+    expect(steps).toEqual(["refused", "repair", "admitted", "admitted", "repair", "admitted"])
+  } finally {
+    admissions.mockRestore()
+    lifetime.end()
+  }
+})
 
 /**
  * Supervise the fixture plan through `runs`, one per start: each writes its plan and leaves its

@@ -87,7 +87,7 @@ test("a failed repair and a refused resume are retried with backoff and history 
     admissions: [{ refused: "refused: the checkout is not clean" }, { outcome: resumed }],
   })
   const result = await repairUntilResumed(loop.options)
-  expect(result).toEqual({ outcome: resumed })
+  expect(result).toEqual({ outcome: resumed, resumedDirectly: false })
   const attempts = ["first repair", "second repair", "third repair"]
   expect(loop.requests).toHaveLength(attempts.length)
   expect(loop.delays).toEqual([
@@ -151,7 +151,10 @@ test("a wait report that throws changes nothing: the loop is neither failed nor 
   loop.options.reportWait = () => {
     throw new Error("the card is gone")
   }
-  expect(await repairUntilResumed(loop.options)).toEqual({ outcome: resumed })
+  expect(await repairUntilResumed(loop.options)).toEqual({
+    outcome: resumed,
+    resumedDirectly: false,
+  })
   expect(loop.delays).toEqual([0, SELF_REPAIR_BACKOFF_MS])
   expect(logs.some((line) => line.includes("the card is gone"))).toBe(true)
 })
@@ -344,7 +347,7 @@ test("a repair lost to a delivery failure spends nothing, so an outage is waited
     admissions: [{ outcome: resumed }],
   })
   const result = await repairUntilResumed(loop.options)
-  expect(result).toEqual({ outcome: resumed })
+  expect(result).toEqual({ outcome: resumed, resumedDirectly: false })
 })
 
 test("a supervisor's budget carries over: a repaired run that fails again spends the same repairs", async () => {
@@ -506,24 +509,26 @@ test("a turn failure is classified by its own type, never by the provider error 
 })
 
 test("a run that failed on a role delivery failure is resumed directly, without a repair", async () => {
+  const outcome = Promise.resolve("completed")
   const { options, requests, delays, notices } = scripted({
     repairs: [],
-    admissions: [{ outcome: Promise.resolve("completed") }],
+    admissions: [{ outcome }],
   })
   const resumed = await repairUntilResumed({ ...options, resumeFirst: true })
-  expect(await (resumed as { outcome: Promise<string> }).outcome).toBe("completed")
+  expect(resumed).toEqual({ outcome, resumedDirectly: true })
   expect(requests).toHaveLength(0)
   expect(delays).toHaveLength(0)
   expect(notices[0]).toContain("resuming the run of docs/plans/0001-result directly")
 })
 
 test("a refused direct resume falls back to a repair that carries the refusal in its history", async () => {
+  const outcome = Promise.resolve("completed")
   const { options, requests, delays } = scripted({
     repairs: ["repaired"],
-    admissions: [{ refused: "admission refused" }, { outcome: Promise.resolve("completed") }],
+    admissions: [{ refused: "admission refused" }, { outcome }],
   })
   const resumed = await repairUntilResumed({ ...options, resumeFirst: true })
-  expect(await (resumed as { outcome: Promise<string> }).outcome).toBe("completed")
+  expect(resumed).toEqual({ outcome, resumedDirectly: false })
   expect(requests).toHaveLength(1)
   expect(delays).toEqual([0])
   expect(requests[0]).toContain("resuming directly was refused: admission refused")

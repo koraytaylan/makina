@@ -875,7 +875,8 @@ a failed compaction, or a provider failure that waiting can end; a reply cut at
 the token limit, a reply the content filter blocked and a permanent rejection are
 repaired instead) is first admitted again directly, without a
 repair, since no plan correction addresses it; if it fails that way again right
-after, it is repaired as above.
+after, it is repaired as above. If direct admission was refused and a repair
+started the run, its next transient delivery failure still gets a direct resume.
 When a repair's architect passes are spent without an accepted review and an
 independent review rejected the repair with findings, the repair does not fail:
 its outcome lists the latest reviewer findings as numbered questions, each with its
