@@ -9,7 +9,7 @@ import { applyFactoryConfig } from "./config.ts"
 import { inFlightRefusal } from "./deliveryInFlight.ts"
 import { failAfterCleanup } from "./dispose.ts"
 import { asRefusal, errorMessage } from "./errorMessage.ts"
-import { clearRunActivity } from "./factoryActivity.ts"
+import { clearRunActivity, publishSetupStep } from "./factoryActivity.ts"
 import {
   type AdmissionRefusal,
   admissionDecision,
@@ -68,11 +68,15 @@ async function executeStartedFactory(
   const run = await settled(
     (async () => {
       // Loaded once under the lock: nothing before initializeCheckpoint writes it.
+      await publishSetupStep(runDeps, "Reading the saved run.")
       const saved = await loadCheckpoint(deps.root, deps.plan.slug)
-      if ((await freshRunWithoutBranch(deps, saved)) && !(await migrateLocalSettings(deps.root))) {
-        deps.log(
-          "local settings migration deferred until after landing: the base checkout has uncommitted changes",
-        )
+      if (await freshRunWithoutBranch(deps, saved)) {
+        await publishSetupStep(runDeps, "Checking the local settings.")
+        if (!(await migrateLocalSettings(deps.root))) {
+          deps.log(
+            "local settings migration deferred until after landing: the base checkout has uncommitted changes",
+          )
+        }
       }
       return withRunTiming(deps.plan.slug, () => runLockedFactory(runDeps, saved))
     })(),

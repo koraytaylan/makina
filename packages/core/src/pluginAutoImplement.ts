@@ -40,6 +40,7 @@ import {
 } from "./modeRuns.ts"
 import { ignoreRejection } from "./noop.ts"
 import { trailingPeriodPattern } from "./patterns.ts"
+import { type AutoEnding, type ShownAutoMode, showAutoMode } from "./pluginAutoShown.ts"
 import type { ImplementDependencies, Log, MakinaToolResult, RunEnding } from "./pluginContract.ts"
 import { REPEAT, repeatSequentially } from "./sequential.ts"
 import { notifier } from "./sessionActivity.ts"
@@ -63,6 +64,8 @@ type AutoMode = Omit<ModeRun, "start"> &
     readonly startFor: (config: FactoryConfig) => PlanStart
     readonly visited: Set<string>
     readonly planPoll: DashboardPlanPoll
+    /** Auto mode on the Now view, when it could be shown there. */
+    readonly shown: ShownAutoMode | undefined
   }
 
 /** The run auto mode carries on from after a plugin reload: its plan, and how it settles. */
@@ -70,6 +73,12 @@ interface PreviousRun {
   readonly visited: ReadonlySet<string>
   readonly slug: string
   readonly ending: Promise<RunEnding>
+}
+
+/** Auto mode as its start registered it: its control, and itself on the Now view. */
+interface RegisteredAutoMode {
+  readonly control: ModeControl
+  readonly shown: ShownAutoMode | undefined
 }
 
 /** Auto mode's name at the start of its notices. */
@@ -106,10 +115,11 @@ async function readAutoPlans(root: string, poll: DashboardPlanPoll): Promise<Das
 
 /** Cancel a late progress message before announcing the selection. Delivery never holds up a scan. */
 function chooseFromPlans(
-  mode: Pick<AutoMode, "root" | "planPoll" | "notify" | "log">,
+  mode: Pick<AutoMode, "root" | "planPoll" | "notify" | "log" | "shown">,
   parent: AbortSignal,
   which: "first" | "next",
 ): Promise<DashboardPlan[]> {
+  mode.shown?.note(`Reading the plans to choose the ${which} one to implement.`)
   return withModeNotice(
     { ...mode, name: AUTO_MODE_NAME },
     `Auto mode: reading the plans to choose the ${which} one to implement.`,
@@ -178,11 +188,12 @@ async function startAutoImplement(
   }
   const { control } = acquired
   let started = false
+  const shown = await showAutoMode(input.root, dependencies.log)
   try {
     const planPoll: DashboardPlanPoll = {}
     const notify = notifier(dependencies.api, input.sessionId)
     const plans = await chooseFromPlans(
-      { root: input.root, planPoll, notify, log: dependencies.log },
+      { root: input.root, planPoll, notify, log: dependencies.log, shown },
       control.signal,
       "first",
     )
@@ -191,7 +202,10 @@ async function startAutoImplement(
     if (targets.length === 0 && (await underwayPlans(input.root, plans)).length === 0) {
       return { content: await nothingStartedText(input.root, planFilter, plans), failed: true }
     }
-    startAutoModeInBackground(dependencies, { ...input, planFilter, planPoll }, undefined, control)
+    startAutoModeInBackground(dependencies, { ...input, planFilter, planPoll }, undefined, {
+      control,
+      shown,
+    })
     started = true
     return { content: AUTO_MODE_TEXT, started: true }
   } catch (error) {
@@ -205,6 +219,7 @@ async function startAutoImplement(
     }
   } finally {
     if (!started) {
+      await shown?.settle()
       await control.dispose()
     }
   }
@@ -237,9 +252,11 @@ function startAutoModeInBackground(
   dependencies: ImplementDependencies,
   input: AutoModeInput,
   previous?: PreviousRun,
-  control?: ModeControl,
+  registered?: RegisteredAutoMode,
 ): void {
-  ignoreRejection(dependencies.lifetime.hold(runAutoMode(dependencies, input, previous, control)))
+  ignoreRejection(
+    dependencies.lifetime.hold(runAutoMode(dependencies, input, previous, registered)),
+  )
 }
 
 /**
@@ -251,7 +268,7 @@ async function runAutoMode(
   dependencies: ImplementDependencies,
   input: AutoModeInput,
   previous?: PreviousRun,
-  preacquiredControl?: ModeControl,
+  registered?: RegisteredAutoMode,
 ): Promise<void> {
   const { log, lifetime } = dependencies
   const notify = notifier(dependencies.api, input.sessionId)
@@ -261,16 +278,20 @@ async function runAutoMode(
       .catch((error: unknown) =>
         log(`${AUTO_MODE_NAME} could not report its end: ${errorMessage(error)}`),
       )
-  let control = preacquiredControl
+  let control = registered?.control
+  let shown = registered?.shown
   if (control === undefined) {
     const acquired = await acquireAutoControl(dependencies, input.root)
     if ("refusal" in acquired) {
+      shown = await showAutoMode(input.root, log)
+      await shown?.settle({ notice: acquired.refusal.content, lasting: true })
       await say(acquired.refusal.content)
       return
     }
     ;({ control } = acquired)
+    shown = await showAutoMode(input.root, log)
   }
-  let outcome: string
+  let ending: AutoEnding | undefined
   try {
     const visited = new Set(previous?.visited)
     const mode: AutoMode = {
@@ -284,12 +305,17 @@ async function runAutoMode(
       stop: personStop(control.signal, lifetime.signal),
       planFilter: input.planFilter,
       planPoll: input.planPoll ?? {},
+      shown,
     }
-    outcome = await autoModeEnding(mode, control.signal, previous)
+    ending = await autoModeEnding(mode, control.signal, previous)
+  } catch (error) {
+    ending = { notice: `${AUTO_MODE_NAME} failed: ${errorMessage(error)}`, lasting: true }
+    throw error
   } finally {
+    await shown?.settle(ending)
     await control.dispose()
   }
-  await say(outcome)
+  await say(ending.notice)
 }
 
 /** Run auto mode to its end and answer the notice it ends with. */
@@ -297,7 +323,7 @@ async function autoModeEnding(
   mode: AutoMode,
   ended: AbortSignal,
   previous: PreviousRun | undefined,
-): Promise<string> {
+): Promise<AutoEnding> {
   const { visited } = mode
   let end: AutoModeEnd | undefined
   if (previous) {
@@ -320,9 +346,11 @@ async function autoModeEnding(
         return autoEndNotice(mode, end)
       }
       if (error.subject === "settings") {
-        return `${AUTO_MODE_NAME} ended after ${countOf(visited.size, "plan")} attempted. It could not read the settings: ${error.message}. Check factory.toml and run /${IMPLEMENT_COMMAND_NAME} again.`
+        const notice = `${AUTO_MODE_NAME} ended after ${countOf(visited.size, "plan")} attempted. It could not read the settings: ${error.message}. Check factory.toml and run /${IMPLEMENT_COMMAND_NAME} again.`
+        return { notice, lasting: true }
       }
-      return autoUnreadableNotice(visited.size, autoPlanReadFailure(mode.log, error))
+      const cause = autoPlanReadFailure(mode.log, error)
+      return { notice: autoUnreadableNotice(visited.size, cause), lasting: true }
     }
   }
   return autoEndNotice(mode, end)
@@ -397,7 +425,13 @@ function runRemainingPlans(
       }
       return chooseFromPlans(mode, ended, "next")
     })
-    const underway = await awaitUnderwayRun(root, visited, { ...mode, signal: ended }, read)
+    const waiting = (note: string) => mode.shown?.note(note)
+    const underway = await awaitUnderwayRun(
+      root,
+      visited,
+      { ...mode, signal: ended, waiting },
+      read,
+    )
     if (underway !== undefined) {
       await mode.publishAttempts(visited)
       return (await endAfter(log, root, underway)) ?? REPEAT
@@ -425,6 +459,7 @@ async function runAutoTarget(
   deferred: Set<string>,
 ): Promise<AutoModeEnd | typeof REPEAT> {
   const { log, root, notify, visited } = mode
+  mode.shown?.note(`Implementing ${target.slug}.`)
   // A settings or title edit before admission invalidates the choice without spending an attempt.
   const result = await withModeNotice(
     mode,
@@ -489,20 +524,24 @@ function autoUnreadableNotice(runs: number, cause: string): string {
  * `halted` names the plan whose repair the provider rejected permanently, which ended the mode
  * before the rest.
  */
-async function autoEndNotice(mode: AutoMode, end: AutoModeEnd): Promise<string> {
+async function autoEndNotice(mode: AutoMode, end: AutoModeEnd): Promise<AutoEnding> {
   const { log, root, visited } = mode
   const runs = visited.size
   if (end.kind === "interrupted") {
-    return autoInterruptedNotice(runs, autoModeResumingPlan(log, root, visited))
+    // A run the next load resumes carries auto mode on by itself; the view shows that resume.
+    const resuming = autoModeResumingPlan(log, root, visited)
+    return { notice: autoInterruptedNotice(runs, resuming), lasting: resuming === undefined }
   }
   if (end.kind === "stopped") {
-    return `${AUTO_MODE_NAME} stopped: a stop request ended it after ${countOf(runs, "plan")} attempted, and it starts no further plan. Run /${IMPLEMENT_COMMAND_NAME} to carry on with the remaining plans.`
+    const notice = `${AUTO_MODE_NAME} stopped: a stop request ended it after ${countOf(runs, "plan")} attempted, and it starts no further plan. Run /${IMPLEMENT_COMMAND_NAME} to carry on with the remaining plans.`
+    return { notice, lasting: false }
   }
   if (end.kind === "busy") {
-    return `Makina auto mode ended after ${countOf(runs, "plan")} attempted. ${end.slug} is waiting. ${end.reason.replace(trailingPeriodPattern, "")}. Run /${IMPLEMENT_COMMAND_NAME} again when it is free.`
+    const notice = `Makina auto mode ended after ${countOf(runs, "plan")} attempted. ${end.slug} is waiting. ${end.reason.replace(trailingPeriodPattern, "")}. Run /${IMPLEMENT_COMMAND_NAME} again when it is free.`
+    return { notice, lasting: true }
   }
   if (end.kind === "delivered") {
-    return autoDeliveredNotice(end, countOf(runs, "plan"))
+    return { notice: autoDeliveredNotice(end, countOf(runs, "plan")), lasting: true }
   }
   const remaining = await unfinishedPlans(mode).then(
     (plans) => ({ plans }),
@@ -510,13 +549,15 @@ async function autoEndNotice(mode: AutoMode, end: AutoModeEnd): Promise<string> 
   )
   if (end.kind === "finished") {
     if ("cause" in remaining) {
-      return autoUnreadableNotice(runs, remaining.cause)
+      return { notice: autoUnreadableNotice(runs, remaining.cause), lasting: true }
     }
+    const lasting = remaining.plans.selected.length > 0
     let outcome = "attempted"
-    if (remaining.plans.selected.length === 0) {
+    if (!lasting) {
       outcome = "implemented"
     }
-    return `${AUTO_MODE_NAME} finished: ${countOf(runs, "plan")} ${outcome}; ${remainingText(remaining.plans)}.`
+    const notice = `${AUTO_MODE_NAME} finished: ${countOf(runs, "plan")} ${outcome}; ${remainingText(remaining.plans)}.`
+    return { notice, lasting }
   }
   let summary: string
   if ("cause" in remaining) {
@@ -524,7 +565,8 @@ async function autoEndNotice(mode: AutoMode, end: AutoModeEnd): Promise<string> 
   } else {
     summary = remainingText(remaining.plans)
   }
-  return `Makina auto mode aborted: the provider rejected the automatic repair of ${end.slug} permanently (for example an exhausted credit balance), so every other plan would fail the same way. ${countOf(runs, "plan")} attempted; ${summary}. Resolve the provider problem, then run /${IMPLEMENT_COMMAND_NAME} again.`
+  const notice = `Makina auto mode aborted: the provider rejected the automatic repair of ${end.slug} permanently (for example an exhausted credit balance), so every other plan would fail the same way. ${countOf(runs, "plan")} attempted; ${summary}. Resolve the provider problem, then run /${IMPLEMENT_COMMAND_NAME} again.`
+  return { notice, lasting: true }
 }
 
 /**

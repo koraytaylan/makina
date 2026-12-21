@@ -73,6 +73,27 @@ async function holdBackRepair(input: ResumeInput): Promise<boolean> {
 }
 
 /**
+ * Give up a resume the person stopped on the view: its marker is cleared, a failed run is held back
+ * from a later load's adoption, and the conversation is told.
+ */
+async function declineStoppedResume(input: ResumeInput, loaded: LoadedResume): Promise<"skipped"> {
+  const { root, slug } = input
+  const saved = loaded.checkpoint ?? (await resumableCheckpoint(root, slug))
+  if (saved?.phase === "failed" && !(await holdBackRepair(input))) {
+    return "skipped"
+  }
+  clearAutoResumeMarker(root, slug)
+  if (saved !== undefined) {
+    const checkpoint = await reportingCheckpoint(input, saved)
+    await noticeResumeNotStarted(
+      { ...input, checkpoint, gaveUp: undefined },
+      "skipped because you stopped it",
+    )
+  }
+  return "skipped"
+}
+
+/**
  * Judge and start a marked run once no live lock guards its checkpoint: a
  * checkpoint that a host unload did not stop clears the marker, a kill-switch
  * marker left by a stop requested while the unloaded predecessor drained clears
@@ -95,7 +116,7 @@ async function resumeReleasedRun(input: ResumeInput, loaded: LoadedResume): Prom
   if (await stopRequested(root, slug)) {
     clearAutoResumeMarker(root, slug)
     await noticeResumeNotStarted(
-      { ...input, checkpoint },
+      { ...input, checkpoint, gaveUp: undefined },
       "skipped because a stop was requested while the unloaded run was stopping",
     )
     return "skipped"
@@ -103,6 +124,9 @@ async function resumeReleasedRun(input: ResumeInput, loaded: LoadedResume): Prom
   const marker = readAutoResumeMarker(root, slug)
   if (!marker) {
     return "abandoned"
+  }
+  if (input.stopped?.aborted) {
+    return declineStoppedResume(input, loaded)
   }
   if (marker.attempts >= MAX_AUTO_RESUME_ATTEMPTS) {
     if (checkpoint.phase === "failed" && !(await holdBackRepair(input))) {
@@ -184,7 +208,7 @@ async function handleRefusedResume(
   checkpoint: ResumableCheckpoint,
   message: string,
 ): Promise<"refused"> {
-  const { api, log, root, slug, toolCalling } = input
+  const { api, gaveUp, log, root, slug, toolCalling } = input
   // A kill-switch stop during preflight returns like a refusal but is labelled as the stop it is.
   const refused = isRefusal(message)
   if (refused) {
@@ -205,7 +229,7 @@ async function handleRefusedResume(
   } else {
     choice = clearedResumeAdvice(toolCalling, checkpoint.planDir)
   }
-  await noticeResumeNotStarted({ api, log, checkpoint, slug, toolCalling }, cause, choice)
+  await noticeResumeNotStarted({ api, gaveUp, log, checkpoint, slug, toolCalling }, cause, choice)
   return "refused"
 }
 
@@ -272,4 +296,4 @@ async function startResumedRun(
   return "started"
 }
 
-export { resumeReleasedRun }
+export { declineStoppedResume, resumeReleasedRun }

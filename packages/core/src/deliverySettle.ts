@@ -13,7 +13,9 @@ import {
   lookFailure,
   type ReviewCheckpoint,
   requestName,
+  requestStep,
   type Settlement,
+  settlingStep,
   stoppedSettlement,
   underPlanLock,
   underRunLock,
@@ -109,7 +111,13 @@ async function advanceOpenCursor(
   try {
     await underPlanLock(
       deps,
-      noop,
+      {
+        step: requestStep(
+          "Reading the request",
+          "Saving how far the request's comments were read.",
+        ),
+        held: noop,
+      },
       async () => {
         const current = await loadCheckpoint(deps.root, deps.plan.slug)
         const existingCursor = current?.delivery?.feedbackCursor
@@ -158,7 +166,9 @@ async function settle(
     }
     return openReport(settlement, checkpoint)
   }
-  return underRunLock(settlement, (current) => settleLookedRequest(settlement, look, current))
+  return underRunLock(settlement, settlingStep(look.kind), (current) =>
+    settleLookedRequest(settlement, look, current),
+  )
 }
 
 async function withRequestOperation<T, Result>(

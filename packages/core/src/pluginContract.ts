@@ -197,6 +197,10 @@ type ResumeInput = Omit<AutoResumeScope, "directory"> & {
   directory: string
   root: string
   slug: string
+  /** Aborted once a person stopped this resume on the view. */
+  stopped?: AbortSignal
+  /** Keeps why makina did not resume the run, on the view. */
+  gaveUp?: (cause: string) => void
 }
 
 /** The resumable checkpoint most recently loaded for one resume, kept for its failure notice. */

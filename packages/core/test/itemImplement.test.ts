@@ -1,6 +1,6 @@
 /** `/makina-implement <item>` with a tracker as the source: which arguments name an item, and what refuses its start. */
 
-import { expect, test } from "bun:test"
+import { expect, spyOn, test } from "bun:test"
 import { mkdir, writeFile } from "node:fs/promises"
 import { join } from "node:path"
 import { intakeStep } from "../src/intake.ts"
@@ -13,6 +13,8 @@ import {
   startAutoModeControl,
   startWatchControl,
 } from "../src/modeControl.ts"
+import { loadNowView } from "../src/nowViewLoad.ts"
+import type { NowBlock } from "../src/nowViewTypes.ts"
 import { PluginLifetime } from "../src/pluginLifetime.ts"
 import type { WatchWorkflows } from "../src/watch.ts"
 import { watchStatusText } from "../src/watchStatus.ts"
@@ -242,3 +244,33 @@ test("a deferred issue is not yet taken and must still pass the current selectio
     expect(await record(issue)).toEqual(saved)
     expect(github.comments(issue)).toEqual([])
   }))
+
+test("the Now view says an item is being read, and why it did not start", () => {
+  const seen: (NowBlock | undefined)[] = []
+  return withFakeGithub(GITHUB, async (github) => {
+    const { root } = await intakeHarness(github, { approve: "automatic" })
+    await writeSettings(root, github)
+    const original = globalThis.fetch
+    const spy = spyOn(globalThis, "fetch").mockImplementation((async (
+      input: Parameters<typeof fetch>[0],
+      init?: Parameters<typeof fetch>[1],
+    ) => {
+      if (seen.length === 0) {
+        seen.push((await loadNowView(root, { work: undefined })).blocks[0])
+      }
+      return original(input, init)
+    }) as typeof fetch)
+    try {
+      await withEnv({ [TOKEN_VARIABLE]: TOKEN }, () =>
+        startItemIfNamed(workflows(), { sessionId: "ses", root, argument: "999" }),
+      )
+    } finally {
+      spy.mockRestore()
+    }
+    expect(seen[0]).toMatchObject({ headline: "Reading the item", state: "working" })
+    expect(seen[0]?.actions.map((action) => action.kind)).toEqual(["stop"])
+    const [after] = (await loadNowView(root, { work: undefined })).blocks
+    expect(after).toMatchObject({ headline: "Item start failed", state: "needs you" })
+    expect(after?.sentence).toContain("is not an open item")
+  })
+})

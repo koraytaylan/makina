@@ -60,6 +60,12 @@ test("a first admission takes precedence over earlier landed progress before sav
     try {
       expect(await loadFactoryProgress(root, "session-1")).toEqual({ slug, phase: "starting" })
       await writeCheckpoint(root, slug)
+      // The admission still proves, so a saved checkpoint does not yet mean tasks run.
+      expect(await loadFactoryProgress(root, "session-1")).toMatchObject({
+        slug,
+        phase: "starting",
+      })
+      await releaseAdmission()
       expect(await loadFactoryProgress(root, "session-1")).toMatchObject({
         slug,
         phase: "running",

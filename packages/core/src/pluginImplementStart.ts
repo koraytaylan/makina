@@ -13,6 +13,7 @@ import { loadRunTarget, type RunTargetIdentity } from "./pluginAdmission.ts"
 import type { ImplementDependencies } from "./pluginContract.ts"
 import { implementTool, UNLOADING_REFUSAL } from "./pluginImplementTool.ts"
 import { notifier } from "./sessionActivity.ts"
+import { keepStartRefusal } from "./startRefusal.ts"
 
 /** The conversation, checkout and plan one start serves. */
 interface PlanRunStart {
@@ -58,7 +59,9 @@ async function startPlanRun(
   try {
     target = await loadRunTarget(root, plan, undefined, start.expected)
   } catch (error) {
-    await notify.notice(`Makina implementation refused: ${refusalReason(errorMessage(error))}`)
+    const refusal = `Makina implementation refused: ${refusalReason(errorMessage(error))}`
+    await keepStartRefusal({ root, log }, plan, refusal)
+    await notify.notice(refusal)
     return
   }
   const { slug } = target.plan

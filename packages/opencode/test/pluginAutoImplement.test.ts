@@ -1,5 +1,5 @@
 import { afterEach, expect, setDefaultTimeout, test } from "bun:test"
-import { cp, mkdir, readFile, writeFile } from "node:fs/promises"
+import { mkdir, writeFile } from "node:fs/promises"
 import { join } from "node:path"
 import { readAutoResumeMarker, SELF_REPAIR_REASON } from "@makina/core/backgroundRun.ts"
 import { saveCheckpoint, slugDir } from "@makina/core/checkpoint.ts"
@@ -14,6 +14,7 @@ import type { RunDependencies } from "@makina/core/pluginContract.ts"
 import type { PluginLifetime } from "@makina/core/pluginLifetime.ts"
 import { repairEnd } from "@makina/core/pluginSelfRepair.ts"
 import { labelsOf } from "@makina/core/test/nowViewFixture.ts"
+import { blockedPlan, FIRST_SLUG, SECOND_SLUG, secondPlan } from "./autoPlanFixtures.ts"
 import { CommandSessions, RESULT_SLUG } from "./commandSessions.ts"
 import {
   cleanUpCommandFixtures,
@@ -30,34 +31,8 @@ import { eventually, resumeNotice } from "./pluginImplementationScenarios.ts"
 setDefaultTimeout(IMPLEMENTATION_TEST_TIMEOUT_MS)
 afterEach(cleanUpCommandFixtures)
 
-/** The slug of the plan the fixture repository holds. */
-const FIRST_SLUG = "0001-result"
-/** The slug of the second plan a test publishes beside the fixture's. */
-const SECOND_SLUG = "0002-second"
 /** How long before the stopped run's checkpoint the saved run began. */
 const STOPPED_RUN_AGE_MS = 1000
-
-/** Publishes a second plan beside the fixture's, with the given packet content. */
-async function secondPlan(packet: string): Promise<void> {
-  await cp(join(root, `docs/plans/${FIRST_SLUG}`), join(root, `docs/plans/${SECOND_SLUG}`), {
-    recursive: true,
-  })
-  await writeFile(join(root, `docs/plans/${SECOND_SLUG}/tasks/0101-result.md`), packet)
-  await commitAll(root, `chore: add ${SECOND_SLUG}`)
-}
-
-/** Publishes a second plan whose dependency is missing, so it cannot start. */
-async function blockedPlan(): Promise<void> {
-  await secondPlan(
-    `---\nid: result\ntitle: Create result module\nworkstream: "0002"\nkind: task\ndepends_on: []\ngated: false\ntouches: [src/result.ts]\nstatus: todo\nmerged_as: ""\n---\n# Create result module\n`,
-  )
-  const plan = join(root, `docs/plans/${SECOND_SLUG}/PLAN.md`)
-  await writeFile(
-    plan,
-    (await readFile(plan, "utf8")).replace("depends_on: []", 'depends_on: ["9999-missing"]'),
-  )
-  await commitAll(root, `chore: block ${SECOND_SLUG}`)
-}
 
 /** A checkpoint of a run that stopped, as a saved run leaves it. */
 async function stoppedRun(slug: string): Promise<void> {

@@ -10,6 +10,7 @@
 import { loadCheckpoint, saveCheckpoint } from "./checkpoint.ts"
 import type { Checkpoint } from "./checkpointTypes.ts"
 import { landMergedRequest } from "./deliveryMerged.ts"
+import { answeringWithLook } from "./deliveryPersonLook.ts"
 import { sameRequest } from "./deliveryRecord.ts"
 import {
   closeRequestRun,
@@ -25,6 +26,7 @@ import {
   leftForPerson,
   type ReviewCheckpoint,
   requestName,
+  settlingStep,
   underPlanLock,
   underRunLock,
 } from "./deliverySettlement.ts"
@@ -57,29 +59,26 @@ function restStoppedRunInReview(
   stopped: ReviewCheckpoint,
 ): Promise<Checkpoint | undefined> {
   const { root, plan, log } = deps
-  return underPlanLock<Checkpoint | undefined>(
-    deps,
-    () => stopped,
-    async () => {
-      const current = await loadCheckpoint(root, plan.slug)
-      if (!(isStoppedDelivery(current) && sameRequest(current.delivery, stopped.delivery))) {
-        return current
-      }
-      if (deps.signal?.aborted) {
-        return current
-      }
-      current.phase = "review"
-      current.stopReason = undefined
-      current.delivery.closed = false
-      current.delivery.round = undefined
-      current.delivery.feedbackStopped = undefined
-      await saveCheckpoint(root, current)
-      log(
-        `${plan.slug}: the ${requestName(stopped.delivery)} was merged while the run was stopped; the run rests in review again, so the merge lands the plan`,
-      )
+  const hold = { step: settlingStep("resting"), held: () => stopped }
+  return underPlanLock<Checkpoint | undefined>(deps, hold, async () => {
+    const current = await loadCheckpoint(root, plan.slug)
+    if (!(isStoppedDelivery(current) && sameRequest(current.delivery, stopped.delivery))) {
       return current
-    },
-  )
+    }
+    if (deps.signal?.aborted) {
+      return current
+    }
+    current.phase = "review"
+    current.stopReason = undefined
+    current.delivery.closed = false
+    current.delivery.round = undefined
+    current.delivery.feedbackStopped = undefined
+    await saveCheckpoint(root, current)
+    log(
+      `${plan.slug}: the ${requestName(stopped.delivery)} was merged while the run was stopped; the run rests in review again, so the merge lands the plan`,
+    )
+    return current
+  })
 }
 
 /**
@@ -94,7 +93,8 @@ function stopOnClosedRequest(
   deps: FactoryDeps,
   stopped: ReviewCheckpoint,
 ): Promise<string | undefined> {
-  return underPlanLock(deps, noop, async (): Promise<string | undefined> => {
+  const hold = { step: settlingStep("closed"), held: noop }
+  return underPlanLock(deps, hold, async (): Promise<string | undefined> => {
     const current = await loadCheckpoint(deps.root, deps.plan.slug)
     if (
       !(isStoppedDelivery(current) && sameRequest(current.delivery, stopped.delivery)) ||
@@ -192,6 +192,7 @@ function checkStoppedPush(
       const settlement = { deps, checkpoint, service, request }
       const report = await underRunLock(
         settlement,
+        settlingStep("merged"),
         (current) => landMergedRequest(settlement, current),
         "stopped",
       )
@@ -256,6 +257,16 @@ async function answerDeliveredPlan(
   start: DeliveredStart = {},
 ): Promise<DeliveryReport | undefined> {
   const loaded = await loadCheckpoint(deps.root, deps.plan.slug)
+  const byMode = start.byMode || deps.unattended
+  return answeringWithLook(deps, byMode, loaded, () => answerDelivered(deps, start, loaded))
+}
+
+/** {@link answerDeliveredPlan} on the checkpoint `loaded` it read. */
+async function answerDelivered(
+  deps: FactoryDeps,
+  start: DeliveredStart,
+  loaded: Checkpoint | undefined,
+): Promise<DeliveryReport | undefined> {
   const lookAtFeedbackStop =
     start.withoutRound === true &&
     loaded?.delivery?.feedbackStopped === true &&

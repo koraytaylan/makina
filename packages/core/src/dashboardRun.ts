@@ -131,6 +131,31 @@ function settledRunState(checkpoint: Checkpoint | undefined): ObservedRunState {
 }
 
 /**
+ * The state of a plan whose run lock is held. The lock is not the task pool's alone: a start being
+ * admitted holds it through its readiness proof, whatever an earlier run saved, and an automatic
+ * repair holds it for its own proofs of the saved run.
+ */
+async function heldRunState(
+  root: string,
+  slug: string,
+  checkpoint: Checkpoint | undefined,
+): Promise<ObservedRunState> {
+  if (checkpoint?.phase === "stopping" || (await stopRequested(root, slug))) {
+    return { state: "stopping" }
+  }
+  if (await admissionIsLive(root, slug)) {
+    return { state: "starting" }
+  }
+  if (await selfRepairIsLive(root, slug, { requireOwner: true })) {
+    return { state: "repairing" }
+  }
+  if (checkpoint?.phase === "integrating") {
+    return { state: "integrating" }
+  }
+  return { state: "running" }
+}
+
+/**
  * Probe the host run lock and derive the shared run state. A lock whose owner
  * cannot be determined is reported as `unverified` with its cause rather than
  * silently mapped to a dead run; the invoking chat's activity is never evidence.
@@ -150,16 +175,7 @@ async function observeRunState(
       return { state: "repairing", manualRepair: true }
     }
     if (await runLockIsLive(root, slug)) {
-      if (checkpoint?.phase === "stopping" || (await stopRequested(root, slug))) {
-        return { state: "stopping" }
-      }
-      if (!checkpoint && (await admissionIsLive(root, slug))) {
-        return { state: "starting" }
-      }
-      if (checkpoint?.phase === "integrating") {
-        return { state: "integrating" }
-      }
-      return { state: "running" }
+      return await heldRunState(root, slug, checkpoint)
     }
     // An automatic repair (of a failed run or of a refused start) and a start being admitted hold
     // their own locks before the run lock exists; a person must see them live, never offered a start.

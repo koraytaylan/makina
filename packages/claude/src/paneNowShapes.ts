@@ -86,6 +86,7 @@ const ACTION_SHAPE: Shape<NowAction> = {
   task: optional(text),
   failedCount: optional(isCount),
   target: optional(text),
+  question: optional(text),
   item: optional(text),
   destination: optional(
     recordOf({

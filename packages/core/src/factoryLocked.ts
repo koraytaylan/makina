@@ -3,6 +3,7 @@ import { integrationWorktreePath, planBranchName, saveCheckpoint } from "./check
 import type { Checkpoint } from "./checkpointTypes.ts"
 import { releaseCheckoutInReview } from "./deliveryCheckout.ts"
 import { errorMessage } from "./errorMessage.ts"
+import { clearRunActivity, publishSetupStep } from "./factoryActivity.ts"
 import { INTERRUPTED_BEFORE_START } from "./factoryAdmission.ts"
 import { initializeCheckpoint } from "./factoryCheckpoint.ts"
 import { repairFactoryPlanRecord } from "./factoryContext.ts"
@@ -60,6 +61,7 @@ async function runLockedFactory(deps: FactoryDeps, saved: Checkpoint | undefined
     await releaseCheckoutInReview(deps)
     return report
   }
+  await publishSetupStep(deps, "Checking the integration checkout for interrupted edits.")
   await announceRunStep(
     deps,
     `Makina run: checking the integration checkout of ${slug} for interrupted edits.`,
@@ -146,12 +148,14 @@ async function openIntegrationCheckout(
   integrationWorktree: string,
 ): Promise<{ activePlan: Plan; activeDeps: FactoryDeps }> {
   const { plan } = deps
+  await publishSetupStep(deps, "Creating the integration checkout.")
   await announceRunStep(
     deps,
     `Makina run: creating the integration checkout of ${plan.slug} on ${planBranch}.`,
     "setup",
   )
   await registerIntegrationWorktree(deps, planBranch, integrationWorktree, checkpoint.base)
+  await publishSetupStep(deps, "Checking the plan record against its checkout.")
   await announceRunStep(
     deps,
     `Makina run: checking the plan record of ${plan.slug} against its checkout.`,
@@ -201,6 +205,17 @@ function landingChain(checkpoint: Checkpoint): LandingSerializer {
     })
 }
 
+/** The last setup step: adopt what already landed. From here the tasks are the work, and their cards show it. */
+async function adoptBeforeTasks(
+  deps: FactoryDeps,
+  checkpoint: Checkpoint,
+  integrationWorktree: string,
+): Promise<void> {
+  await publishSetupStep(deps, "Checking for landed tasks not yet recorded.")
+  await adoptCommittedLandings(deps, checkpoint, integrationWorktree)
+  await clearRunActivity(deps)
+}
+
 async function runActiveFactory(
   deps: FactoryDeps,
   checkpoint: Checkpoint,
@@ -213,7 +228,7 @@ async function runActiveFactory(
     planBranch,
     integrationWorktree,
   )
-  await adoptCommittedLandings(activeDeps, checkpoint, integrationWorktree)
+  await adoptBeforeTasks(activeDeps, checkpoint, integrationWorktree)
   const pool = createTaskPool(activePlan, checkpoint)
   pool.onHold = (queued, active, note) =>
     roleMilestone(

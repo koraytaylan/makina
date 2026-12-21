@@ -85,6 +85,8 @@ interface NowAction {
   readonly failedCount?: number
   /** The argument of an approval or a repair: the planning branch, a legacy draft's reference, or a proposal's reference. */
   readonly target?: string
+  /** On a `stop` action only: what to ask before it, when the stop interrupts no run. */
+  readonly question?: string
   readonly item?: string
   readonly destination?: TrackerDestination
   /** On an `approve` action only: the batch holds exactly one plan, so a host may offer to approve and start it in one step. */

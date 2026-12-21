@@ -69,6 +69,28 @@ function outdated(ctx: NowContext, card: OperationCard): boolean {
   return moved || batchMoved(ctx, card)
 }
 
+/** The live operations to show: of those on one piece of work, the one started last. */
+function latestLive(newest: readonly Shown[]): Shown[] {
+  const shown: Shown[] = []
+  const covered = new Set<string>()
+  const live = newest
+    .filter(({ state }) => !operationEnded(state))
+    .toSorted((a, b) => b.card.startedAt - a.card.startedAt)
+  for (const entry of live) {
+    const subjects = subjectsOf(entry.card)
+    // What only adds to its plan's block hides nothing, and nothing hides it.
+    if (entry.card.operation.augments || !subjects.some((subject) => covered.has(subject))) {
+      shown.push(entry)
+    }
+    if (!entry.card.operation.augments) {
+      for (const subject of subjects) {
+        covered.add(subject)
+      }
+    }
+  }
+  return shown
+}
+
 /** The operations to show: the live ones, then the newest outcome of each other piece of work. */
 function shownOperations(ctx: NowContext): Shown[] {
   const newest = ctx.inputs.workCards
@@ -81,7 +103,7 @@ function shownOperations(ctx: NowContext): Shown[] {
       }
       return [{ card, state }]
     })
-  const shown = newest.filter(({ state }) => !operationEnded(state))
+  const shown = latestLive(newest)
   const covered = new Set(shown.flatMap(({ card }) => subjectsOf(card)))
   for (const entry of newest.filter(({ state }) => operationEnded(state))) {
     const subjects = subjectsOf(entry.card)
@@ -95,6 +117,17 @@ function shownOperations(ctx: NowContext): Shown[] {
   return shown
 }
 
+/** Whether live work hands its plan over to the block of the run or repair it brought about. */
+function givesWay(ctx: NowContext, { card, state }: Shown): boolean {
+  return (
+    card.operation.yields === true &&
+    !operationEnded(state) &&
+    plansOf(ctx, card).some(
+      (plan) => plan.execution === "starting" || plan.execution === "repairing",
+    )
+  )
+}
+
 /** `drafts` with `shown` in it. */
 function placed(ctx: NowContext, drafts: readonly NowDraft[], shown: Shown): NowDraft[] {
   const subjects = new Set(subjectsOf(shown.card))
@@ -106,6 +139,9 @@ function placed(ctx: NowContext, drafts: readonly NowDraft[], shown: Shown): Now
       }
       return draft
     })
+  }
+  if (givesWay(ctx, shown)) {
+    return [...drafts]
   }
   if (operationEnded(shown.state)) {
     const [base] = matched

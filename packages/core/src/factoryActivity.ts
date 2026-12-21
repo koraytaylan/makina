@@ -107,5 +107,26 @@ async function publishProgress(
   }
 }
 
+/**
+ * Say which host step an admitted run is on before its first task starts, so a person never reads
+ * that setup as tasks under way. `label` is the whole sentence shown.
+ */
+function publishSetupStep(deps: FactoryDeps, label: string): Promise<void> {
+  return publishProgress(deps, {
+    stage: "setup",
+    label,
+    completed: 0,
+    total: 0,
+    startedAt: Date.now(),
+  })
+}
+
 export type { ActivityInput }
-export { clearRunActivity, factoryActivity, observeRunActivity, publishProgress, writeRunActivity }
+export {
+  clearRunActivity,
+  factoryActivity,
+  observeRunActivity,
+  publishProgress,
+  publishSetupStep,
+  writeRunActivity,
+}

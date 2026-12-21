@@ -35,6 +35,8 @@ interface OperationStart {
   readonly repair?: boolean
   /** It only adds to the block its plan already shows, as an automatic repair's does. */
   readonly augments?: boolean
+  /** It gives way to its plan's own block once that plan is admitted or repaired. */
+  readonly yields?: boolean
   /** Whether its outcome stays on screen; an automatic step another block reports keeps none. */
   readonly keeps?: boolean
   /** Whether a person can stop it on its own. */
@@ -111,6 +113,7 @@ function newCard(ref: string, start: OperationStart, control: string | undefined
       state: "working",
       ...(start.repair === true && { repair: true }),
       ...(start.augments === true && { augments: true }),
+      ...(start.yields === true && { yields: true }),
       ...(start.keeps !== false && { keeps: true }),
       ...(control !== undefined && { control }),
       ...(request !== undefined && { request }),

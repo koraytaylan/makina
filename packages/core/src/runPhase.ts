@@ -24,6 +24,7 @@ interface RunPhase {
 /** Activity stages the host reports, as the panel names them. */
 const STAGE_HEADLINES: Record<FactoryActivity["stage"], string> = {
   preflight: "Readiness proof",
+  setup: "Setting up",
   gates: "Final plan gates",
   review: "Review",
   fix: "Fix",
@@ -87,8 +88,8 @@ function startingDetail(plan: DashboardPlan): string {
 /**
  * The host phase of `plan`'s live run, or undefined while its tasks are the work under
  * way (the task cards show that) and for a run that is not live. `activity` is the
- * run's activity record; it is read only for a run in its integrating phase, because
- * the record outlives the sweep that wrote it. `repairStage` is what the run's stage record
+ * run's activity record; it is read for a run that is starting, setting up before its
+ * first task or integrating, because the record outlives the work that wrote it. `repairStage` is what the run's stage record
  * says its repair is doing, or the empty string.
  */
 function runPhase(
@@ -126,6 +127,9 @@ function runPhase(
         detail: ["interrupting role work and saving the run"],
       }
     case "running":
+      if (activity?.stage === "setup") {
+        return { plan: plan.slug, tone: "wait", headline: "Starting", detail: [activity.label] }
+      }
       if (plan.checkpoint?.phase === "integrating" && activity !== undefined) {
         return workPhase(plan, activity, now)
       }

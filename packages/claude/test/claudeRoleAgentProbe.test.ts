@@ -3,6 +3,7 @@ import { existsSync, readFileSync } from "node:fs"
 import { readdir } from "node:fs/promises"
 import { join } from "node:path"
 import { boundRoleId } from "@makina/claude-guard/hooks/guardSupport.ts"
+import { loadNowView } from "@makina/core/nowViewLoad.ts"
 import { scratchDirectories } from "@makina/core/test/execution.ts"
 import { SESSION_ID_FIELD } from "../src/contract.ts"
 import { ROLE_STOPPED_FILE } from "../src/roleAgentBinding.ts"
@@ -130,4 +131,18 @@ test("a probe the host will not spawn refuses the role and leaves no state", asy
   await expect(refused).rejects.toThrow("agents are off")
   expect(h.mod.agents).toEqual([])
   expect(await readdir(h.stateRoot)).not.toContain(sessionId)
+})
+
+test("the Now view says the probe is under way, and why one failed", async () => {
+  const h = await unproven()
+  const sessionId = await agentRole(h)
+  await h.api.prompt({ [SESSION_ID_FIELD]: sessionId, text: "work", id: "msg_1" })
+  await spawnedAgent(h)
+  const [during] = (await loadNowView(h.checkout, { work: undefined })).blocks
+  expect(during).toMatchObject({ headline: "Checking the role sandbox", state: "working" })
+  await passProbe(h, 0)
+  await expect(h.api.wait({ [SESSION_ID_FIELD]: sessionId })).rejects.toThrow("start probe")
+  const [after] = (await loadNowView(h.checkout, { work: undefined })).blocks
+  expect(after).toMatchObject({ headline: "Role probe failed", state: "needs you" })
+  expect(after?.sentence).toContain("refused nothing")
 })

@@ -12,7 +12,7 @@ import {
 import { requestStop } from "./checkpointStop.ts"
 import { plainFailureCause } from "./errorMessage.ts"
 import { INVOKING_SESSION_ID_KEY } from "./externalKeys.ts"
-import { liveModes, MODE_LABELS, requestModeStop } from "./modeControl.ts"
+import { AUTO_MODE_OPERATION, liveModes, MODE_LABELS, requestModeStop } from "./modeControl.ts"
 import { stopOperation, stoppableOperations } from "./operationStop.ts"
 
 /** A stop target that could not be enumerated; its message is already plain words, not a raw error. */
@@ -139,13 +139,15 @@ async function modeMarkers(root: string): Promise<StopMarker[]> {
 
 /**
  * Markers for the operations a person can stop on their own, as a repair of a planning batch. One
- * whose plans all have a run marker is stopped by those, and is not named twice. A listing that
+ * whose plans all have a run marker is stopped by those, as auto mode is by its mode's marker, and is
+ * not named twice. A listing that
  * fails becomes one marker whose write fails with that cause, as for plan approvals.
  */
 async function operationMarkers(root: string, runs: readonly StopPlan[]): Promise<StopMarker[]> {
   const running = new Set(runs.map((plan) => plan.slug))
   try {
     return (await stoppableOperations(root))
+      .filter(({ operation }) => operation.name !== AUTO_MODE_OPERATION)
       .filter(({ operation }) => {
         const plans = operation.plans ?? []
         return plans.length === 0 || !plans.every((plan) => running.has(plan))

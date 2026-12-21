@@ -6,8 +6,10 @@
 
 import { randomUUID } from "node:crypto"
 import { PRODUCT_NAME } from "@makina/core/commandText.ts"
+import { appendDiagnostic } from "@makina/core/diagnostics.ts"
 import { errorMessage, refusalReason } from "@makina/core/errorMessage.ts"
 import { ignoreRejection } from "@makina/core/noop.ts"
+import { type Operation, startOperation } from "@makina/core/operation.ts"
 import { CHECKOUT_ONLY_RULE } from "@makina/core/roleCheckoutOnly.ts"
 import type { PermissionRule } from "@makina/core/types.ts"
 import type { RoleRequestPayload } from "./roleWire.ts"
@@ -60,6 +62,26 @@ async function hostRelease(
   return answer.release ?? undefined
 }
 
+/**
+ * Put the probe on the Now view of the checkout the waiting role works in, or nothing when it cannot
+ * be shown: reporting never fails the probe.
+ */
+async function showProbe(template: RoleSession): Promise<Operation | undefined> {
+  try {
+    return await startOperation(template.checkout, {
+      name: "Role probe",
+      running: "Checking the role sandbox",
+      title: template.title,
+      note: "A first role waits while one probe turn proves its sandbox and hook.",
+      // The stop of the run that waits for the role ends the probe too.
+      stoppable: false,
+    })
+  } catch (error) {
+    appendDiagnostic(`the role probe could not be shown: ${errorMessage(error)}`)
+    return undefined
+  }
+}
+
 /** Runs the probe; a build whose hook refused the call passes, and anything else refuses. */
 async function runHostProbe(
   ports: HostProbePorts,
@@ -80,6 +102,32 @@ async function runHostProbe(
   }
   const bounded = AbortSignal.any([signal, AbortSignal.timeout(PROBE_TURN_MS)])
   ports.notify("Checking the role's sandbox and hook with a probe turn.")
+  const shown = await showProbe(template)
+  let failure: string | undefined
+  try {
+    await probeTurn(ports, role, env, bounded)
+  } catch (error) {
+    // A probe the run's stop ended says nothing about the sandbox.
+    if (!signal.aborted) {
+      failure = errorMessage(error)
+    }
+    throw error
+  } finally {
+    let outcome: { state: "failed"; cause: string } | undefined
+    if (failure !== undefined) {
+      outcome = { state: "failed", cause: refusalReason(failure) }
+    }
+    await shown?.settle(outcome)
+  }
+}
+
+/** Runs the probe's one turn and judges it, ending its agent whatever it answers. */
+async function probeTurn(
+  ports: HostProbePorts,
+  role: RoleSession,
+  env: Readonly<Record<string, string>>,
+  bounded: AbortSignal,
+): Promise<void> {
   const agentId = await ports.runProbe(role, env, PROBE_PROMPT, bounded)
   try {
     if (agentId === undefined) {

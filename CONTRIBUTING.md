@@ -1334,7 +1334,9 @@ reviewers must check these manually:
   view's stop button, `/makina-stop-plan` and the dashboard all reach. It also
   stops a planning, by the same names, and a plan approval under way, by its
   planning branch or `legacy/<draft>` (`requestApprovalStop`). It never
-  stops auto mode or the watch. `/makina-watch stop` stops
+  stops the watch, and it stops auto mode only by the name of auto mode's own
+  block, which its stop button uses: the mode then starts no further plan, and
+  a run it has under way keeps its own stop. `/makina-watch stop` stops
   only the watch and the run it started.
 - A person's stop of a planning aborts its roles, keeps what was committed and
   refuses every further step of it until a new `/makina-plan`. A planning is on
@@ -1349,6 +1351,20 @@ reviewers must check these manually:
   same work starts again, its plans or batch move on, or a person dismisses it
   (`dismissOperation`, reached by `/makina-stop-plan <ref>`). A manual approval
   that is refused keeps its cause the same way.
+- A held run lock is not evidence of tasks under way, so every holder says
+  what it holds it for: an admission reads as starting, an automatic repair as
+  repairing, a run names its setup before the first task and each step after
+  its last one, and any other holder, as a settlement of a delivered request or
+  a recovery, is on the view as an operation that offers no stop
+  (`showingStep`, `packages/core/src/runHold.ts`). A view offers only an action
+  that acts.
+- What a host does by itself is on the view before its first wait, with a stop
+  that ends it: a resume the startup pass is about to make (a stopped one clears
+  its marker, and holds a failed run back with its stop marker), auto mode (a
+  stopped one starts no further plan) and the reading of an item before its
+  watch begins. A refused start, a look that could not read a request and a
+  resume makina gives up on stay on the view with their cause
+  (`keepStartRefusal`, `packages/core/src/startRefusal.ts`).
 - A planning batch has one holder at a time (`holdPlanningBatch`,
   `packages/core/src/planningHold.ts`): a repair from its admission to its end,
   an approval while it proves and lands. The other is refused and changes

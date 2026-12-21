@@ -10,22 +10,16 @@
  */
 
 import { APPROVE_COMMAND_NAME, IMPLEMENT_COMMAND_NAME, STOP_COMMAND_NAME } from "./commandText.ts"
-import { applyFactoryConfig, loadFactoryConfig } from "./config.ts"
-import { unverifiedModeText } from "./controlLockState.ts"
+import { loadFactoryConfig } from "./config.ts"
 import { errorMessage, refusalReason } from "./errorMessage.ts"
-import { readIntakeRecord } from "./intakeRecord.ts"
-import { completionWarning, TRACKER_STATE_UNCHANGED } from "./intakeText.ts"
-import { liveModes } from "./modeControl.ts"
+import { beginItem, type ItemRequest, showReading } from "./itemAdmission.ts"
 import { ITEM_TRACKER_FLAG } from "./nowAction.ts"
 import { decimalArgumentPattern } from "./patterns.ts"
 import type { MakinaToolResult } from "./pluginContract.ts"
 import { isPositiveSafeInteger } from "./record.ts"
-import { type ResolvedTracker, resolveTracker } from "./services.ts"
-import { notifier } from "./sessionActivity.ts"
 import { DIGEST_PATTERN } from "./sha256.ts"
-import { sourceSelection } from "./sourceSelection.ts"
 import type { FactoryConfig } from "./types.ts"
-import { beginWatch, type WatchWorkflows, watchPorts } from "./watch.ts"
+import type { WatchWorkflows } from "./watch.ts"
 import { itemRunName } from "./watchSession.ts"
 import { sourceSkipsCompletion } from "./workSource.ts"
 
@@ -39,14 +33,6 @@ const NUMBER_ARGUMENT = /^[+-]?\d+(?:\.\d+)?$/u
 const ISSUE_PREFIX = /^#/u
 /** A target that explicitly requests local plan resolution. */
 const PLAN_TARGET_PREFIX = "plan:"
-
-/** One `/makina-implement <item>`: the conversation, its checkout and the key or number it was given. */
-interface ItemRequest {
-  readonly sessionId: string
-  readonly root: string
-  readonly item: string
-  readonly tracker?: string
-}
 
 /**
  * The tracker item key `argument` names, or undefined when it names a plan. With no tracker in the
@@ -97,74 +83,6 @@ function refused(reason: string): MakinaToolResult {
   return { content: `Makina implementation refused: ${reason}`, failed: true }
 }
 
-/** The tracker that admitted an open or previously taken item, or the reason it cannot start. */
-async function admitItem(
-  workflows: WatchWorkflows,
-  request: ItemRequest,
-  config: FactoryConfig,
-): Promise<ResolvedTracker | string> {
-  const { root, item } = request
-  const { source } = config
-  if (source === undefined) {
-    return "factory.toml sets no tracker as the source of work"
-  }
-  const tracker = await resolveTracker({ root, config }, source)
-  if (request.tracker !== undefined && tracker.target.tracker !== request.tracker) {
-    return `the tracker changed since item ${item} was shown. Refresh the dashboard and select the item again.`
-  }
-  applyFactoryConfig(config)
-  const record = await readIntakeRecord(root, tracker.target, item)
-  const warning = completionWarning(record?.completionDelivery)
-  let suffix = ""
-  if (warning) {
-    suffix = `.${warning}`
-  }
-  if (record?.state === "completed") {
-    return `item ${item} is already complete. ${TRACKER_STATE_UNCHANGED}${suffix}`
-  }
-  if (record?.state === "done") {
-    // Older Jira and Azure records used done even when they skipped the transition.
-    if (record.source === "jira" || record.source === "azure") {
-      return `item ${item} is already complete${suffix}`
-    }
-    return `item ${item} is already complete and closed${suffix}`
-  }
-  if (record !== undefined && record.state !== "deferred") {
-    return tracker
-  }
-  const adapter = await tracker.connect()
-  const items = await adapter.items(workflows.lifetime.signal, { includeParts: false, only: item })
-  if (items.some((candidate) => candidate.key === item)) {
-    return tracker
-  }
-  return `${item} is not an open item of ${adapter.name} that [source] selects (${sourceSelection(config)}); it must be open and meet those conditions, so that what its author wrote can be trusted as work`
-}
-
-/** A live mode as a refusal names it. */
-function modeDescription(kind: "auto" | "watch"): string {
-  if (kind === "watch") {
-    return "a watch"
-  }
-  return "auto mode"
-}
-
-/**
- * The refusal of a start while another mode of the repository runs, or undefined when none does. A
- * mode whose lock cannot be verified is refused with that cause, never as a mode that runs.
- */
-async function modeRefusal(root: string): Promise<string | undefined> {
-  const live = await liveModes(root)
-  if (live.length === 0) {
-    return undefined
-  }
-  const unverified = live.find((mode) => mode.lockError !== undefined)
-  if (unverified !== undefined) {
-    return unverifiedModeText(unverified.kind, unverified.lockError)
-  }
-  const kinds = live.map((mode) => modeDescription(mode.kind))
-  return `${kinds.join(" and ")} already runs for this repository and would start the same plans; let it finish or end it with /${STOP_COMMAND_NAME}, then run the command again`
-}
-
 /** How the item's plan is approved, as the start line says it: automatically, work starts with no approval. */
 function approvalText(config: FactoryConfig): string {
   if (config.source?.approve === "automatic") {
@@ -195,38 +113,29 @@ function startedText(config: FactoryConfig, request: ItemRequest): string {
 /**
  * Start the end-to-end implementation of one tracker item, detached for the plugin's lifetime.
  * @returns The line it started with, or the refusal: no tracker, an item the settings do not select,
- * a mode that already runs, or settings that cannot be read.
+ * a mode that already runs, settings that cannot be read, or a person's stop.
  */
 async function startItemImplement(
   workflows: WatchWorkflows,
   request: ItemRequest,
   config: FactoryConfig,
 ): Promise<MakinaToolResult> {
-  const { sessionId, root, item } = request
-  try {
-    const cannot = await modeRefusal(root)
-    if (cannot !== undefined) {
-      return refused(cannot)
-    }
-    const tracker = await admitItem(workflows, request, config)
-    if (typeof tracker === "string") {
-      return refused(tracker)
-    }
-    await beginWatch(
-      {
-        log: workflows.log,
-        lifetime: workflows.lifetime,
-        notify: notifier(workflows.api, sessionId),
-        ports: watchPorts(workflows, { sessionId, root }),
-        retryClose: "now",
-      },
-      { sessionId, root, startedAt: Date.now(), item, tracker: tracker.target.tracker },
-      config,
-    )
-  } catch (error) {
-    return refused(refusalReason(errorMessage(error)))
+  const reading = await showReading(workflows, request)
+  const reason = await beginItem(workflows, request, config, reading?.stopped)
+  if (reason === undefined) {
+    await reading?.settle()
+    return { content: startedText(config, request), started: true }
   }
-  return { content: startedText(config, request), started: true }
+  if (reading?.stopped.aborted) {
+    await reading.settle()
+    return refused(`you stopped the start of item ${request.item}`)
+  }
+  await reading?.settle({
+    state: "failed",
+    cause: reason,
+    retry: { kind: "start", label: "try again", target: request.item },
+  })
+  return refused(reason)
 }
 
 /**

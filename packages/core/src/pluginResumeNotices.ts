@@ -41,12 +41,14 @@ async function noticeResumeHeld(input: ResumeInput, deferred: DeferredResume): P
   try {
     saved = await loadCheckpoint(root, slug)
   } catch (error) {
+    input.gaveUp?.(cause)
     log(
       `makina auto-resume for ${slug} ${cause}; its checkpoint could not be read: ${errorMessage(error)}; the next host reload retries it`,
     )
     return
   }
   if (!saved?.invokingSessionID) {
+    input.gaveUp?.(cause)
     log(`makina auto-resume for ${slug} ${cause}; the next host reload retries it`)
     return
   }
@@ -109,11 +111,14 @@ async function noticeResumeNotStarted(
     checkpoint: ResumableCheckpoint
     slug: string
     toolCalling: ToolCalling
+    /** Keeps the cause on the view, when the resume is shown there. */
+    gaveUp?: ((cause: string) => void) | undefined
   },
   cause: string,
   advice = clearedResumeAdvice(target.toolCalling, target.checkpoint.planDir),
 ): Promise<void> {
   const { api, log, checkpoint, slug } = target
+  target.gaveUp?.(cause)
   log(`makina auto-resume for ${slug} ${cause}`)
   await notifier(api, checkpoint.invokingSessionID)
     .report(

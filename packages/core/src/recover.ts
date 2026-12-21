@@ -32,6 +32,7 @@ import { commitVanished, reanchorRewrittenRun } from "./recoverRewritten.ts"
 import { recoveryCheckouts } from "./recoveryCheckouts.ts"
 import { amendmentDrift, assertNoAmendmentDrift } from "./recoveryTree.ts"
 import { resolvePlanDir } from "./resolvePlanDir.ts"
+import { showingStep } from "./runHold.ts"
 import { inReviewRefusal } from "./runInReview.ts"
 import { forEachSequentially } from "./sequential.ts"
 import type { Plan } from "./types.ts"
@@ -65,7 +66,12 @@ async function recoverFactoryRun(
   const plan = await loadPlan(dir)
   const release = await acquireLock(root, plan.slug)
   try {
-    return await recoverLocked(root, plan, options)
+    const step = {
+      name: "Recovery",
+      running: "Recovering the saved run",
+      note: "Checking the saved run against the current base.",
+    }
+    return await showingStep({ root }, plan.slug, step, () => recoverLocked(root, plan, options))
   } finally {
     await release()
   }

@@ -34,12 +34,14 @@ import {
   noticeResumeNotStarted,
   retainedResumeAdvice,
 } from "./pluginResumeNotices.ts"
-import { resumeReleasedRun } from "./pluginResumeStart.ts"
+import { type ShownResume, shownRoot, showResume } from "./pluginResumeShown.ts"
+import { declineStoppedResume, resumeReleasedRun } from "./pluginResumeStart.ts"
 import {
   isRetainableRefusal,
   resumeFailureCause,
   retainRefusedMarker,
 } from "./pluginResumeState.ts"
+import { forEachSequentially } from "./sequential.ts"
 import { roleMilestone } from "./sessionActivity.ts"
 import { runEnding } from "./supervisedRuns.ts"
 
@@ -84,13 +86,65 @@ async function announceAutoResumeScan(scope: AutoResumeScope): Promise<void> {
  * in a subdirectory scans the same root that implementation commands use.
  */
 async function autoResumeInterruptedRuns(scope: AutoResumeScope): Promise<void> {
-  const { directory, log, beforeAdoption, lifetime } = scope
+  const { directory } = scope
   if (!directory) {
     return
   }
   await announceAutoResumeScan(scope)
+  const shown = await showResumes(scope, directory)
+  try {
+    await resumePass(scope, directory, shown)
+  } finally {
+    await Promise.all([...shown.values()].map((resume) => resume.settle()))
+  }
+}
+
+/** Put every run this pass may resume on the view, before the first wait of the pass. */
+async function showResumes(
+  scope: AutoResumeScope,
+  directory: string,
+): Promise<Map<string, ShownResume>> {
+  const shown = new Map<string, ShownResume>()
+  const root = await shownRoot(directory)
+  if (root === undefined) {
+    return shown
+  }
+  const slugs = await factoryStateSlugs(root).catch(() => [])
+  await forEachSequentially(slugs, async (slug) => {
+    try {
+      // A resume another instance of this process already has under way shows itself.
+      if (autoResumeGuard().has(backgroundRunKey(root, slug))) {
+        return
+      }
+      const marked = readAutoResumeMarker(root, slug) !== undefined
+      if (!(marked || (await adoptableFailedRun(root, slug, scope.log)))) {
+        return
+      }
+      const resume = await showResume(root, slug, scope.log)
+      if (resume !== undefined) {
+        shown.set(slug, resume)
+      }
+    } catch (error) {
+      scope.log(`could not show the resume of ${slug}: ${errorMessage(error)}`)
+    }
+  })
+  return shown
+}
+
+/** The pass itself, once the runs it may resume are on the view. */
+async function resumePass(
+  scope: AutoResumeScope,
+  directory: string,
+  shown: ReadonlyMap<string, ShownResume>,
+): Promise<void> {
+  const { log, beforeAdoption, lifetime } = scope
   if (beforeAdoption !== undefined && !(await beforeAdoption(lifetime.signal))) {
     log(`auto-resume was held back for ${directory}, so every resume marker stays`)
+    for (const resume of shown.values()) {
+      resume.gaveUp(
+        "a role session of an earlier run is not confirmed stopped; makina tries again at its next load",
+      )
+    }
     return
   }
   // A location deleted since the host opened it, such as a finished checkout, holds no run to resume.
@@ -131,17 +185,39 @@ async function autoResumeInterruptedRuns(scope: AutoResumeScope): Promise<void> 
         }
         guard.add(key)
         try {
-          await scope.beforeResume?.(scope.lifetime.signal)
-          await resumeInterruptedRun({ ...scope, directory, root, slug })
+          await resumeShownRun({ ...scope, directory, root, slug }, shown.get(slug))
         } finally {
           guard.delete(key)
         }
       } catch (error) {
         // allSettled would otherwise drop this slug's failure without a trace.
         log(`makina auto-resume for ${slug} failed: ${errorMessage(error)}`)
+        shown.get(slug)?.gaveUp(errorMessage(error))
       }
     }),
   )
+}
+
+/**
+ * Resume one marked run that is on the view as `shown`: a person's stop of it ends every wait, and
+ * the cause makina gives up on it with stays there.
+ */
+async function resumeShownRun(input: ResumeInput, shown: ShownResume | undefined): Promise<void> {
+  const { lifetime, beforeResume } = input
+  const stopped = shown?.stopped
+  let waits = lifetime.signal
+  if (stopped !== undefined) {
+    waits = AbortSignal.any([lifetime.signal, stopped])
+  }
+  try {
+    await beforeResume?.(waits)
+  } catch (error) {
+    // A wait the person's stop cut short is answered below, by the stop itself.
+    if (!stopped?.aborted) {
+      throw error
+    }
+  }
+  await resumeInterruptedRun({ ...input, stopped, gaveUp: shown?.gaveUp })
 }
 
 /**
@@ -152,6 +228,18 @@ async function autoResumeInterruptedRuns(scope: AutoResumeScope): Promise<void> 
  * or repair, a fatal host fault or an unreadable or ownerless checkpoint leaves it alone.
  */
 async function adoptFailedRun(root: string, slug: string, log: Log): Promise<boolean> {
+  if (!(await adoptableFailedRun(root, slug, log))) {
+    return false
+  }
+  return writeAutoResumeMarker(root, slug, {
+    at: Date.now(),
+    attempts: 0,
+    reason: SELF_REPAIR_REASON,
+  })
+}
+
+/** Whether the saved run of `slug` is a failed one that automatic repair takes over. */
+async function adoptableFailedRun(root: string, slug: string, log: Log): Promise<boolean> {
   try {
     const checkpoint = await loadCheckpoint(root, slug)
     if (
@@ -161,14 +249,7 @@ async function adoptFailedRun(root: string, slug: string, log: Log): Promise<boo
     ) {
       return false
     }
-    if ((await stopRequested(root, slug)) || (await runIsStoppable(root, slug))) {
-      return false
-    }
-    return writeAutoResumeMarker(root, slug, {
-      at: Date.now(),
-      attempts: 0,
-      reason: SELF_REPAIR_REASON,
-    })
+    return !((await stopRequested(root, slug)) || (await runIsStoppable(root, slug)))
   } catch (error) {
     log(`makina could not judge the saved run ${slug} for automatic repair: ${errorMessage(error)}`)
     return false
@@ -215,6 +296,7 @@ async function resumeInterruptedRun(input: ResumeInput): Promise<void> {
     const { checkpoint } = loaded
     if (!checkpoint) {
       log(`makina auto-resume for ${slug} ${cause}`)
+      input.gaveUp?.(cause)
       return
     }
     let advice: string | undefined
@@ -269,15 +351,17 @@ async function startWhenLockReleases(
     if (attempt === 1) {
       await announceLockWait(input, loaded)
     }
-    await abortableDelay(lockRetryDelay(input.lockWait, attempt), signal)
+    await waitForRetry(input, attempt)
+  }
+  if (input.stopped?.aborted && !signal.aborted) {
+    return { kind: await declineStoppedResume(input, loaded) }
   }
   if (signal.aborted || !readAutoResumeMarker(root, slug)) {
     return { kind: "abandoned" }
   }
   // The unloaded predecessor still drains in this process: wait for its outcome within the same
   // bounded budget as a held lock, then judge the marker; abandoning here would never resume.
-  const key = backgroundRunKey(root, slug)
-  if (backgroundRunActive(key) || runEnding(key) !== undefined) {
+  if (stillDraining(root, slug)) {
     if (attempt >= input.lockWait.retries) {
       return { kind: "held", message: `the unloaded run for plan '${slug}' is still draining` }
     }
@@ -318,6 +402,28 @@ async function startWhenLockReleases(
     return deferred
   }
   return startWhenLockReleases(input, loaded, attempt + 1)
+}
+
+/** Whether the run an unload aborted in this process has not settled yet. */
+function stillDraining(root: string, slug: string): boolean {
+  const key = backgroundRunKey(root, slug)
+  return backgroundRunActive(key) || runEnding(key) !== undefined
+}
+
+/** Wait out one lock retry; a person's stop of the resume ends the wait early. */
+async function waitForRetry(input: ResumeInput, attempt: number): Promise<void> {
+  const { lifetime, stopped } = input
+  let waits = lifetime.signal
+  if (stopped !== undefined) {
+    waits = AbortSignal.any([lifetime.signal, stopped])
+  }
+  try {
+    await abortableDelay(lockRetryDelay(input.lockWait, attempt), waits)
+  } catch (error) {
+    if (!stopped?.aborted) {
+      throw error
+    }
+  }
 }
 
 /** Exponential backoff for one lock retry, capped so the whole wait stays bounded. */

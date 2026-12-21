@@ -11,6 +11,7 @@ import { errorMessage, refusalOf, refusalReason } from "./errorMessage.ts"
 import { runStopRequested, stopCause } from "./factoryStop.ts"
 import type { FactoryDeps } from "./factoryTypes.ts"
 import type { ChangeRequest } from "./forge.ts"
+import { type HeldStep, showingStep } from "./runHold.ts"
 import type { DeliveryService } from "./services.ts"
 import type { ForgeKind } from "./types.ts"
 
@@ -113,6 +114,32 @@ function stoppedSettlement(
   return `stopped safely before settling the ${requestName(delivery)}: ${stopCause(deps)}; nothing changed, and ${unchangedPhase(deps.plan.slug, phase)}`
 }
 
+/** The step of a delivered request's settlement the view names while the run lock is held for it. */
+function requestStep(running: string, note: string): HeldStep {
+  return { name: "Request", running, note }
+}
+
+/**
+ * What the view says while a request, as `kind` says, is settled under the run lock: a closed one, a
+ * merge put back in review ("resting") or a merged one being landed.
+ */
+function settlingStep(kind: string): HeldStep {
+  if (kind === "closed") {
+    return requestStep("Recording the closed request", "Stopping the run on its closed request.")
+  }
+  if (kind === "resting") {
+    return requestStep("Recording the merged request", "Putting the run in review to land it.")
+  }
+  return requestStep("Landing the merged request", "Recording the merged request as landed.")
+}
+
+/** What a settlement holds the run lock for, and its answer while another run holds it. */
+interface SettlementHold<T> {
+  /** What the view says the lock is held for. */
+  readonly step: HeldStep
+  readonly held: (error: LockHeldError) => T
+}
+
 /**
  * Run `work` under the plan's run lock, or answer `held` when another run holds it. The lock is
  * taken as a run's start takes it: a stop marker left by work that ended, such as a stopped
@@ -123,7 +150,7 @@ function stoppedSettlement(
  */
 async function underPlanLock<T>(
   deps: FactoryDeps,
-  held: (error: LockHeldError) => T,
+  { step, held }: SettlementHold<T>,
   work: () => Promise<T>,
   options: { readonly clearsLeftoverStop?: boolean } = {},
 ): Promise<T> {
@@ -140,7 +167,7 @@ async function underPlanLock<T>(
     throw error
   }
   try {
-    return await work()
+    return await showingStep(deps, plan.slug, step, work)
   } finally {
     await release().catch((error: unknown) =>
       log(`run lock release after settling ${plan.slug}'s request failed: ${errorMessage(error)}`),
@@ -157,6 +184,7 @@ async function underPlanLock<T>(
  */
 function underRunLock(
   settlement: Settlement,
+  step: HeldStep,
   work: (checkpoint: ReviewCheckpoint) => Promise<string>,
   phase: "review" | "stopped" = "review",
 ): Promise<string> {
@@ -165,41 +193,39 @@ function underRunLock(
   if (deps.signal?.aborted) {
     return Promise.resolve(stoppedSettlement(deps, checkpoint.delivery, phase))
   }
-  return underPlanLock(
-    deps,
-    (error) => refusalOf(`${refusalReason(error.message)}; ${unchangedPhase(plan.slug, phase)}`),
-    async () => {
-      const current = await loadCheckpoint(root, plan.slug)
-      if (
-        current?.phase !== phase ||
-        !sameRequest(current.delivery, checkpoint.delivery) ||
-        (phase === "stopped" &&
-          (current.planBranch !== checkpoint.planBranch ||
-            JSON.stringify(current.delivery) !== JSON.stringify(checkpoint.delivery)))
-      ) {
-        if (phase === "review") {
-          return `nothing to run: plan ${plan.slug} left review while makina looked at its ${requestName(checkpoint.delivery)}`
-        }
-        return refusalOf(
-          `the saved feedback on plan ${plan.slug} changed during the request check. Check the saved answer and start again`,
-        )
+  const held = (error: LockHeldError) =>
+    refusalOf(`${refusalReason(error.message)}; ${unchangedPhase(plan.slug, phase)}`)
+  return underPlanLock(deps, { step, held }, async () => {
+    const current = await loadCheckpoint(root, plan.slug)
+    if (
+      current?.phase !== phase ||
+      !sameRequest(current.delivery, checkpoint.delivery) ||
+      (phase === "stopped" &&
+        (current.planBranch !== checkpoint.planBranch ||
+          JSON.stringify(current.delivery) !== JSON.stringify(checkpoint.delivery)))
+    ) {
+      if (phase === "review") {
+        return `nothing to run: plan ${plan.slug} left review while makina looked at its ${requestName(checkpoint.delivery)}`
       }
-      if (
-        current.baseBranch !== checkpoint.baseBranch ||
-        current.planDir !== checkpoint.planDir ||
-        current.integrationWorktree !== checkpoint.integrationWorktree ||
-        current.planBranch !== checkpoint.planBranch
-      ) {
-        return refusalOf(
-          `checkout ownership changed for plan ${plan.slug} during the request check. Check its saved branch and worktree before trying again`,
-        )
-      }
-      if (await runStopRequested(deps)) {
-        return stoppedSettlement(deps, checkpoint.delivery, phase)
-      }
-      return work({ ...current, delivery: current.delivery })
-    },
-  )
+      return refusalOf(
+        `the saved feedback on plan ${plan.slug} changed during the request check. Check the saved answer and start again`,
+      )
+    }
+    if (
+      current.baseBranch !== checkpoint.baseBranch ||
+      current.planDir !== checkpoint.planDir ||
+      current.integrationWorktree !== checkpoint.integrationWorktree ||
+      current.planBranch !== checkpoint.planBranch
+    ) {
+      return refusalOf(
+        `checkout ownership changed for plan ${plan.slug} during the request check. Check its saved branch and worktree before trying again`,
+      )
+    }
+    if (await runStopRequested(deps)) {
+      return stoppedSettlement(deps, checkpoint.delivery, phase)
+    }
+    return work({ ...current, delivery: current.delivery })
+  })
 }
 
 export type { ReviewCheckpoint, Settlement }
@@ -212,6 +238,8 @@ export {
   lookFailure,
   REQUEST_NOUNS,
   requestName,
+  requestStep,
+  settlingStep,
   staysInReview,
   stoppedSettlement,
   unchangedPhase,

@@ -29,6 +29,7 @@ import type {
 } from "./pluginContract.ts"
 import { deliverRunReport } from "./pluginRunReport.ts"
 import { sessionCheckoutRoot } from "./sessions.ts"
+import { keepStartRefusal } from "./startRefusal.ts"
 import type { ToolCalling } from "./types.ts"
 
 /** Implementation tool answer when this plugin instance is unloading and admits no run. */
@@ -87,9 +88,11 @@ async function implementTool(
   if (lifetime.signal.aborted) {
     return { content: UNLOADING_REFUSAL, failed: true }
   }
+  let checkout: string | undefined
   try {
     // The tool signal abandons the bounded host session lookup at once.
     const root = await sessionCheckoutRoot(api, execution.sessionID, execution.signal)
+    checkout = root
     const deps = await runDependencies(
       {
         api,
@@ -110,7 +113,12 @@ async function implementTool(
     if (execution.signal.aborted) {
       return { content: UNFRAMED_INTERRUPTION }
     }
-    return failedStart(error)
+    const failed = failedStart(error)
+    // A held lock is another owner's work, which the view already shows.
+    if (checkout !== undefined && !(error instanceof LockHeldError)) {
+      await keepStartRefusal({ root: checkout, log }, input.plan.trim(), failed.content)
+    }
+    return failed
   }
 }
 
@@ -142,8 +150,25 @@ interface ImplementationStart {
  * so that a plugin reload's resume marker carries auto mode on; `mode.withoutRound` asks a
  * delivered plan's start for the look at its request alone, which starts no feedback round, and
  * `mode.byMode` leaves a delivered plan whose request's close was seen for a person.
+ * A start makina refused, other than for another owner's work, stays on the view with its cause.
  */
 async function startImplementationRun(
+  dependencies: ImplementDependencies,
+  loaded: RunDependencies,
+  execution: ToolExecution,
+  mode: StartMode = {},
+): Promise<ImplementationStart> {
+  const start = await admitImplementationRun(dependencies, loaded, execution, mode)
+  const { result, waitReason, cancelled } = start
+  if (result.failed && waitReason === undefined && cancelled === undefined) {
+    const site = { root: loaded.root, log: dependencies.log }
+    await keepStartRefusal(site, loaded.plan.slug, result.content)
+  }
+  return start
+}
+
+/** {@link startImplementationRun} before a refusal of it is kept on the view. */
+async function admitImplementationRun(
   dependencies: ImplementDependencies,
   loaded: RunDependencies,
   execution: ToolExecution,

@@ -7,7 +7,7 @@ import { stageAgents } from "./nowViewAgents.ts"
 import { MAX_NOW_LOG_LINES, NOW_CAUSE_CHARACTERS, NOW_TITLE_CHARACTERS } from "./nowViewBounds.ts"
 import { repairTrack, stageWord } from "./nowViewCards.ts"
 import type { NowContext, NowDraft } from "./nowViewContext.ts"
-import { END_WORDS, type Shown, words } from "./nowViewOperationWords.ts"
+import { END_WORDS, type Shown, STOP_QUESTIONS, words } from "./nowViewOperationWords.ts"
 import { planSubject, railKindOf, railOf } from "./nowViewRail.ts"
 import { hasRequest, runStep } from "./nowViewRunParts.ts"
 import { rowsSection } from "./nowViewSections.ts"
@@ -44,7 +44,7 @@ function retryActions({ card, state }: Shown): NowAction[] {
     return []
   }
   const { kind, label, target } = retry
-  if (kind === "start" || kind === "resume") {
+  if (kind === "start" || kind === "resume" || kind === "check") {
     return [{ kind, label, primary: true, plan: target }]
   }
   // A batch of one plan may be started in the same step as it is approved.
@@ -67,6 +67,7 @@ function stopActions(ctx: NowContext, { card, state }: Shown): NowAction[] {
     return []
   }
   const [plan] = plansOf(ctx, card)
+  const question = STOP_QUESTIONS[card.operation.name]?.(card.title)
   return [
     {
       kind: "stop",
@@ -74,6 +75,7 @@ function stopActions(ctx: NowContext, { card, state }: Shown): NowAction[] {
       primary: false,
       target: ref,
       ...(plan !== undefined && { plan: plan.slug }),
+      ...(question !== undefined && { question }),
     },
   ]
 }

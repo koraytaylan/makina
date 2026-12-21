@@ -70,6 +70,8 @@ const WATCH: ControlKind = {
 const WATCH_TOKEN = "watch"
 /** Auto mode's one lock name: a second auto mode of the repository finds it taken. */
 const AUTO_MODE_TOKEN = "auto"
+/** The name auto mode puts itself on the Now view under; its mode's own marker stops it. */
+const AUTO_MODE_OPERATION = "Auto mode"
 /** The file beside the watch's lock that says the watch is on, kept across a plugin reload. */
 const WATCH_RECORD_NAME = "on.json"
 /** The error code of an exclusive write that found its file. */
@@ -528,7 +530,9 @@ async function resumableWatch(root: string): Promise<WatchRecord | undefined> {
 export type { ModeTarget, WatchRecord, WatchScope, WatchStart }
 export {
   AUTO_MODE,
+  AUTO_MODE_OPERATION,
   AUTO_MODE_STOP_REASON,
+  AUTO_MODE_TOKEN,
   autoModeKeptOut,
   isLegacyScopedWatch,
   liveAutoModes,

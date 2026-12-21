@@ -69,6 +69,8 @@ interface WaitingMode {
   readonly log: Log
   readonly notify: Notifier
   readonly signal: AbortSignal
+  /** Told what the mode waits for, once it waits. */
+  readonly waiting?: (note: string) => void
 }
 
 /** Read once per selection pass, after any startup adoption has settled. */
@@ -105,6 +107,7 @@ async function awaitUnderwayRun(
   await untilAborted(
     autoResumePassesSettled(root, async () => {
       if (!mode.signal.aborted) {
+        mode.waiting?.("Waiting for the check of interrupted runs to finish.")
         await say(`${mode.name}: waiting for the check of interrupted runs to finish.`)
       }
     }),
@@ -119,6 +122,7 @@ async function awaitUnderwayRun(
     return undefined
   }
   visited?.add(run.slug)
+  mode.waiting?.(`Waiting for ${run.slug}, already under way, to settle.`)
   await say(`${mode.name}: ${run.slug} is already under way; waiting for it to settle.`)
   const ending = await untilAborted(run.ending, mode.signal)
   if (ending === undefined) {

@@ -1,5 +1,6 @@
 /** The words of an operation's block in the Now view: its headline, tone and group, and its sentence. */
 import { REPAIR_COMMAND_NAME } from "./commandText.ts"
+import { AUTO_MODE_OPERATION } from "./modeControl.ts"
 import { NOW_NOTE_CHARACTERS } from "./nowViewBounds.ts"
 import type { NowGroup } from "./nowViewContext.ts"
 import { oneLine } from "./nowViewText.ts"
@@ -15,6 +16,14 @@ const CHAT_WAITS = "this chat's next step continues it"
 const NO_CAUSE = "It ended without a result."
 /** What work says whose process ended without settling it. */
 const PROCESS_ENDED = "The process doing this ended before it finished."
+
+/** What a stop of work that is no run asks before it, by the name of the operation. */
+const STOP_QUESTIONS: Readonly<Record<string, (title: string) => string>> = {
+  [AUTO_MODE_OPERATION]: () =>
+    "Stop auto mode? It starts no further plan; a plan it runs now keeps running, with its own stop.",
+  Resume: (title) => `Stop the resume of ${title}? makina does not resume it by itself again.`,
+  "Item start": (title) => `Stop the start? ${title} is not started.`,
+}
 
 /** An operation the view shows, with the state it shows it in. */
 interface Shown {
@@ -96,4 +105,4 @@ function sentence({ card, state }: Shown): string {
 }
 
 export type { Shown }
-export { END_WORDS, sentence, words }
+export { END_WORDS, STOP_QUESTIONS, sentence, words }

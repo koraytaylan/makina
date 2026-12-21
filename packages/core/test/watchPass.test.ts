@@ -129,7 +129,11 @@ test("a competing admission and an unverified lock leave an interrupted plan eli
     expect(await watchStep(watch)).toEqual({ kind: "wait", reason: `${slug} is already starting` })
     const release = await acquireLock(root, slug)
     try {
-      expect(await watchStep(watch)).toEqual({ kind: "wait", reason: `${slug} is already running` })
+      // The run lock is held, but the admission still proves, so no task runs yet.
+      expect(await watchStep(watch)).toEqual({
+        kind: "wait",
+        reason: `${slug} is already starting`,
+      })
     } finally {
       await release()
     }

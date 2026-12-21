@@ -141,7 +141,8 @@ function singleStep(action: NowAction, command: ActionCommand): [string, string]
       return [`Resume implementing ${action.plan}?`, RESUME_CONFIRM_LABEL]
     case "stop":
       return [
-        `Stop ${action.plan ?? action.target}? Active work is interrupted and landed work is preserved.`,
+        action.question ??
+          `Stop ${action.plan ?? action.target}? Active work is interrupted and landed work is preserved.`,
         STOP_PLAN_CONFIRM_LABEL,
       ]
     case "retry":

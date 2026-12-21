@@ -17,7 +17,7 @@ type OperationState = OperationLiveState | OperationEndState
 
 /** The action that starts an ended operation again, or takes it further. */
 interface OperationRetry {
-  kind: "repair" | "approve" | "start" | "resume" | "plan"
+  kind: "repair" | "approve" | "start" | "resume" | "plan" | "check"
   label: string
   /** The command's argument: a repair's or an approval's target, the plan of a start or resume, or the goal to plan. */
   target: string
@@ -36,6 +36,8 @@ interface OperationDetail {
   repair?: true
   /** It only adds to the block its plan already shows, and is never a block of its own. */
   augments?: true
+  /** It gives way to its plan's own block once that plan is admitted or repaired. */
+  yields?: true
   /** Its outcome stays on screen, and it reads as interrupted when its process died. */
   keeps?: true
   /** The token of its stop control, while it can be stopped. */
@@ -90,7 +92,7 @@ const RETRY_RULES: readonly Rule[] = [
   {
     key: "kind",
     required: true,
-    valid: oneOf(["repair", "approve", "start", "resume", "plan"]),
+    valid: oneOf(["repair", "approve", "start", "resume", "plan", "check"]),
     expected: "an action kind",
   },
   { key: "label", required: true, valid: name, expected: "a line" },
@@ -114,6 +116,7 @@ const DETAIL_RULES: readonly Rule[] = [
   },
   { key: "repair", required: false, valid: isTrue, expected: "true" },
   { key: "augments", required: false, valid: isTrue, expected: "true" },
+  { key: "yields", required: false, valid: isTrue, expected: "true" },
   { key: "keeps", required: false, valid: isTrue, expected: "true" },
   { key: "control", required: false, valid: name, expected: "a token" },
   {
