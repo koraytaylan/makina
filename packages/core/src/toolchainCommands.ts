@@ -89,16 +89,52 @@ const SHELL_WORDS = new Set([
 
 const NON_COMMANDS = new Set(["fi", "for", "done", "}", ")"])
 const CONTROL_PREFIXES = new Set(["if", "then", "elif", "else", "while", "until", "do", "!", "{"])
-const INDIRECT_COMMANDS = new Set(["case", "function", "coproc", "eval", "source", "."])
+const INDIRECT_COMMANDS = new Set([
+  "case",
+  "function",
+  "coproc",
+  "eval",
+  "source",
+  ".",
+  "alias",
+  "builtin",
+  "declare",
+  "enable",
+  "hash",
+  "local",
+  "read",
+  "readarray",
+  "mapfile",
+  "readonly",
+  "trap",
+  "typeset",
+  "unalias",
+])
 
 /** Options can change PATH or consume the word that looks like the program. */
 const SIMPLE_OPTION = /^(?:--|-\d+)$/u
 const CHANGES_PATH = /^(?:PATH\+?=|PATH$)/u
+const STATIC_VARIABLE = /^[A-Za-z_][A-Za-z0-9_]*(?:\+?=.*)?$/su
 const EXPANSION = /[$`*?[{}]/u
 const HOME_PREFIX = /^\$HOME\//u
 const SHELL_PROGRAM = /^(?:\/bin\/)?(?:ba|da|z)?sh$/u
 const CHECKOUT_PROGRAM = /^(?:\.\/|\w[\w.+-]*\/)(?:\w[\w.+-]*\/)*\w[\w.+-]*$/u
 const DIRECTORY_COMMANDS = new Set(["cd", "pushd", "popd", "builtin", "trap"])
+
+/** Declaration arguments may name variables at runtime; printf can itself assign a variable. */
+function changesShellLookup(program: string, args: string[]): boolean {
+  if (program === "export" || program === "unset") {
+    return args.some((arg) => {
+      const word = unquote(arg)
+      return !STATIC_VARIABLE.test(word) || CHANGES_PATH.test(word) || EXPANSION.test(word)
+    })
+  }
+  if (program === "printf") {
+    const format = unquote(args[0] ?? "")
+    return format.replaceAll(/[\\'"]/gu, "").startsWith("-") || EXPANSION.test(format)
+  }
+  return INDIRECT_COMMANDS.has(program)
+}
 
 /** Follow simple wrappers, keeping their own program names for proof keys. */
 function invocation(words: string[], programs: string[], scripts?: string[]): boolean {
@@ -127,6 +163,7 @@ function invocation(words: string[], programs: string[], scripts?: string[]): bo
   }
   const program = unquote(target)
   const name = programName(program)
+  complete &&= !changesShellLookup(program, words.slice(words.indexOf(target) + 1))
   if (NON_COMMANDS.has(target) || (!wrapped && SHELL_WORDS.has(program))) {
     return complete
   }
@@ -140,18 +177,13 @@ function invocation(words: string[], programs: string[], scripts?: string[]): bo
   if (scripts || !SHELL_WORDS.has(name)) {
     programs.push(program)
   }
-  return (
-    complete &&
-    !INDIRECT_COMMANDS.has(program) &&
-    !SHELL_PROGRAM.test(name) &&
-    !EXPANSION.test(program.replace(HOME_PREFIX, ""))
-  )
+  return complete && !SHELL_PROGRAM.test(name) && !EXPANSION.test(program.replace(HOME_PREFIX, ""))
 }
 
 /** The tokenizer splits an unquoted substitution at the opening parenthesis, even inside an assignment. */
 function indirectWord(word: string): boolean {
   return (
-    CHANGES_PATH.test(word) ||
+    CHANGES_PATH.test(unquote(word)) ||
     word.includes("$(") ||
     word.includes("`") ||
     (ASSIGNMENT.test(word) && word.endsWith("$"))

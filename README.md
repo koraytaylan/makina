@@ -2505,8 +2505,12 @@ and gates with other declared inputs. Fresh scratch directories do not affect re
 
 When Makina cannot identify a program, for example when a variable supplies
 its name or a command runs through `sh -c`, it skips reuse for that gate and
-for readiness proofs that run it. It runs such setup commands separately
-for each gate. When `BASH_ENV` names a Bash startup file, gates, setup
+for readiness proofs that run it. This includes quoted `PATH` assignments,
+dynamic variable names in `export` or `unset`, and shell builtins that can
+change executable lookup, such as `declare`, `hash` and `printf -v`.
+Static exports of unrelated variables can still reuse proofs. Makina runs
+setup with uncertain executable lookup separately for each gate.
+When `BASH_ENV` names a Bash startup file, gates, setup
 commands and readiness proofs run afresh because that file can change
 the commands or their environment. A checkout script reached through a symlink, a possible
 change of working directory or an unsupported interpreter also requires a
