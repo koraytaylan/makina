@@ -88,6 +88,7 @@ const SHELL_WORDS = new Set([
 ])
 
 const NON_COMMANDS = new Set(["fi", "for", "done", "}", ")"])
+/** Shell keywords that precede a command in a condition, branch, loop or group. */
 const CONTROL_PREFIXES = new Set(["if", "then", "elif", "else", "while", "until", "do", "!", "{"])
 const INDIRECT_COMMANDS = new Set([
   "case",
@@ -234,6 +235,7 @@ function proofPrograms(gates: Gate[]) {
 export {
   ASSIGNMENT,
   COMMAND_PREFIXES,
+  CONTROL_PREFIXES,
   commandPrograms,
   PATH_FORM,
   PREFIX_ARGUMENT,

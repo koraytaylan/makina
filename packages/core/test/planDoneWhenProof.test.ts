@@ -132,6 +132,39 @@ test.each([
   expect(doneWhenProofIssues([task], PLAN)).toEqual([])
 })
 
+test.each([
+  "if bun test; then echo pass; else exit 1; fi",
+  "if true; then bun test; fi",
+  "if false; then true; elif bun test; then echo pass; fi",
+  "if false; then true; else bun test; fi",
+  "while bun test; do break; done",
+  "until bun test; do break; done",
+  "for path in input; do bun test; done",
+  "{ bun test; }",
+  "if ! CI=true bun test; then exit 1; fi",
+  "sh -c 'if bun test; then echo pass; else exit 1; fi'",
+])("a command inside shell control syntax is proved by %s", (command) => {
+  const task = taskOf("`bun test` passes.", [{ name: "tests", command }])
+  expect(doneWhenProofIssues([task], { toolchains: ["bun"] })).toEqual([])
+})
+
+test.each([
+  "if bun test focused.test.ts; then echo pass; else exit 1; fi",
+  "if echo bun test; then echo pass; else exit 1; fi",
+  "if true; then echo 'bun test'; fi",
+  "if true; then command -v bun test; fi",
+  "if true; then 'if' bun test; fi",
+  "env if bun test",
+  "command then bun test",
+])("a command inside shell control syntax is unproved by %s", (command) => {
+  const task = taskOf("`bun test` passes.", [{ name: "tests", command }])
+  const before = structuredClone(task)
+  expect(doneWhenProofIssues([task], { toolchains: ["bun"] })).toEqual([
+    expect.stringContaining("names `bun test`, which no approved check runs"),
+  ])
+  expect(task).toEqual(before)
+})
+
 test("a plan check, a setup check and a configured gate prove a command at their own tier", () => {
   const task = taskOf(
     "`cargo test --workspace`, `npm ci --prefix workers` and `cargo fmt --check` exit 0.",
@@ -199,6 +232,11 @@ test("a pending task whose Done when names a command no approved check runs is r
   )
   const gates = '[[gates]]\nname = "other"\ncommand = "cargo test -p other"\n'
   expect(verificationIssue(plan, parseFactoryConfig(gates))).toBeUndefined()
+  const conditional = gates.replace(
+    "cargo test -p other",
+    "if cargo test -p other; then echo pass; else exit 1; fi",
+  )
+  expect(verificationIssue(plan, parseFactoryConfig(conditional))).toBeUndefined()
   // A landed task is judged by nothing any more.
   const landed = { ...unproved, status: "done" as const, mergedAs: "abc" }
   const next = taskOf("`cases` exits 0.", [CASES], "next")

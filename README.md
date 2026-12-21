@@ -2399,8 +2399,9 @@ not run it. For example, neither `echo cargo test --workspace` nor
 `cargo test --workspace --no-run` proves `cargo test --workspace`.
 For `cargo test` and `cargo clippy`, the comparison ignores only `-q`,
 `--quiet` and `--message-format=short` before `--`. The validator recognizes
-individual steps in a check, including common shell wrappers and command
-substitutions. It compares the written commands and cannot predict which
+individual steps in a check, including commands in conditions, branches,
+loops, groups, common shell wrappers and command substitutions.
+It compares the written commands and cannot predict which
 conditional branches will run. For a compound command in Done when, use
 the whole check verbatim or name the check.
 A check that runs the command with a further argument

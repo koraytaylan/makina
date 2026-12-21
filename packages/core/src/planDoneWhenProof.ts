@@ -2,6 +2,7 @@
 import {
   ASSIGNMENT,
   COMMAND_PREFIXES,
+  CONTROL_PREFIXES,
   PREFIX_ARGUMENT,
   SHELL_PROGRAM,
   simpleCommands,
@@ -23,22 +24,22 @@ const MINIMUM_COMMAND_WORDS = 2
 /** The plan-level proofs and programs a task's Done when is read against. */
 type PlanProofContext = Pick<Plan, "checks" | "setupChecks" | "toolchains">
 
-/** Strip only prefixes that invoke the next program. In particular, `command -v` merely looks it up. */
+/** Read the command after shell control keywords and invoking wrappers; `command -v` merely looks it up. */
 function executable(words: string[]): string[] {
   let index = 0
+  while (CONTROL_PREFIXES.has(words[index])) {
+    index += 1
+  }
   while (index < words.length) {
     const word = words[index]
-    if (word === "!" || ASSIGNMENT.test(word)) {
-      index += 1
-    } else if (COMMAND_PREFIXES.has(word)) {
-      index += 1
-      if (word === "env" && words[index] === "-i") {
-        index += 1
-      } else if (word === "timeout" && PREFIX_ARGUMENT.test(words[index])) {
-        index += 1
-      }
-    } else {
+    if (word !== "!" && !ASSIGNMENT.test(word) && !COMMAND_PREFIXES.has(word)) {
       break
+    }
+    index += 1
+    if (word === "env" && words[index] === "-i") {
+      index += 1
+    } else if (word === "timeout" && PREFIX_ARGUMENT.test(words[index])) {
+      index += 1
     }
   }
   return words.slice(index).map(unquote)
